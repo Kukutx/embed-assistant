@@ -105,6 +105,8 @@ export async function deleteTenant(sql: Sql, id: string): Promise<"deleted" | "n
     if (!t) return "not_found";
     if (t.status !== "suspended") return "active";
     for (const table of LOOSE_TABLES) await tx`DELETE FROM ${tx(table)} WHERE tenant_id = ${id}`;
+    // The installation's settings stay; the name of this tenant's person who last saved them goes.
+    await tx`UPDATE instance_settings SET updated_by = NULL, updated_by_tenant = NULL WHERE updated_by_tenant = ${id}`;
     // Conversations cascade to messages, runs and events; sources to documents and chunks.
     await tx`DELETE FROM tenants WHERE id = ${id}`;
     return "deleted";

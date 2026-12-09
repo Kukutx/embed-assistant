@@ -7,12 +7,12 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus, VendorSettingsPatch, VendorSettingsView } from "@embed-assistant/protocol";
-import { recordAudit } from "../../lib/audit.js";
+import { recordAudit, redactForAudit } from "../../lib/audit.js";
 import { safeEqual, sha256 } from "../../lib/crypto.js";
 import { ApiError, conflictBecause, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { createTenantWithKey, deleteTenant, getTenant, issueAdminKey, listTenants, toTenant, updateTenant } from "../../platform/tenants.js";
-import { readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
+import { PLATFORM_OPERATOR, readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { bearer } from "../middleware.js";
@@ -40,7 +40,7 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql } = s;
   const T = "Platform: tenants";
 
-  const audit = (c: Context<AppEnv>, tenantId: string, action: string, status: number, changes: unknown = null) => {
+  const audit = (c: Context<AppEnv>, tenantId: string, action: string, status: number, changes: unknown = null, target = { type: "tenant", id: tenantId as string | null }) => {
     const ids = activeTraceIds();
     return recordAudit(sql, {
       tenant_id: tenantId,
@@ -50,8 +50,8 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
       action,
       method: c.req.method,
       route: c.req.routePath,
-      target_type: "tenant",
-      target_id: tenantId,
+      target_type: target.type,
+      target_id: target.id,
       status,
       ip: c.get("clientAddress") ?? null,
       user_agent: c.req.header("user-agent")?.slice(0, 300) ?? null,
@@ -126,17 +126,26 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
     });
 
   route(app, { method: "get", path: "/v1/platform/vendor", tag: "Platform: vendor", summary: "Vendor settings of the installation", auth: "platform", response: { status: 200, schema: VendorSettingsView } },
-    async (c) => c.json(vendorView(await readVendor(sql), true)));
+    async (c) => c.json(vendorView(await readVendor(sql), true, null)));
 
   route(app, {
       method: "patch", path: "/v1/platform/vendor", tag: "Platform: vendor", summary: "Update the vendor settings",
-      description: "Who supplies and runs the installation, shown to every tenant (`GET /v1/admin/settings/vendor`). Fields left out stay; `null` clears one.",
+      description:
+        "Who supplies and runs the installation, shown to every tenant (`GET /v1/admin/settings/vendor`). Fields left out stay; `null` clears one. " +
+        "A change is recorded in every tenant's audit log as `vendor.update`; a request that changes nothing records nothing and keeps `updatedAt`.",
       auth: "platform", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
     },
     async (c, { body }) => {
-      const saved = await writeVendor(sql, body, "platform operator");
-      s.log.info({ fields: Object.keys(body) }, "platform: vendor settings changed");
-      return c.json(vendorView(saved, true));
+      const saved = await writeVendor(sql, body, { name: PLATFORM_OPERATOR, tenantId: null });
+      if (saved.changed) {
+        s.log.info({ fields: Object.keys(body) }, "platform: vendor settings changed");
+        // Every tenant sees them, so every tenant's audit log says who changed them, as for its own change.
+        const changes = redactForAudit(body);
+        for (const t of await sql<{ id: string }[]>`SELECT id FROM tenants ORDER BY id`) {
+          await audit(c, t.id, "vendor.update", 200, changes, { type: "vendor", id: null });
+        }
+      }
+      return c.json(vendorView(saved, true, null));
     });
 
   route(app, {

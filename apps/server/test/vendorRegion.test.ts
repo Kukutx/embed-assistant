@@ -253,6 +253,16 @@ describe.skipIf(!DB)("vendor settings and regions (postgres)", () => {
     const op = await call(platformApp, PLATFORM, "PATCH", "/v1/platform/vendor", { legalName: "Operator S.p.A." });
     expect(op.status).toBe(200);
     expect(op.body).toMatchObject({ vendor: { legalName: "Operator S.p.A." }, updatedBy: "platform operator" });
+    // In the tenant's audit log, as a tenant's own change is.
+    const [entry] = (await call(platformApp, adminKey, "GET", "/v1/admin/audit-log?action=vendor.update&limit=1")).body.items;
+    expect(entry).toMatchObject({ action: "vendor.update", actor: { type: "system", name: "platform operator" }, route: "/v1/platform/vendor", changes: { legalName: "Operator S.p.A." } });
+    // A change of nothing keeps who saved them and when, and records nothing.
+    const audited = async () => (await call(platformApp, adminKey, "GET", "/v1/admin/audit-log?action=vendor.update")).body.items.length;
+    const entries = await audited();
+    const same = await call(platformApp, PLATFORM, "PATCH", "/v1/platform/vendor", {});
+    expect(same.body).toMatchObject({ updatedAt: op.body.updatedAt, updatedBy: "platform operator" });
+    expect((await call(platformApp, PLATFORM, "PATCH", "/v1/platform/vendor", { legalName: "Operator S.p.A." })).body.updatedAt).toBe(op.body.updatedAt);
+    expect(await audited()).toBe(entries);
     expect((await call(platformApp, "wrong-token", "PATCH", "/v1/platform/vendor", { legalName: "x" })).status).toBe(401);
     // Without the platform API the route does not exist.
     expect((await call(app, PLATFORM, "GET", "/v1/platform/vendor")).status).toBe(404);
@@ -305,5 +315,41 @@ describe.skipIf(!DB)("vendor settings and regions (postgres)", () => {
     const bedrock = `/model-connections/location?provider=openai-compatible&baseUrl=${encodeURIComponent("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1")}`;
     expect(await admin("GET", bedrock)).toMatchObject({ location: "external", region: "eu" });
     expect(await admin("GET", `${bedrock}&model=global.anthropic.claude-x`)).toMatchObject({ region: "non_eu" });
+  });
+
+  it("is read-only for tenants once the installation has several, and never names another tenant's people", async () => {
+    const owner = await call(app, tokens.owner!, "PATCH", "/v1/admin/settings/vendor", { hostingProvider: "Comune's cloud" });
+    expect(owner.body).toMatchObject({ editable: true, updatedBy: "owner user" });
+    // A second organisation on the same server, without the platform API.
+    const other = await createTenant(sql, "Altro Ente");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, other, "other", k.hash, k.prefix);
+    const user = await createUser(sql, other, { email: "owner@altro.example", name: "Altro owner", role: "owner" });
+    const otherOwner = (await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null }))!.token;
+    try {
+      const seen = await call(app, otherOwner, "GET", "/v1/admin/settings/vendor");
+      expect(seen.status).toBe(200);
+      expect(seen.body).toMatchObject({ editable: false, vendor: { hostingProvider: "Comune's cloud" }, updatedBy: null, updatedAt: owner.body.updatedAt });
+      for (const token of [otherOwner, k.key, tokens.owner!]) {
+        const refused = await call(app, token, "PATCH", "/v1/admin/settings/vendor", { hostingCountry: "US" });
+        expect(refused.status).toBe(403);
+        expect(refused.body.error.details).toMatchObject({ reason: "shared_installation" });
+      }
+      // The organisation that saved them still sees who did; nothing changed.
+      expect((await call(app, tokens.owner!, "GET", "/v1/admin/settings/vendor")).body).toMatchObject({ editable: false, updatedBy: "owner user", vendor: { hostingProvider: "Comune's cloud" } });
+      // The operator's change names the operator to every tenant.
+      await call(platformApp, PLATFORM, "PATCH", "/v1/platform/vendor", { hostingProvider: "Operator cloud" });
+      expect((await call(app, otherOwner, "GET", "/v1/admin/settings/vendor")).body).toMatchObject({ updatedBy: "platform operator", vendor: { hostingProvider: "Operator cloud" } });
+      const logs = await sql`SELECT tenant_id FROM audit_log WHERE action = 'vendor.update' AND actor_type = 'system' AND changes->>'hostingProvider' = 'Operator cloud'`;
+      expect(logs.map((r) => r.tenant_id).sort()).toEqual([tenantId, other].sort());
+      // A deleted organisation takes the name of its person who saved them last with it.
+      await sql`UPDATE instance_settings SET updated_by = 'Altro owner', updated_by_tenant = ${other} WHERE key = 'vendor'`;
+      await call(platformApp, PLATFORM, "PATCH", `/v1/platform/tenants/${other}`, { status: "suspended" });
+      expect((await call(platformApp, PLATFORM, "DELETE", `/v1/platform/tenants/${other}`)).status).toBe(204);
+      expect((await call(platformApp, PLATFORM, "GET", "/v1/platform/vendor")).body).toMatchObject({ updatedBy: null, vendor: { hostingProvider: "Operator cloud" } });
+    } finally {
+      await sql`DELETE FROM tenants WHERE id = ${other}`;
+    }
+    expect((await call(app, tokens.owner!, "PATCH", "/v1/admin/settings/vendor", { hostingProvider: null })).status).toBe(200);
   });
 });

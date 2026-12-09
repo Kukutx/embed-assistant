@@ -49,7 +49,7 @@ import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } fr
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
 import { usageCsv, usageExport } from "../../insights/usageExport.js";
-import { readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
+import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -357,28 +357,34 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     });
 
   // Who supplies and runs the installation: one set for all tenants. With the platform API on, tenants are its
-  // customers, so only the platform operator changes them (PATCH /v1/platform/vendor).
-  const vendorEditable = !s.cfg.PLATFORM_ADMIN_TOKEN;
+  // customers, so only the platform operator changes them (PATCH /v1/platform/vendor); so too once the installation
+  // has a second tenant, whose admins must not change what the first one's documents say.
+  const platformApi = !!s.cfg.PLATFORM_ADMIN_TOKEN;
   route(app, {
       method: "get", path: "/v1/admin/settings/vendor", tag: A, summary: "Vendor settings of the installation",
       description:
         "Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: legal name, address, " +
         "privacy and security contacts, support period, hosting provider and country. Empty (null) until set. The same for every tenant. " +
-        "`editable` is false when the platform API is on (`PLATFORM_ADMIN_TOKEN`): then the platform operator sets them.",
+        "`editable` is false when the platform API is on (`PLATFORM_ADMIN_TOKEN`) or the installation has more than one tenant: then the " +
+        "operator sets them. `updatedBy` is null when a person of another tenant saved them.",
       auth: "admin", response: { status: 200, schema: VendorSettingsView },
     },
-    async (c) => c.json(vendorView(await readVendor(sql), vendorEditable)));
+    async (c) => c.json(vendorView(await readVendor(sql), await tenantMayChangeVendor(sql, platformApi), tid(c))));
 
   route(app, {
       method: "patch", path: "/v1/admin/settings/vendor", tag: A, summary: "Update the vendor settings",
       description:
         "Fields left out stay as they are; `null` clears one. `hostingCountry` is an ISO 3166-1 code (EU member states make models on your network count as `eu`). " +
-        "403 with `reason: \"platform_operator\"` when the platform API is on: the platform operator sets them there.",
+        "403 with `reason: \"platform_operator\"` when the platform API is on: the platform operator sets them there; " +
+        "403 with `reason: \"shared_installation\"` when the installation has more than one tenant: they are every tenant's, so its operator sets them.",
       auth: "admin", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
     },
     async (c, { body }) => {
-      if (!vendorEditable) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
-      return c.json(vendorView(await writeVendor(sql, body, actorName(c)), true));
+      if (platformApi) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
+      if (!(await tenantMayChangeVendor(sql, false))) {
+        throw forbidden("the vendor settings are shared by every organisation on this installation: its operator sets them", { reason: "shared_installation" });
+      }
+      return c.json(vendorView(await writeVendor(sql, body, { name: actorName(c), tenantId: tid(c) }), true, tid(c)));
     });
 
   // ----------------------------------------------------------------- audit log
