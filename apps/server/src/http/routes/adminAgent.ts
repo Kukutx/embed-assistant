@@ -21,6 +21,10 @@ import {
   TenantSettings,
   TIME_ZONE_HINT,
   TenantSettingsPatch,
+  UsageExport,
+  UsageExportQuery,
+  VendorSettingsPatch,
+  VendorSettingsView,
   TopicReport,
   TopicReportRequest,
   Webhook,
@@ -36,7 +40,7 @@ import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
 import { setLocalPasswords } from "../../auth/localPasswords.js";
-import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
@@ -45,6 +49,8 @@ import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
+import { usageCsv, usageExport } from "../../insights/usageExport.js";
+import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -363,6 +369,37 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(await readSettings(tid(c)));
     });
 
+  // Who supplies and runs the installation: one set for all tenants. With the platform API on, tenants are its
+  // customers, so only the platform operator changes them (PATCH /v1/platform/vendor); so too once the installation
+  // has a second tenant, whose admins must not change what the first one's documents say.
+  const platformApi = !!s.cfg.PLATFORM_ADMIN_TOKEN;
+  route(app, {
+      method: "get", path: "/v1/admin/settings/vendor", tag: A, summary: "Vendor settings of the installation",
+      description:
+        "Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: legal name, address, " +
+        "privacy and security contacts, support period, hosting provider and country. Empty (null) until set. The same for every tenant. " +
+        "`editable` is false when the platform API is on (`PLATFORM_ADMIN_TOKEN`) or the installation has more than one tenant: then the " +
+        "operator sets them. `updatedBy` is null when a person of another tenant saved them.",
+      auth: "admin", response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c) => c.json(vendorView(await readVendor(sql), await tenantMayChangeVendor(sql, platformApi), tid(c))));
+
+  route(app, {
+      method: "patch", path: "/v1/admin/settings/vendor", tag: A, summary: "Update the vendor settings",
+      description:
+        "Fields left out stay as they are; `null` clears one. `hostingCountry` is an ISO 3166-1 code (EU member states make models on your network count as `eu`). " +
+        "403 with `reason: \"platform_operator\"` when the platform API is on: the platform operator sets them there; " +
+        "403 with `reason: \"shared_installation\"` when the installation has more than one tenant: they are every tenant's, so its operator sets them.",
+      auth: "admin", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c, { body }) => {
+      if (platformApi) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
+      // Checked in the write itself: a second organisation created meanwhile leaves the settings unchanged.
+      const saved = await writeVendor(sql, body, { name: actorName(c), tenantId: tid(c) });
+      if (!saved) throw forbidden("the vendor settings are shared by every organisation on this installation: its operator sets them", { reason: "shared_installation" });
+      return c.json(vendorView(saved, true, tid(c)));
+    });
+
   // ----------------------------------------------------------------- audit log
   const AuditQuery = z.object({
     limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -533,6 +570,32 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: CapacityReport },
     },
     async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg, key: s.secretsKey }, tid(c), query.days, await checkedTimeZone(query.tz))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/usage/export", tag: A, summary: "Usage per hour, day or month (CSV or JSON)",
+      description:
+        "Per `bucket` (`hour`, `day`, `month` in time zone `tz`, an IANA name as for the overview, default UTC) and per `by` (`organisation`, " +
+        "`assistant`, `widget` or `connection`, the model that answered): conversations started, handed to a person and resolved by the assistant " +
+        "(the overview's rule; empty per connection), questions (runs) and failed ones (a cancelled run, a widget pause included, is not a failure), " +
+        "input and output tokens, and the cost estimated from the connected models' prices (null without prices; `costPartial` when an outside model " +
+        "without a price answered). `from` (included) and `to` (left out, default now) are days, read as midnight in `tz`, or moments with their offset. " +
+        "At most 31 days with `bucket=hour`, 366 otherwise (400 `range_too_long`); 400 `range_empty` when `to` is not after `from`. Buckets and groups " +
+        "without activity are left out. `format=csv` gives a spreadsheet file (UTF-8 with a byte order mark; `separator=semicolon` for spreadsheets " +
+        "that expect `;` and decimal commas); text cells that start like a formula get a leading apostrophe.",
+      auth: "admin", query: UsageExportQuery,
+      response: { status: 200, schema: UsageExport, also: [{ contentType: "text/csv" }] },
+    },
+    async (c, { query }) => {
+      const tz = await checkedTimeZone(query.tz);
+      const data = await usageExport({ sql, models: s.models, cfg: s.cfg }, tid(c), { from: query.from, to: query.to, bucket: query.bucket, by: query.by, tz });
+      if (query.format === "json") return c.json(data);
+      const name = `usage-${data.from.slice(0, 10)}-${data.to.slice(0, 10)}-${query.bucket}-${query.by}.csv`;
+      return c.body(usageCsv(data, query.separator), 200, {
+        "content-type": "text/csv; charset=utf-8; header=present",
+        "content-disposition": `attachment; filename="${name}"`,
+        "cache-control": "no-store",
+      });
+    });
 
   // ------------------------------------------------------------------ insights
   route(app, {

@@ -66,6 +66,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/insights/topics/{id}",
   "GET /v1/admin/mcp-servers",
   "GET /v1/admin/mcp-servers/{id}",
+  // Which tools are approved, as listed and as approved: tool definitions, no visitor text.
+  "GET /v1/admin/mcp-servers/{id}/tools",
   "GET /v1/admin/me",
   "GET /v1/admin/me/security",
   // Each person's own sign-in (password, second factor, sessions): every role, viewers included.
@@ -93,6 +95,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/sources/{id}/answers",
   "GET /v1/admin/sources/{id}/documents",
   "GET /v1/admin/usage",
+  // Figures per bucket and group, with assistant, widget and model names: no visitor text.
+  "GET /v1/admin/usage/export",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/webhooks/{id}/deliveries",
   "GET /v1/admin/widgets",
@@ -185,6 +189,7 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
       "/overview": "?days=7&tz=Europe%2FRome",
       "/capacity": "?days=7&tz=Europe%2FRome",
       "/insights": "?days=30",
+      "/usage/export": "?from=2026-12-01&by=assistant",
     };
     return out + (query[rel] ?? "");
   };

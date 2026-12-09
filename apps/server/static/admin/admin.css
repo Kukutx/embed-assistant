@@ -141,6 +141,8 @@ input[readonly],textarea[readonly],input:disabled:not([type=checkbox]):not([type
 textarea{min-height:90px;resize:vertical}
 input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--accent-ink)}
 input[type=checkbox]:focus,input[type=radio]:focus{box-shadow:none}
+/* input:focus drops the outline: tick boxes and radios get it back for the keyboard. */
+input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:500;background:var(--code);color:var(--muted);white-space:nowrap}
@@ -211,6 +213,8 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
 }
 /* Shown at the start of the scroll, gone at its end. */
 @keyframes hidden-under{from{opacity:1}to{opacity:0}}
+/* A note under a cell's value (a region set back to automatic): wraps to the width the column has, never widening it. */
+td .cell-note{contain:inline-size}
 /* A button that opens a row (a conversation's title): wraps like text. */
 .btn.cell-btn{display:inline-block;max-width:100%;white-space:normal;text-align:start;overflow-wrap:anywhere}
 /* An id that is only a hint: one line, the whole value in its title. */

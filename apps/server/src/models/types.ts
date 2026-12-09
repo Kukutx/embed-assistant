@@ -1,3 +1,4 @@
+import type { Region } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 
 /** Plain text turn (stored conversation history). */
@@ -125,6 +126,8 @@ export interface ChatModel {
    * may not be called, `address` always (a cloud metadata service).
    */
   readonly refusedAddress?: "outbound" | "address" | undefined;
+  /** Where it processes the data as the operator set it (models/region.ts); unset: the default for its address. */
+  readonly region?: Region | undefined;
   /** False when credentials are missing; the router skips it. */
   available(): boolean;
   stream(req: ChatRequest): AsyncIterable<ChatChunk>;
@@ -137,6 +140,8 @@ export interface EmbeddingModel {
   readonly baseUrl?: string | undefined;
   /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
   readonly privateOverride?: boolean | undefined;
+  /** Where it processes the texts as the operator set it (models/region.ts); unset: the default for its address. */
+  readonly region?: Region | undefined;
   embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }
 

@@ -162,6 +162,26 @@ export async function api(method, path, body) {
   return data;
 }
 
+/** Downloads a file the API makes (an export) under the server's file name; errors are thrown as by api(). */
+export async function downloadFile(path, fallbackName) {
+  const key = getKey();
+  const res = await fetch(`/v1/admin${path}`, { headers: { authorization: `Bearer ${key}` } }).catch(() => {
+    throw new ApiError(0, { error: { code: "unreachable", message: "network error" } });
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && sessionEnded(key)) throw new ApiError(401, { error: { code: "session_ended", message: data?.error?.message ?? "session ended" } });
+    throw new ApiError(res.status, data);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = h("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 // ------------------------------------------------------------------ errors
 export const roleName = (role) => ({ owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent"), viewer: tx("Viewer") })[role] ?? role;
 
@@ -260,6 +280,9 @@ const REASONS = {
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
   privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
+  country: (f) => tx("{0}: choose a country from the list.", f),
+  range_empty: () => tx("The end of the period must come after its start."),
+  range_too_long: (f, d) => tx("This period is too long for these figures: at most {0} days. Choose a longer step (a day or a month) or a shorter period.", fmtNumber(d.maximum)),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */
@@ -320,7 +343,7 @@ function issueText(d, label) {
     case "invalid_enum_value":
       return tx("{0}: not one of the allowed choices.", f);
     default:
-      return REASONS[d.reason]?.(f) ?? null;
+      return REASONS[d.reason]?.(f, d) ?? null;
   }
 }
 
@@ -352,6 +375,8 @@ function errorParts(err, form) {
     }
     return { text: [...new Set(fields.map((x) => x.text))].join("\n"), fields, technical: unknown.join("\n") || null };
   }
+  // Approving MCP tools (1.0.45): a person, not an admin key.
+  if (err.code === "forbidden" && d?.reason === "person_only") return { text: tx("Only a person signed in to the console can do this, not an admin key."), fields: [], technical: null };
   if (err.code === "forbidden" && d?.reason === "owner_only") {
     const text = d.action ? (OWNER_ONLY()[d.action] ?? tx("Only an Owner can do this.")) : OWNER_ONLY()["keys.admin"];
     return { text, fields: [], technical: null };

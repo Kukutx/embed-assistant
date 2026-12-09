@@ -618,6 +618,7 @@ operators manage them over the platform API:
 | `PATCH /v1/platform/tenants/{id}` `{ name?, externalId?, metadata?, status? }` | Rename, relabel, `suspended` or `active`. |
 | `POST /v1/platform/tenants/{id}/keys` `{ name }` | Recovery admin key for a tenant locked out of its console. |
 | `DELETE /v1/platform/tenants/{id}` | Delete the tenant and all its data. Only after suspending it. |
+| `GET`, `PATCH /v1/platform/vendor` | The vendor settings of the installation (1.0.45): who supplies and runs it, shown to every tenant. With the platform API on, or more than one tenant, only the operator changes them, here; each change is in every tenant's audit log ([API](api.md#vendor-settings)). |
 
 A **suspended** tenant keeps its data, but its widgets disappear (within
 5 seconds), and its admin keys, MCP keys, console sessions and single sign-on

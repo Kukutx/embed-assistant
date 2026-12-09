@@ -8,6 +8,8 @@
  */
 import type { McpRemoteTool } from "@m-ai-a/protocol";
 import { safeFetch } from "../knowledge/safeFetch.js";
+import { compileSchema } from "../lib/jsonSchema.js";
+import { cut, toolAnnotations, toolDigest, withoutHidden } from "./approval.js";
 import {
   encodeHeaderValue,
   ERR,
@@ -240,16 +242,39 @@ export class McpClient {
   }
 }
 
-/** Cached, model-facing shape of a remote tool. */
+/**
+ * Cached shape of a remote tool, with the digest of what is kept (a person approves that): texts cut at their
+ * limits, then invisible format characters removed (as migration 047 does), and what was noticed in `warnings`.
+ */
 export function toRemoteTool(t: McpToolDef): McpRemoteTool {
   const schema = t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : {};
-  return {
-    name: t.name.slice(0, 128),
-    title: typeof t.title === "string" ? t.title.slice(0, 100) : null,
-    description: (typeof t.description === "string" ? t.description : "").slice(0, 2000),
+  const cutDown = {
+    name: cut(t.name, 128),
+    title: typeof t.title === "string" ? cut(t.title, 100) : null,
+    description: cut(typeof t.description === "string" ? t.description : "", 2000),
     inputSchema: schema.type === "object" ? schema : { type: "object", properties: {} },
-    readOnly: t.annotations?.readOnlyHint === true,
+    annotations: toolAnnotations(t.annotations),
   };
+  const kept = withoutHidden(cutDown);
+  const warnings: NonNullable<McpRemoteTool["warnings"]> = [];
+  if (JSON.stringify(kept) !== JSON.stringify(cutDown)) warnings.push("hidden_characters");
+  if (!compileSchema(kept.inputSchema)) warnings.push("schema_unchecked");
+  return { ...kept, readOnly: kept.annotations.readOnlyHint === true, digest: toolDigest(kept), ...(warnings.length ? { warnings } : {}) };
+}
+
+/**
+ * The tools a refresh caches: the first tool of each name (another one with that name is dropped and the first is
+ * marked `duplicate_name`), and none whose name is empty once invisible characters are removed.
+ */
+export function cachedTools(list: McpToolDef[]): McpRemoteTool[] {
+  const out = new Map<string, McpRemoteTool>();
+  for (const t of list.map(toRemoteTool)) {
+    const first = out.get(t.name);
+    if (first) {
+      if (!first.warnings?.includes("duplicate_name")) first.warnings = [...(first.warnings ?? []), "duplicate_name"];
+    } else if (t.name) out.set(t.name, t);
+  }
+  return [...out.values()];
 }
 
 /** Model-facing tool name: `<server>__<tool>`, restricted to the provider-safe charset and 64 chars. */
