@@ -232,7 +232,8 @@ function signInAgain() {
     body.replaceChildren(
       notice(withPassword ? tx("Your session ended. Sign in again to go on: what you typed is kept.") : tx("Your session ended or the key was revoked. Sign in again to go on: what you typed is kept."), true),
       password ?? form,
-      password ? otherWays(form) : null,
+      // Spread, not null: replaceChildren() would print null as text.
+      ...(password ? [otherWays(form)] : []),
       h("p", { class: "small muted", style: "margin-top:14px", text: tx("To sign in with single sign-on or as someone else, go to the sign-in page. Changes not saved yet are lost.") }),
       h("button", { class: "btn ghost", type: "button", text: tx("Go to the sign-in page"), onclick: () => toSignInPage(tx("Your session ended or the key was revoked: sign in again.")) }),
     );

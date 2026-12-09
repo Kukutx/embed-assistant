@@ -270,6 +270,21 @@ test("Team: the first person invited is an Owner when there is none, and an Admi
   await other.close();
 });
 
+test("Sign in again after a key session asks for the key alone, with nothing stray in the dialog", async ({ page }) => {
+  allowConsoleError(page, /status of 401/);
+  await signIn(page);
+  // The key stops working (revoked): the next request answers 401.
+  await page.evaluate(() => sessionStorage.setItem("m-ai-a-admin-key", "ga_admin_revoked_0000000000000000"));
+  await page.locator(".nav [data-view]").nth(1).click();
+  const dlg = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dlg.getByText("Your session ended or the key was revoked. Sign in again to go on: what you typed is kept.")).toBeVisible();
+  await expect(dlg.locator('input[autocomplete="current-password"]')).toHaveCount(0);
+  await expect(dlg).not.toContainText("null");
+  await dlg.locator("form input").first().fill(seed().adminKey);
+  await dlg.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+});
+
 test("a late 401 for a request sent before Sign in again keeps the new session", async ({ page, request, baseURL }) => {
   test.setTimeout(120_000);
   allowConsoleError(page, /status of 401/);
