@@ -104,7 +104,7 @@ describe("document extraction", () => {
     expect(robotsAllows(r, "/search?q=x")).toBe(false);
     expect(robotsAllows(r, "/docs")).toBe(true);
     // A group for our own agent replaces the * group.
-    expect(robotsAllows(parseRobots("User-agent: *\nDisallow: /\nUser-agent: embed-assistant\nDisallow: /tmp"), "/docs")).toBe(true);
+    expect(robotsAllows(parseRobots("User-agent: *\nDisallow: /\nUser-agent: m-ai-a\nDisallow: /tmp"), "/docs")).toBe(true);
     expect(normalizeUrl("/a/b?utm_source=x&id=2#top", "https://x.example/c")).toBe("https://x.example/a/b?id=2");
     expect(normalizeUrl("mailto:a@b.c")).toBeNull();
     const scope = crawlScope("https://x.example/help/start");

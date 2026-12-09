@@ -43,7 +43,7 @@ import {
   WidgetInput,
   WidgetPatch,
   WidgetSecret,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { assertWidgetAssistant, refuseFeedsAsKnowledge, validateAssistantRefs } from "../../assistants/refs.js";
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
@@ -145,7 +145,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   /** Who saves a source, for the rules in knowledge/sources.ts. */
   const writer = (c: Context<AppEnv>): SourceWriter => ({ tenantId: tid(c), role: c.get("actor").role, secretsKey: s.secretsKey });
 
-  const newSecret = () => `ea_whs_${randomToken(32)}`;
+  const newSecret = () => `ga_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
 

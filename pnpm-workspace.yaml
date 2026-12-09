@@ -4,3 +4,9 @@ packages:
 
 # Supply-chain hygiene: never install a package version younger than 7 days.
 minimumReleaseAge: 10080
+
+# Security fixes of development-only packages that come in through other tools (Dependabot alerts of
+# 2026-12-08: cross-spawn below 7.1.1, minimatch 11.0.6 to 11.0.9). Same major, so nothing else moves.
+overrides:
+  cross-spawn@7: ^7.1.1
+  minimatch@11: ^11.0.10

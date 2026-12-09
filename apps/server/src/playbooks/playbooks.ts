@@ -4,7 +4,7 @@
  * prompt; the steps are read on demand through the `open_playbook` tool, so an
  * assistant can carry many playbooks at little cost (progressive disclosure).
  */
-import type { Playbook, PlaybookInput } from "@embed-assistant/protocol";
+import type { Playbook, PlaybookInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { newId } from "../lib/ids.js";

@@ -1,5 +1,5 @@
 // The conversation logic without a DOM (Node environment): a scripted client and a recording view.
-import type { Conversation, ConversationEvent, Message, RunEvent } from "@embed-assistant/protocol";
+import type { Conversation, ConversationEvent, Message, RunEvent } from "@m-ai-a/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatController, type ChatDeps, type ChatView } from "../src/chat/controller.js";
 import { HANDOFF_NOTE_MAX_MS } from "../src/chat/human.js";
@@ -111,7 +111,7 @@ function setup(o: Setup = {}) {
   const stream = { events: o.events ?? ANSWER, push: (_e: RunEvent) => {}, end: () => {} };
   const conversation = { push: (_e: ConversationEvent) => {} };
   const client = {
-    key: (k: string) => `embed-assistant:wgt_1:${k}`,
+    key: (k: string) => `m-ai-a:wgt_1:${k}`,
     get: (k: string, w?: string) => at(w).get(k) ?? null,
     set: (k: string, v: string | null, w?: string) => void (v === null ? at(w).delete(k) : at(w).set(k, v)),
     sweep: vi.fn(),
@@ -1588,7 +1588,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     c.chat.disconnect();
   });
 
-  const LOCK = "embed-assistant:wgt_1:run:run_1";
+  const LOCK = "m-ai-a:wgt_1:run:run_1";
   const second = at(2, ev("tool.input_required", { callId: "c2", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 }));
   const results = (...tabs: ReturnType<typeof tab>[]) => tabs.flatMap((t) => t.client.toolResult.mock.calls);
 
@@ -1791,7 +1791,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     a.stream.push(asked);
     b.stream.push(asked);
     await settle();
-    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(1);
+    expect(locks().waiting("m-ai-a:wgt_1:run:run_1")).toBe(1);
     return { a, b };
   }
   /** The page that asked sends its result and leaves: its lock frees. */
@@ -1826,7 +1826,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     const { b } = await waiting(new Promise(() => {}));
     b.chat.disconnect();
     await settle();
-    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(0);
+    expect(locks().waiting("m-ai-a:wgt_1:run:run_1")).toBe(0);
   });
 
   it("the page that asked leaves the conversation while its tool runs: the other tabs wait for that tool", async () => {

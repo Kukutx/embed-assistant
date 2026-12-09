@@ -15,7 +15,7 @@ import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
 import { failEvalRun, runEvalJob } from "./evals/evals.js";
 import { analyzeTopicsJob, failTopicReport, scheduleDigests } from "./insights/topics.js";
-import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
+import { logUnreadableSecrets, SALT_MOVE_AFTER_MS, secretSaltMover } from "./ops/rotateSecrets.js";
 import { checkSuggestionsJob } from "./suggestions/check.js";
 import { scheduleSuggestionChecks } from "./suggestions/queue.js";
 
@@ -106,6 +106,8 @@ const timers = [
   setInterval(() => void scheduleDigests(sql).catch((err) => log.warn({ err }, "digest scheduler failed")), 15 * 60_000),
   maintenance("session-purge", 3600_000, () => purgeSessions(sql)),
   maintenance("suggestion-checks", 3600_000, () => scheduleSuggestionChecks(sql)),
+  // Stored secrets of servers before 1.0.45 move to the new salt once none of those can be running.
+  maintenance("secret-salt", SALT_MOVE_AFTER_MS, secretSaltMover(sql, s.secretsKey, log)),
 ];
 
 if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {

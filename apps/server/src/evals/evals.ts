@@ -8,7 +8,7 @@
  * deterministic checks and, for cases with a reference answer, a model judge,
  * and stores one result per case. A crashed worker resumes where it stopped.
  */
-import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSuite, GuardrailKind } from "@embed-assistant/protocol";
+import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSuite, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { getAssistant, inTransaction } from "../db/store.js";

@@ -4,7 +4,7 @@
  * widget and evaluation suite. Installing it twice changes nothing: every part is
  * found by name and only created when missing; documents are refreshed in place.
  */
-import { AssistantInput, EvalCaseInput, WidgetInput } from "@embed-assistant/protocol";
+import { AssistantInput, EvalCaseInput, WidgetInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { createAssistant, createSource, createWidget, setSourceStatus } from "../db/store.js";
 import { addCases, createSuite, getSuite } from "../evals/evals.js";
@@ -118,7 +118,7 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
           features: { feedback: true, sources: true, history: true, voice: false, attachments: tpl.widget.attachments, helpCenter: tpl.widget.helpCenter },
           dailyTokenBudget: o.dailyTokenBudget ?? null,
         }),
-        encrypt(deriveKey(o.secretKey, "widget-secret-encryption"), `ea_whs_${randomToken(32)}`),
+        encrypt(deriveKey(o.secretKey, "widget-secret-encryption"), `ga_whs_${randomToken(32)}`),
       )
     ).id;
 

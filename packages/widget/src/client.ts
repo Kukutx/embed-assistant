@@ -18,7 +18,7 @@ import type {
   RunEvent,
   SearchResponse,
   Session,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import type { UserTokenProvider } from "./shared.js";
 
 /** Waits `ms`, or less if `signal` aborts. */
@@ -91,7 +91,7 @@ const TOKEN_REASONS: Record<string, string> = {
 function warnToken(err: ApiError) {
   const reason = (err.details as { reason?: unknown } | null)?.reason;
   const why = typeof reason === "string" ? (TOKEN_REASONS[reason] ?? reason) : err.message;
-  console.warn(`[embed-assistant] the user token was refused: ${why}`);
+  console.warn(`[m-ai-a] the user token was refused: ${why}`);
 }
 
 const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled"]);
@@ -204,7 +204,7 @@ export class Client {
 
   /** Per-browser key namespace for this widget. */
   key(name: string): string {
-    return `embed-assistant:${this.widgetId}:${name}`;
+    return `m-ai-a:${this.widgetId}:${name}`;
   }
   /** `where`: that storage, whatever the widget's setting ("session": this tab only). */
   get(name: string, where?: StorageKind): string | null {
@@ -369,7 +369,7 @@ export class Client {
       try {
         userToken = (await this.tokenProvider()) ?? undefined;
       } catch (err) {
-        console.warn("[embed-assistant] identify() provider failed; continuing anonymously", err);
+        console.warn("[m-ai-a] identify() provider failed; continuing anonymously", err);
       }
       if (stale()) return this.ensureSession();
     }

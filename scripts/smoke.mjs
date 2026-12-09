@@ -268,7 +268,7 @@ function client(timeoutMs) {
         method,
         body,
         redirect: "manual",
-        headers: { "user-agent": "embed-assistant-smoke", "x-request-id": `${tag}-${++n}`, ...headers },
+        headers: { "user-agent": "m-ai-a-smoke", "x-request-id": `${tag}-${++n}`, ...headers },
         signal: signal ?? AbortSignal.timeout(timeoutMs),
       });
       if (stream) return res;

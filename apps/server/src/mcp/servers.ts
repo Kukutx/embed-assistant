@@ -1,4 +1,4 @@
-import type { McpRemoteTool, McpServer, McpServerInput } from "@embed-assistant/protocol";
+import type { McpRemoteTool, McpServer, McpServerInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { encrypt } from "../lib/crypto.js";

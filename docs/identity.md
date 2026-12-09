@@ -28,12 +28,12 @@ Sessions created from a user token last at most one hour, so group changes on yo
 Expose an endpoint on your backend that returns a fresh token for the logged-in user, then:
 
 ```js
-EmbedAssistant.identify(async () => {
+MAiA.identify(async () => {
   const res = await fetch("/api/assistant-token", { credentials: "include" });
   return res.ok ? res.text() : null; // null = not signed in: anonymous, or the sign-in screen (access mode below)
 });
 // On logout:
-EmbedAssistant.identify(null);
+MAiA.identify(null);
 ```
 
 Switching identity starts a new conversation, so one person never sees another's history. What the widget keeps in the browser (the conversation, an open request for a person and its notices) belongs to one identity: it is dropped, with the anonymous id, when the page calls `identify(null)` after a signed-in user or a refused token (on a widget open to everyone the visitor goes on anonymously, see below), and when a session starts for someone else: another user, another refused user (told apart by the token's `sub`, read in the browser without checking it and never sent), or a visitor nobody identifies after one of those. A tab writes there only while the browser's identity is its own: after a sign-out or another user's sign-in in one tab, what other tabs still write is not kept. `identify()` called while a session is being started replaces it: the session starts again for the new identity. Calling it again with a new token function (a refreshed token, another view of a single-page site) changes nothing by itself: the widget checks the session at once, and only another user's drops what was kept and clears the screen, also while an answer is written. A page that calls `identify()` a moment after it loads keeps the same user's conversation and request: when the browser holds a signed-in user's state, the widget waits up to 3 seconds for `identify()` before it starts a session (a panel open at once, `ask()`), then goes on without it; other pages never wait. Nothing kept is loaded or followed before the identity is known, and a question asked during the wait is sent then, as that visitor's (in a new conversation when what was kept is someone else's).
@@ -61,8 +61,8 @@ With `signed-in`:
 - `POST /v1/sessions` without a user token answers **403 `sign_in_required`**. A refused token answers it too (with `details.reason`, see above), never an anonymous session; on widgets open to everyone it is a `401` with the same reason.
 - An event stream an anonymous visitor still has open ends at the next event or within 30 seconds.
 - Anonymous sessions started before the change stop working within seconds: every chat endpoint answers them 403 `sign_in_required`, so they cannot create conversations or ask questions; the widget then shows the sign-in screen, also from an answer or a conversation it was following.
-- The launcher still shows. A visitor who is not signed in (no `EmbedAssistant.identify()`, or a token function that returns `null`) sees a short sign-in screen instead of the chat, with the button when `signInUrl` is set, and no input box; the widget starts no session until a token is available. Once the page calls `identify()` with a token function, the chat appears; `identify(null)` shows the sign-in screen again.
-- A user token the server refuses (expired, signed with another secret, `exp` more than an hour ahead) also shows the sign-in screen, and the widget writes the reason in the browser console, for the site's developer: `[embed-assistant] the user token was refused: it has expired: return a fresh token from identify()`. On widgets open to everyone the visitor goes on anonymously, with the same console warning. Both work with servers before 1.0.42 too.
+- The launcher still shows. A visitor who is not signed in (no `MAiA.identify()`, or a token function that returns `null`) sees a short sign-in screen instead of the chat, with the button when `signInUrl` is set, and no input box; the widget starts no session until a token is available. Once the page calls `identify()` with a token function, the chat appears; `identify(null)` shows the sign-in screen again.
+- A user token the server refuses (expired, signed with another secret, `exp` more than an hour ahead) also shows the sign-in screen, and the widget writes the reason in the browser console, for the site's developer: `[m-ai-a] the user token was refused: it has expired: return a fresh token from identify()`. On widgets open to everyone the visitor goes on anonymously, with the same console warning. Both work with servers before 1.0.42 too.
 - Signed-in users work as before. Per-IP limits and the daily token budgets still apply.
 
 The public config (`GET /v1/widgets/{id}/config`) carries `access`, `signInUrl` and `signInMessage` (absent on servers before 1.0.42, which means everyone).

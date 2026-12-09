@@ -96,7 +96,7 @@ describe("command names in hints", () => {
       // Already seeded: a new key works with a long text in the environment, and texts given are reported as not applied.
       const key = run(["--new-admin-key"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "x".repeat(501) });
       expect(key.status, key.stderr).toBe(0);
-      expect(key.stdout).toMatch(/New admin key for tenant Default .*\n\n {2}ea_admin_\S+/);
+      expect(key.stdout).toMatch(/New admin key for tenant Default .*\n\n {2}ga_admin_\S+/);
       const again = run(["--greeting", "Hello"], { PUBLIC_BASE_URL: "https://assistant.example.org" });
       expect(again.status, again.stderr).toBe(0);
       expect(again.stdout).toContain("Already seeded.");
