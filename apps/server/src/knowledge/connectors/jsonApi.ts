@@ -395,6 +395,33 @@ export interface ApiReadOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Response bytes one read may hold (tests lower it). */
   maxBytes?: number | undefined;
+  /** How many times a page answered 429 or 503 is tried again (default MAX_RETRIES). */
+  retries?: number | undefined;
+  /** Ends the read, the request under way included (a deadline). */
+  signal?: AbortSignal | undefined;
+  /** Called before every request, redirects and retries included; throws ReadLimitReached to end the read. */
+  onRequest?: (() => void) | undefined;
+}
+
+/** A read its caller ended (`onRequest`): passed on as it is, never taken for a page that failed. */
+export class ReadLimitReached extends Error {}
+
+/** Requests a test of the settings sends at most, redirects included (POST /sources/test-api and /sources/test-feed). */
+export const TEST_MAX_REQUESTS = 10;
+
+/**
+ * The limits of a test of the settings, which a person waits for: no retries (a 429 or 503 is the answer),
+ * TEST_MAX_REQUESTS requests in all, and `timeoutMs` for the whole test, the request under way included.
+ */
+export function testLimits(timeoutMs: number): Required<Pick<ApiReadOptions, "retries" | "signal" | "onRequest">> {
+  let sent = 0;
+  return {
+    retries: 0,
+    signal: AbortSignal.timeout(timeoutMs),
+    onRequest: () => {
+      if (++sent > TEST_MAX_REQUESTS) throw new ReadLimitReached(`the test stopped after ${TEST_MAX_REQUESTS} requests, the most a test sends`);
+    },
+  };
 }
 
 export interface ApiPage {
@@ -446,7 +473,7 @@ function linkedNext(p: ApiReadConfig["pagination"], data: unknown, pageUrl: stri
 }
 
 /**
- * One request. 429 and 503 are retried after Retry-After (or a short backoff), a few times and
+ * One request. 429 and 503 are retried after Retry-After (or a short backoff), a few times (`retries`) and
  * never for longer than a minute at once; then ApiThrottled. A 304 counts only for the URL asked.
  */
 async function fetchPage(url: string, cfg: ApiPagesConfig, o: ApiReadOptions, origin: string, known: ApiPageRecord | undefined): Promise<Fetched> {
@@ -459,10 +486,12 @@ async function fetchPage(url: string, cfg: ApiPagesConfig, o: ApiReadOptions, or
       maxBytes: MAX_RESPONSE_BYTES,
       accept: ACCEPT,
       headers: { ...(sameOrigin ? o.headers : {}), ...conditionalHeaders(validators ? { etag: validators.etag, last_modified: validators.lastModified } : null) },
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.onRequest ? { onRequest: o.onRequest } : {}),
     });
     if (res.status === 429 || res.status === 503) {
       const wait = retryAfterMs(res.headers["retry-after"]) ?? 1000 * 2 ** attempt;
-      if (attempt >= MAX_RETRIES || wait > MAX_RETRY_WAIT_MS) {
+      if (attempt >= (o.retries ?? MAX_RETRIES) || wait > MAX_RETRY_WAIT_MS) {
         throw new ApiThrottled(`HTTP ${res.status} (the API asks to slow down${wait > MAX_RETRY_WAIT_MS ? ` for ${Math.ceil(wait / 1000)} s` : ""})`, res.status);
       }
       o.check?.();
@@ -556,6 +585,7 @@ export async function* readApiPages(apiUrl: string, cfg: ApiPagesConfig, o: ApiR
     try {
       page = await fetchPage(url, cfg, o, origin, before);
     } catch (err) {
+      if (err instanceof ReadLimitReached) throw err;
       // There even throttling keeps the items read: only whether more follow is unknown.
       if (atLimit) throw stop(pageError(err, (m) => m, o.allowPrivate).message);
       throw pageError(err, (m) => (n === 1 ? m : `page ${n}: ${m}`), o.allowPrivate);

@@ -346,6 +346,8 @@
 "The address did not return JSON: check that it is the API's address, not a web page.": "该地址没有返回 JSON：请确认这是 API 地址，而不是网页。",
 "The API could not be reached: check the address.": "无法连接 API：请检查地址。",
 "The API did not answer in time.": "API 没有及时响应。",
+"The API did not answer within {0} seconds, the longest a test waits. A sync waits longer.": "API 在 {0} 秒内没有响应，这是一次测试最长的等待时间。同步时会等待更久。",
+"The API asked to wait (error {0}): try the test again later. A sync waits and tries again.": "API 要求稍后再试（错误 {0}）：请稍后重新测试。同步时会等待并重试。",
 "No list was found at the items path: check it (leave it empty when the response is the list itself).": "在条目路径处没有找到列表：请检查（如果响应本身就是列表，请留空）。",
 "The API could not be read.": "无法读取 API。",
 "Its /.well-known/openid-configuration is checked when you save.": "保存时会检查它的 /.well-known/openid-configuration。",

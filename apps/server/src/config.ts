@@ -175,6 +175,8 @@ const EnvSchema = z.object({
   UPLOAD_BYTES_PER_DAY_SUBJECT: z.coerce.number().int().min(1).default(50 * 1024 * 1024),
   /** 0 = no cap. */
   UPLOAD_STORAGE_PER_TENANT: z.coerce.number().int().min(0).default(0),
+  /** Searches of the console's test search (`GET /v1/admin/assistants/{id}/search`) per tenant per minute; each may call the embeddings model. */
+  RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE: z.coerce.number().int().min(1).default(60),
   /** Alerts of the capacity report (console overview); see docs/configuration.md. */
   CAPACITY_ALERT_MIN_ANSWERS: z.coerce.number().int().min(1).max(1_000_000).default(10),
   CAPACITY_ALERT_FALLBACK_PERCENT: z.coerce.number().min(1).max(100).default(10),
@@ -243,6 +245,8 @@ const EnvSchema = z.object({
     .max(256)
     .regex(/^[\x21-\x7e][\x20-\x7e]*$/, "printable ASCII characters only, e.g. MyCity-assistant/1.0 (+https://www.example.org/assistant)")
     .optional(),
+  /** The longest a test of an API or feed source's settings may take in all (ms), its requests included; a sync waits longer. */
+  SOURCE_TEST_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   /** Allow actions, webhooks and MCP servers on private/loopback addresses (self-hosted intranets). */
   OUTBOUND_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /** Default retention for conversations in days (0 = keep forever); tenants can override it. */

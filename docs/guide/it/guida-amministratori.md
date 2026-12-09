@@ -284,7 +284,7 @@ Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, s
 
 1. **Aggiungi una fonte**, tipo **API (JSON)**, **URL** dell'API.
 2. In **Impostazioni dell'API**: **Intestazioni (JSON, salvate cifrate)** per la chiave, se l'API la richiede (dopo il salvataggio non viene più mostrata); **Percorso degli elementi** (dove si trova l'elenco nella risposta; vuoto se la risposta è già l'elenco); **Campo del titolo (obbligatorio)** e **Campi del contenuto (obbligatori)**; i campi facoltativi **Campo ID**, **Campo URL**, **Campo della data di pubblicazione**, **Campo dell'ultimo aggiornamento**; **Ordine delle date** (**Prima il giorno (31/12/2026)** o **Prima il mese (12/31/2026)**, secondo come l'API scrive le date con l'anno in fondo); **Formato del contenuto**; gli eventuali **Modello di URL** e **Modello del documento**; **Paginazione**.
-3. Premi **Prova**: vedi quanti elementi contiene la prima pagina e i primi documenti così come verranno salvati, senza salvare nulla.
+3. Premi **Prova**: vedi quanti elementi contiene la prima pagina e i primi documenti così come verranno salvati, senza salvare nulla. Una prova attende al massimo 10 secondi e non riprova quando l'API chiede di attendere: l'aggiornamento della fonte attende più a lungo, quindi anche un'API lenta si può aggiungere.
 4. Premi **Aggiungi**.
 
 Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte protegge ciò che ha già: non elimina nulla e l'errore sotto lo **Stato** (apri **Dettagli tecnici**) indica quale campo o quale conteggio controllare. Mostra il messaggio a chi gestisce quel sistema.
@@ -314,7 +314,7 @@ Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come 
 
 1. **Aggiungi una fonte**, tipo **Domande suggerite (feed)**, **URL** dell'elenco.
 2. In **Impostazioni del feed** i valori predefiniti leggono un feed `content_feed`; per un altro elenco modifica **Percorso degli elementi**, **Campo del testo** (la frase che vedono i visitatori), **Campo della lingua**, **Campo della posizione** e gli eventuali **Campo della pagina (facoltativo)** e **Campo ID (facoltativo)**. **Lingua degli elementi che non la indicano**: vuoto vuol dire la lingua dell'installazione. **Intestazioni (JSON, salvate cifrate)** se l'elenco richiede una chiave di accesso.
-3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
+3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente). Di un elenco con molte pagine, una prova legge solo le prime e ne mostra gli elementi.
 4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
 
 Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono, e solo finché i **Tag di accesso** del feed comprendono `public`: le domande suggerite si vedono da chiunque apra il widget. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
