@@ -9,6 +9,8 @@ const CONV_CHANNEL = "ea_conversation_events";
 const RESYNC = Symbol("resync");
 /** Most announcements sent in one statement. */
 const ANNOUNCE_BATCH = 500;
+/** Longest wait for the last announcements when the server stops. */
+const FLUSH_MAX_MS = 5000;
 
 export type RunEventData<T extends RunEventType> = Extract<RunEvent, { type: T }>["data"];
 /** Appends the next event of a run in progress. */
@@ -25,6 +27,14 @@ export interface RunAnnouncement {
   event: RunEvent | null;
 }
 
+export interface RunEventBusOptions {
+  /**
+   * Opens the connection that sends announcements (one, apart from the pool), when the first is sent.
+   * Without it they go through the pool.
+   */
+  announcer?: () => Sql;
+}
+
 /**
  * Run events are persisted (source of truth, enables resume) and delivered: in-process to this
  * instance's subscribers, and to other instances in the NOTIFY payload, so a stream rarely needs
@@ -33,6 +43,8 @@ export interface RunAnnouncement {
  * Postgres commits transactions that sent NOTIFY one at a time, across the whole server. So an
  * instance has at most one such statement in flight: an event appended meanwhile is stored
  * without NOTIFY and announced right after, with the others that waited, in one statement.
+ * That statement has a connection of its own, as listening does, so it never waits behind
+ * another query (a slow report, say) on a connection of the pool.
  */
 export class RunEventBus {
   private readonly local = new EventEmitter();
@@ -43,8 +55,13 @@ export class RunEventBus {
   private queued: string[] = [];
   /** The statement that sends notifications, while one is in flight. */
   private announcing: Promise<void> | null = null;
+  private announcer: Sql | null = null;
+  private closed = false;
 
-  constructor(private readonly sql: Sql) {
+  constructor(
+    private readonly sql: Sql,
+    private readonly opts: RunEventBusOptions = {},
+  ) {
     this.local.setMaxListeners(0);
   }
 
@@ -67,9 +84,8 @@ export class RunEventBus {
     type: T,
     data: RunEventData<T>,
   ): Promise<void> {
-    const { sql } = this;
     // Events up to 7500 bytes travel in the payload; larger ones are read from the table.
-    const stored = sql`
+    const stored = (sql: Sql) => sql`
       e AS (
         INSERT INTO run_events (run_id, seq, type, data) VALUES (${runId}, ${seq}, ${type}, ${sql.json(data as never)})
         RETURNING run_id, seq, type, data, created_at),
@@ -84,13 +100,14 @@ export class RunEventBus {
     let event: string;
     if (this.announcing) {
       // Stored without NOTIFY, so this commit does not wait in line; announced once the statement in flight ends.
-      const [row] = await sql<{ event: string; payload: string }[]>`WITH ${stored} SELECT event, payload FROM n`;
+      const [row] = await this.sql<{ event: string; payload: string }[]>`WITH ${stored(this.sql)} SELECT event, payload FROM n`;
       this.queued.push(row!.payload);
       this.announce();
       event = row!.event;
     } else {
       // Nothing in flight, so nothing waits either (see announce): stored and announced in one statement.
-      const statement = sql<{ event: string }[]>`WITH ${stored} SELECT n.event, pg_notify(${CHANNEL}, n.payload)::text AS notified FROM n`;
+      const sql = this.announcerSql();
+      const statement = sql<{ event: string }[]>`WITH ${stored(sql)} SELECT n.event, pg_notify(${CHANNEL}, n.payload)::text AS notified FROM n`;
       this.announcing = this.track(statement);
       const [row] = await statement;
       event = row!.event;
@@ -106,7 +123,7 @@ export class RunEventBus {
     if (this.announcing || !this.queued.length) return;
     const batch = this.queued.splice(0, ANNOUNCE_BATCH);
     // Lost if this fails, as a notification can be: a stream elsewhere then reads the table within 2 seconds.
-    this.announcing = this.track(this.sql`SELECT count(pg_notify(${CHANNEL}, p))::int AS n FROM unnest(${batch}::text[]) AS p`);
+    this.announcing = this.track(this.announcerSql()`SELECT count(pg_notify(${CHANNEL}, p))::int AS n FROM unnest(${batch}::text[]) AS p`);
   }
 
   /** Ends when `statement` does, failed or not (a failed append throws to its caller); then the announcements that wait leave. */
@@ -122,9 +139,31 @@ export class RunEventBus {
       });
   }
 
-  /** Waits until the announcements that wait have been sent, e.g. before the pool closes. */
-  async flush(): Promise<void> {
-    while (this.announcing) await this.announcing;
+  /** The connection that sends announcements, opened at the first; the pool once closed or without one. */
+  private announcerSql(): Sql {
+    if (this.closed || !this.opts.announcer) return this.sql;
+    return (this.announcer ??= this.opts.announcer());
+  }
+
+  /** Waits (up to `maxMs`) until the announcements that wait have been sent; false when some still wait. */
+  async flush(maxMs = FLUSH_MAX_MS): Promise<boolean> {
+    const deadline = Date.now() + maxMs;
+    while (this.announcing && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([this.announcing, new Promise((r) => (timer = setTimeout(r, deadline - Date.now())))]);
+      clearTimeout(timer);
+    }
+    return !this.announcing && !this.queued.length;
+  }
+
+  /** Before the pool closes: the last announcements are sent (for up to `maxMs`), then their connection closes. */
+  async close(maxMs = FLUSH_MAX_MS): Promise<boolean> {
+    const sent = await this.flush(maxMs);
+    this.closed = true;
+    const announcer = this.announcer;
+    this.announcer = null;
+    await announcer?.end({ timeout: 5 }).catch(() => {});
+    return sent;
   }
 
   /**
