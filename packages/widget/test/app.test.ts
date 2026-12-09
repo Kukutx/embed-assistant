@@ -389,26 +389,57 @@ describe("focus", () => {
   const decided = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/runs/run_1/tool-results").map((r) => r.body);
 
   for (const [name, which, approved] of [["Allow", "allow", true], ["Don't allow", "deny", false]] as const) {
-    it(`${name} from the keyboard: the card goes away and the focus moves on to the input box`, async () => {
+    it(`${name} from the keyboard: the card goes away and the focus moves on to the input box, the page not scrolled`, async () => {
       const a = await approval();
       const button = a[which];
+      // An inline chat taller than the window would scroll the page to the box, away from the answer.
+      const focus = vi.spyOn(a.w.$<HTMLTextAreaElement>(".ea-input")!, "focus");
       button.focus();
       button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       button.click();
       await until(() => !a.w.$(".ea-confirm"));
       expect(decided(a.w)).toEqual([{ callId: "c1", approved }]);
       expect(a.w.root.activeElement).toBe(a.w.$(".ea-input"));
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
     });
   }
 
-  it("Allow after a tap: the focus stays out of the input box (no phone keyboard over the answer)", async () => {
+  it("Allow after a tap: the focus moves to the answer, not to the input box (no phone keyboard over it), the page not scrolled", async () => {
     const { w, allow } = await approval();
+    const answer = allow.closest<HTMLElement>(".ea-msg-assistant")!;
+    const focus = vi.spyOn(answer, "focus");
     allow.focus();
     allow.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
     allow.click();
     await until(() => !w.$(".ea-confirm"));
     expect(decided(w)).toEqual([{ callId: "c1", approved: true }]);
-    expect(w.root.activeElement).not.toBe(w.$(".ea-input"));
+    expect(w.root.activeElement).toBe(answer);
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    // Focusable only while it holds the focus.
+    w.$<HTMLTextAreaElement>(".ea-input")!.focus();
+    expect(answer.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("Ask a question on Home moves the focus to the input box without scrolling the page", async () => {
+    const w = mount(undefined, {}, (path) => (path.endsWith("/config") ? helpConfig() : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-ask"));
+    const focus = vi.spyOn(w.$<HTMLTextAreaElement>(".ea-input")!, "focus");
+    w.$<HTMLButtonElement>(".ea-ask")!.click();
+    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it("a new conversation from the menu moves the focus to the input box without scrolling the page", async () => {
+    const w = mount(undefined);
+    await ask(w);
+    const focus = vi.spyOn(w.$<HTMLTextAreaElement>(".ea-input")!, "focus");
+    w.$<HTMLButtonElement>("[aria-haspopup=menu]")!.click();
+    w.$$("[role=menuitem]")[0]!.click();
+    await until(() => w.$(".ea-welcome"));
+    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+    expect(focus.mock.calls.length).toBeGreaterThan(0);
+    expect(focus.mock.calls.every(([o]) => (o as FocusOptions | undefined)?.preventScroll === true)).toBe(true);
   });
 });
 

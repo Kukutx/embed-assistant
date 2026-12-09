@@ -145,6 +145,7 @@ a.ea-notice:hover{border-color:var(--ea-faint)}
 .ea-panel[dir=rtl] :is(.ea-suggestion,.ea-link-card,.ea-notice,.ea-source,.ea-help-row,.ea-menu-item,.ea-content a) svg.ea-dir{transform:scaleX(-1)}
 
 .ea-msg{margin:0 0 18px;display:flex;flex-direction:column}
+.ea-msg:focus{outline:none}
 .ea-msg-user{align-items:flex-end}
 .ea-meta{display:flex;align-items:baseline;gap:6px;margin-top:4px;font-size:var(--ea-font-size-xs);line-height:1.3;color:var(--ea-muted);white-space:nowrap}
 .ea-meta b{font-weight:400}

@@ -296,6 +296,14 @@ export class Composer {
     label(btn, busy ? t.stop : t.send);
   }
 
+  /**
+   * The focus to the input box after an action elsewhere in the panel, without scrolling: in an inline chat taller than
+   * the window, scrolling would move the page away from what the visitor is reading (typing brings the box into view).
+   */
+  focus() {
+    this.input.focus({ preventScroll: true });
+  }
+
   /** A question that went nowhere: back in the box, unless the visitor typed something else. */
   restore(text: string) {
     if (this.input.value) return;

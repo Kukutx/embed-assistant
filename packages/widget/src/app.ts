@@ -313,7 +313,7 @@ class App {
         this.composer.clearPending();
         if (this.nav.view === "chat") this.renderChat();
         this.composer.syncSendButton();
-        if (focus && this.nav.view === "chat") this.composer.input.focus();
+        if (focus && this.nav.view === "chat") this.composer.focus();
       },
     };
   }
@@ -708,7 +708,7 @@ class App {
       openArticle: (id) => void help.article(id, "chat"),
       start: () => welcome(home),
       links: () => linkList(env),
-      focusInput: () => composer.input.focus(),
+      focusInput: () => composer.focus(),
     });
 
     // events
@@ -1041,7 +1041,7 @@ class App {
 
   private showChat() {
     this.renderChat();
-    this.composer.input.focus();
+    this.composer.focus();
   }
 
   private newChat() {
