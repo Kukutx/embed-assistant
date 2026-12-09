@@ -256,7 +256,12 @@ with 1.0.44 that wait is gone and writes wait for the disk (the WAL), the
 next limit. The server's event store alone (pool of 10, another instance
 listening) took about 520 to 630 events a second on 1.0.43 whether 10, 50
 or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.44, each one
-reaching the other instance in order with its content. 50 streams dropped
+reaching the other instance in order with its content. Measured again on
+2026-12-09 with announcements on their own connection: the same within the
+noise of the busy PC (490 to 1,230 events a second, against 120 to 370 on
+1.0.43), and with 9 of the pool's 10 connections held by slow queries each
+event reached the other instance at most 150 ms after it was stored (up to
+1.6 s while announcements shared the pool). 50 streams dropped
 twice and resumed at once ended complete, with no gaps or repeats.
 
 Visitors behind one IP address, with the default limits: on 1.0.43, of 25
