@@ -15,7 +15,7 @@ reverse proxy (`TRUST_PROXY=true` there).
 the server and Caddy (automatic certificates), opens the firewall and
 schedules daily backups with one command.
 
-**Kubernetes**: the Helm chart in [`deploy/helm/embed-assistant`](../deploy/helm/embed-assistant)
+**Kubernetes**: the Helm chart in [`deploy/helm/m-ai-a`](../deploy/helm/m-ai-a)
 runs the server with a hardened pod (non-root, read-only root filesystem, no
 capabilities, no service account token), startup/liveness/readiness probes,
 a rolling update that never drops below the desired replicas, a
@@ -23,16 +23,20 @@ PodDisruptionBudget, optional HPA, Ingress, NetworkPolicy, ServiceMonitor, a
 models config as a ConfigMap and a separate worker Deployment if you want one.
 
 ```bash
-kubectl create secret generic embed-assistant-env \
+kubectl create secret generic m-ai-a-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/m_ai_a?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ga deploy/helm/embed-assistant \
-  --set existingSecret=embed-assistant-env \
+helm install ga deploy/helm/m-ai-a \
+  --set existingSecret=m-ai-a-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
   --set 'ingress.hosts[0].paths[0].path=/' --set 'ingress.hosts[0].paths[0].pathType=Prefix'
 ```
+
+A release installed before 1.0.45 sets `nameOverride` to the chart's name then, `embed-assistant`, to keep
+its resource names: see the [chart's README](../deploy/helm/m-ai-a/README.md), which also has the steps to go
+back below 1.0.45.
 
 The chart does not run Postgres. Use a managed Postgres 15+ with the
 `pgvector` extension, or your Postgres operator.
@@ -297,7 +301,7 @@ What to keep:
 | Item | Why |
 | --- | --- |
 | The Postgres database | Everything: configuration, knowledge, conversations, audit log. |
-| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets) are encrypted with it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
+| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets, people's authenticator apps) are encrypted with it, and console recovery codes are checked with a key derived from it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
 | `models.json` and your environment | To recreate the deployment. |
 
 **Recommended**: continuous archiving with point-in-time recovery (managed
@@ -313,7 +317,7 @@ the `vector` extension available, then start the server with the same
 `SECRET_KEY`:
 
 ```bash
-createdb embed_assistant
+createdb m_ai_a
 pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
@@ -338,6 +342,12 @@ missing until someone enters it again; nothing else is lost:
 | API source headers | The source is not updated | Knowledge: Edit, enter the headers |
 | Webhook signing secret | Nothing is delivered (deliveries are retried for about 4 hours) | Webhooks: Rotate secret, then give the new one to the receiving side |
 | Single sign-on client secret | Single sign-on stops; admin API keys still sign in | Team and sign-in: enter the client secret |
+| A person's authenticator app | Their codes cannot be checked; the sign-in page asks for a recovery code | Team and sign-in: Reset second factor (or [`console-access`](#console-access)) |
+
+Console recovery codes are not encrypted but checked with a key derived
+from `SECRET_KEY`: under another key they stop working too. People who have
+neither a readable authenticator app nor a working code need a reset of their
+second factor; a person who also used passkeys signs in with one.
 
 The server says which ones: at start the log has one warning per secret
 (`a saved secret cannot be read`, with its kind in `secret`, its `id` and
@@ -370,7 +380,12 @@ indexes by hand first with `CREATE INDEX CONCURRENTLY`, or upgrade in a short
 maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
-not rolled back.
+not rolled back. Going back below 1.0.45 needs one step first: ten minutes after it starts,
+1.0.45 moves the stored secrets to a key that earlier versions cannot read. Move
+them back with the 1.0.45 image while no 1.0.45 server runs: `upgrade.sh` of
+1.0.45 or later does it; otherwise follow the steps for
+[a single server](../deploy/single-server/README.md#going-back-to-a-version-before-1045) (also Docker
+Compose by hand, SSH deploy and Oracle Cloud) or [Helm](../deploy/helm/m-ai-a/README.md#going-back-to-a-version-before-1045).
 
 ### The database image
 
@@ -383,9 +398,9 @@ so indexes on text columns built under one may be out of order under the other. 
 the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
-The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
+The commands below run in the install directory (`/opt/m-ai-a`) with `sudo`,
 since `.env` is readable by root only, and act on the bundled database service and its
-database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+database `m_ai_a`, as `backup.sh` does. A block in parentheses stops at the
 first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
 server, its OS and pgvector are managed there and none of this applies. If the Deploy
 workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
@@ -429,7 +444,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   sudo chmod +x upgrade.sh
   ```
 - **Another collation version** (the query above shows a value other than 2.36, or
-  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  Postgres logs `database "m_ai_a" has a collation version mismatch`): go back
   to the default OS, which CI tests, with the server stopped until every index is
   rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
   rebuilds every index, which takes a while on a large database.
@@ -438,7 +453,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   created on the new image already has pgvector 1.0: if
 
   ```sh
-  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  sudo docker compose exec -T db psql -tA -U postgres -d m_ai_a -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
   ```
 
   prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
@@ -478,7 +493,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
     sudo ./backup.sh
     sudo docker compose stop server
     sudo docker compose up -d --wait db
-    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d m_ai_a -c "ALTER EXTENSION vector UPDATE"
     sudo docker compose start server
   )
   ```
@@ -502,11 +517,16 @@ schedule. No downtime, no lost sessions:
    It reports, per table, how many values were re-encrypted, and exits with
    code 2 if a value cannot be decrypted with any configured key (see
    [restored under another key](#restored-under-another-key)).
-3. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
+3. Recovery codes cannot be re-encrypted (only a keyed hash of each is
+   stored). They keep working while the old key is in `SECRET_KEY_PREVIOUS`:
+   ask the people who sign in with a password to make new ones in **My
+   account** (**Make new recovery codes**) before you remove it.
+4. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
    default), remove `SECRET_KEY_PREVIOUS` and redeploy.
 
 Single sign-on attempts in progress during the switch (a few minutes) may
-need to be retried. Rotating `SECRET_KEY` does not change widget identity
+need to be retried, and held sign-in attempts start over (they are keyed with
+`SECRET_KEY`). Rotating `SECRET_KEY` does not change widget identity
 secrets, admin keys or webhook signing secrets themselves; rotate those
 individually in the console or API if they may have leaked.
 
@@ -546,6 +566,49 @@ cap only as a safety net above what the retention keeps.
 Keep the platform token out of tenant hands: it controls every tenant. Put
 the platform API behind your internal network if you can (it lives under
 `/v1/platform/`).
+
+## Console access
+
+People sign in to the console with single sign-on or with a password of the
+console's own ([access.md](access.md)). For the e-mails that passwords need
+(set-password links, forgot password, notices), set `SMTP_URL` and
+`MAIL_FROM` ([configuration](configuration.md#data)); without them, admins copy
+links and hand them over. Behind a reverse proxy, set `TRUST_PROXY`: sign-in
+attempts are held per client address, and without it every person shares the
+proxy's.
+
+### The `console-access` command
+
+When nobody can get into an organization's console (its only owner lost
+their second factor, or single sign-on stopped working while its passwords
+are off), whoever runs the server can let people back in. It adds no power:
+they already hold `SECRET_KEY` and the database. It only works typed by a
+person in a terminal: it asks for the e-mail (or the organization id) again
+before it changes anything, has no `--yes`, and does nothing when it is not
+run interactively.
+
+```bash
+# In the image (docker compose exec allocates a terminal; with kubectl use exec -it):
+docker compose exec server node dist/cli/consoleAccess.js list --tenant ten_…
+# From a source checkout:
+pnpm --filter @m-ai-a/server console-access list --tenant ten_…
+```
+
+| Command | What it does |
+| --- | --- |
+| `list --tenant <id>` | The organization's people: role, how they sign in, second factors, and whether passwords are allowed. |
+| `password-link --tenant <id> --email <e-mail>` | Prints a set-password link once (an invitation for someone without a password, else a reset); a new link ends older ones. Refused while the organization's passwords are off, and for a disabled person. |
+| `reset-second-factor --tenant <id> --email <e-mail>` | Removes the person's authenticator app, passkeys and recovery codes and signs them out; they are told by e-mail, and an owner or admin sets up a new factor at the next sign-in. |
+| `unlock --tenant <id> --email <e-mail>` | Lets the e-mail's held sign-in attempts through again, also when it has accounts in other organizations. |
+| `passwords-on --tenant <id> [--keep-passwords]` | Turns the organization's passwords back on: the way in when single sign-on stopped working while they were off. Without `--keep-passwords` the passwords people had are cleared, so follow with `password-link`. |
+
+The organization id (`ten_…`) is `tenantId` in `GET /v1/admin/me` (with an
+admin key of that organization), or in the platform API's tenant list. The
+link is printed only on the terminal: it is never logged or stored, and it is
+as good as the password it sets, so hand it over safely. Every run for an
+existing organization, refused ones included, is written to that
+organization's audit log as `auth.recovery-cli`, by actor type `system` named
+`server command line (<user>@<host>)`, with the command and the e-mail.
 
 ## Readiness check
 
@@ -672,19 +735,21 @@ names tenants and connections: keep its output out of logs that others can read.
 `/healthz` (process alive) and `/readyz` (database reachable, and not
 shutting down) for probes; `/metrics` in Prometheus format. Without
 `METRICS_TOKEN`, `/metrics` is public (in production a warning is logged at
-start): set the token, or block the path at the proxy. Useful alerts:
+start): set the token, or block the path at the proxy. Until 1.0.48 at the earliest every metric
+is also served under its name before 1.0.45 (`ea_runs_total` for `ga_runs_total`...), so dashboards and
+alerts keep working while you switch them to the `ga_` names. Useful alerts:
 
 | Signal | Metric |
 | --- | --- |
-| Answers failing | `rate(ea_runs_total{status="failed"}[5m])` relative to all runs |
-| Slow first token | `histogram_quantile(0.95, rate(ea_time_to_first_token_ms_bucket[5m]))` |
-| Model provider trouble | `rate(ea_model_failovers_total[5m]) > 0` |
-| Model deployment paused after failures | `increase(ea_model_circuit_open_total[15m]) > 0` |
-| Daily token budget used up (answers in extractive mode) | `increase(ea_budget_extractive_runs_total[1h]) > 0` |
-| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ea_queued_runs > 0`, `rate(ea_rejected_total[5m])` by `reason` |
-| Webhooks failing | `rate(ea_webhook_deliveries_total{status="error"}[15m])` |
-| Guardrail classifier unavailable | `rate(ea_guardrail_checks_total{result="error"}[15m])` |
-| Spend | `increase(ea_model_tokens_total[1d])` by deployment |
+| Answers failing | `rate(ga_runs_total{status="failed"}[5m])` relative to all runs |
+| Slow first token | `histogram_quantile(0.95, rate(ga_time_to_first_token_ms_bucket[5m]))` |
+| Model provider trouble | `rate(ga_model_failovers_total[5m]) > 0` |
+| Model deployment paused after failures | `increase(ga_model_circuit_open_total[15m]) > 0` |
+| Daily token budget used up (answers in extractive mode) | `increase(ga_budget_extractive_runs_total[1h]) > 0` |
+| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ga_queued_runs > 0`, `rate(ga_rejected_total[5m])` by `reason` |
+| Webhooks failing | `rate(ga_webhook_deliveries_total{status="error"}[15m])` |
+| Guardrail classifier unavailable | `rate(ga_guardrail_checks_total{result="error"}[15m])` |
+| Spend | `increase(ga_model_tokens_total[1d])` by deployment |
 
 Traces go to any OpenTelemetry backend ([configuration.md](configuration.md#tracing-opentelemetry)),
 and every log line is JSON with a request id that also appears in error

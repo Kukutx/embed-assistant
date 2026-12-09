@@ -16,7 +16,7 @@ import {
   ModelOrderInput,
   OUTPUT_MARKINGS,
   OutputMarkingList,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import {
   createConnection,

@@ -1,4 +1,4 @@
-/** Print the OpenAPI document without a database: `pnpm --filter @embed-assistant/server openapi > openapi.json` */
+/** Print the OpenAPI document without a database: `pnpm --filter @m-ai-a/server openapi > openapi.json` */
 import { Hono } from "hono";
 import { loadConfigOrExit } from "../config.js";
 import { registerRoutes } from "../http/app.js";

@@ -28,7 +28,7 @@ Then in `.env`:
 | `EMBEDDINGS_*` (optional) | Vector search; helps when visitors use different words than the pages |
 | `TRUST_PROXY=true` | Only if a reverse proxy you control terminates HTTPS in front of the server |
 
-Run `docker compose up -d` again after changing `.env`. On a single VM (for example a free Oracle Cloud Arm instance), [deploy/single-server](../deploy/single-server/) installs everything with automatic HTTPS and daily backups in one command. Put the server behind HTTPS (Caddy, nginx, a load balancer) with response buffering off for `/v1/runs/*/events` ([details](operations.md#deploying)). For production, use the published image `ghcr.io/kukutx/embed-assistant:<version>` and a managed Postgres with backups ([backups](operations.md#backups-and-restore)).
+Run `docker compose up -d` again after changing `.env`. On a single VM (for example a free Oracle Cloud Arm instance), [deploy/single-server](../deploy/single-server/) installs everything with automatic HTTPS and daily backups in one command. Put the server behind HTTPS (Caddy, nginx, a load balancer) with response buffering off for `/v1/runs/*/events` ([details](operations.md#deploying)). For production, use the published image `ghcr.io/kukutx/m-ai-a:<version>` and a managed Postgres with backups ([backups](operations.md#backups-and-restore)).
 
 ## 3. Connect the knowledge
 
@@ -53,7 +53,7 @@ One tag before `</body>`, on every page where it should appear:
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Single-page apps set `window.EmbedAssistantConfig` instead ([examples](../examples/)). If the site has a strict Content Security Policy, allow the server's origin in `script-src` and `connect-src`. To start small, show it only on the help pages, or only to signed-in staff with a [user token](identity.md).
+Single-page apps set `window.MAiAConfig` instead ([examples](../examples/)). If the site has a strict Content Security Policy, allow the server's origin in `script-src` and `connect-src`. To start small, show it only on the help pages, or only to signed-in staff with a [user token](identity.md).
 
 Then run the [deployment check](operations.md#checking-a-deployment) with the site's address as `--origin`: it confirms the site is allowed and that answers stream through the proxy.
 

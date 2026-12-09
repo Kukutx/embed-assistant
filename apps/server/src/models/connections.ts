@@ -20,7 +20,7 @@ import type { ModelRegistry, TenantDeployment, TenantOrder } from "./registry.js
 import { ModelError, type ChatModel } from "./types.js";
 import { modelProblem, type ModelProblemCode } from "./problems.js";
 import { ApiError } from "../lib/errors.js";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 import { ANTHROPIC_API_URL, dataLocation } from "./location.js";
 import { regionOf, storedRegion } from "./region.js";

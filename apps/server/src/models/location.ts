@@ -1,6 +1,6 @@
 // Where a model sends the data: a server on this network, or a service outside it.
 import { isIPv4 } from "node:net";
-import type { DataLocation } from "@embed-assistant/protocol";
+import type { DataLocation } from "@m-ai-a/protocol";
 import { parse } from "tldts";
 
 /** Where a Claude connection without an address of its own sends the data: Anthropic's API. */

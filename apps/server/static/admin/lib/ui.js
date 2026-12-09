@@ -3,7 +3,7 @@
 import { LANG, LANGS, setLang, tx } from "./i18n.js";
 import { contactHref, currentBrand, PRODUCT_NAME, useBrand } from "./brand.js";
 
-export const KEY = "embed-assistant-admin-key";
+export const KEY = "m-ai-a-admin-key";
 export const app = document.getElementById("app");
 
 // ------------------------------------------------------------------ helpers
@@ -210,6 +210,15 @@ const ERROR_TEXTS = () => ({
 /** Why something clashed (409 `details.reason`). */
 const CONFLICTS = () => ({
   user_exists: tx("A person with this e-mail address is already in the team."),
+  last_owner: tx("The team needs at least one Owner who is not disabled: make someone else an Owner first."),
+  no_password: tx("This person has no password yet: send them an invitation link."),
+  has_password: tx("This person already has a password: send them a link to set a new one."),
+  passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
+  user_disabled: tx("This person is disabled: enable them first."),
+  email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
+  sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
+  sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
+  last_sso_owner: tx("While passwords are off, at least one Owner must be able to sign in with single sign-on: turn passwords on first."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
@@ -224,6 +233,8 @@ const OWNER_ONLY = () => ({
   "sso.issuer": tx("Only an Owner can change or remove the single sign-on provider."),
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
   "sso.settings": tx("Only an Owner can change single sign-on."),
+  "settings.local-passwords": tx("Only an Owner can turn passwords on or off."),
+  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -735,6 +746,7 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   signout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11",
+  account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0",
   logo: "M5 5h14v10H10l-5 4z",
   chevron: "M7 14l5-5 5 5",
 };
@@ -778,7 +790,7 @@ export function setBrand(b, slot) {
 }
 
 // Light, dark, or the system's choice; theme.js applies the saved one before the page paints.
-const THEME_KEY = "embed-assistant-admin-theme";
+const THEME_KEY = "m-ai-a-admin-theme";
 export const THEMES = () => ({ auto: tx("Follow the system"), light: tx("Light"), dark: tx("Dark") });
 export function themeSelect() {
   let saved = "auto";

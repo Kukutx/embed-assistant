@@ -1,6 +1,6 @@
 /**
  * Admin API (`/v1/admin/*`). Authenticated with a tenant admin API key:
- * `Authorization: Bearer ea_admin_...`. Never called from host pages.
+ * `Authorization: Bearer ga_admin_...`. Never called from host pages.
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
@@ -237,7 +237,7 @@ export const Assistant = z.object({
   queryRewrite: z.boolean(),
   /** Let the model run extra knowledge searches with its own queries. */
   agenticSearch: z.boolean(),
-  /** Accept tools registered by the host page (`EmbedAssistant.registerTool`). */
+  /** Accept tools registered by the host page (`MAiA.registerTool`). */
   clientTools: z.boolean(),
   /** Mask e-mail addresses, phone numbers, card numbers and IBANs before storing or sending to a model. */
   redactPii: z.boolean(),
@@ -1755,7 +1755,7 @@ export const Action = z.object({
   headersUnreadable: z.boolean().optional(),
   /** Ask the visitor to approve each call (use for anything that changes data). */
   confirm: z.boolean(),
-  /** Only offer this action to signed-in users, and forward their identity in `EA-User-*` headers. */
+  /** Only offer this action to signed-in users, and forward their identity in `GA-User-*` headers. */
   requireUser: z.boolean(),
   timeoutMs: z.number().int(),
   enabled: z.boolean(),
@@ -2048,9 +2048,21 @@ export const TenantSettings = z.object({
   serverDefaults: z.object({ retentionDays: z.number().int().nullable(), dailyTokenBudget: z.number().int().nullable() }).optional(),
   /** How the admin console looks: name, logo, accent colour, support contact. */
   brand: ConsoleBrand,
+  /**
+   * People of this organization may sign in with a password of the console's own (1.0.44). Only owners change it
+   * (`owner_only`, action `settings.local-passwords`); turning it off needs single sign-on enabled with an owner linked to it.
+   */
+  localPasswords: z.boolean().optional(),
 });
 export type TenantSettings = z.infer<typeof TenantSettings>;
-export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true }).extend({ brand: ConsoleBrandPatch }).partial();
+export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true })
+  .extend({
+    brand: ConsoleBrandPatch,
+    localPasswords: z.boolean(),
+    /** With `localPasswords: true`: keep the passwords people had before; without it they are cleared and people get a new link. */
+    keepPasswords: z.boolean(),
+  })
+  .partial();
 
 // ---------------------------------------------------------------------------
 // Vendor settings: who supplies and runs this installation (one set per installation)
@@ -2547,7 +2559,17 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
+export const OwnerAction = z.enum([
+  "settings.retention",
+  "assistants.delete",
+  "widgets.delete",
+  "keys.admin",
+  "sso.issuer",
+  "sso.disable",
+  "sso.settings",
+  "settings.local-passwords",
+  "users.sign-in-reset",
+]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -2562,6 +2584,19 @@ export const ConsoleUser = z.object({
   lastLoginAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
+  /** Has a password of the console's own (1.0.44; left out before). */
+  password: z.boolean().optional(),
+  /** Linked to the organization's single sign-on (has signed in with it). */
+  sso: z.boolean().optional(),
+  /** Second factors for password sign-ins; recovery codes are not listed (they are a way back in). */
+  secondFactors: z.array(z.enum(["totp", "passkey"])).optional(),
+  /**
+   * An owner or admin without a second factor must set one up at the next password sign-in from then on
+   * (promoted less than 7 days ago); null: at once, or not needed.
+   */
+  secondFactorDueAt: Timestamp.nullable().optional(),
+  /** Password sign-in attempts are held off from some address, or slowed for everyone (Unlock clears it). */
+  signInHeld: z.boolean().optional(),
 });
 export type ConsoleUser = z.infer<typeof ConsoleUser>;
 export const ConsoleUserInput = z.object({
@@ -2606,6 +2641,16 @@ export const SsoConfig = z.object({
   /** Register this redirect URI with the identity provider. */
   redirectUri: z.string(),
   updatedAt: Timestamp.nullable(),
+  /**
+   * When setting it up turned the organization's passwords off (once per set-up, when an enabled owner first signed in
+   * with it); null: not yet. Left out before 1.0.44.
+   */
+  passwordsOffAt: Timestamp.nullable().optional(),
+  /**
+   * It is enabled and an enabled owner has signed in with it since its issuer, client, secret or e-mail domains last
+   * changed (needed to turn passwords off). Left out before 1.0.44.
+   */
+  ownerLinked: z.boolean().optional(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
 /**
@@ -2625,6 +2670,114 @@ export const SsoConfigInput = z.object({
 });
 
 export const ConsoleLogin = z.object({ token: z.string(), expiresAt: Timestamp, user: ConsoleUser });
+
+// ---------------------------------------------------------------------------
+// Console accounts (1.0.44): passwords, second factor, set-password links.
+// Failures carry `details.reason`: sign_in_failed, tenant_required, password_rule (+ `rule`),
+// link_invalid, pending_expired, code_wrong, passwords_off, no_password.
+// ---------------------------------------------------------------------------
+
+/** GET /auth/methods: how people can sign in to the console on this server. */
+export const AuthMethods = z.object({
+  sso: z.object({ enabled: z.boolean(), tenantRequired: z.boolean() }),
+  /** `enabled`: some organization allows passwords; `forgotPassword`: the server can send e-mail. */
+  password: z.object({ enabled: z.boolean(), forgotPassword: z.boolean() }),
+});
+export type AuthMethods = z.infer<typeof AuthMethods>;
+
+/** Passwords are compared after Unicode NFKC normalization; 15 to 128 characters (rules in `PasswordRule`). */
+export const PasswordText = z.string().min(1).max(1024);
+export const PasswordRule = z.enum(["too_short", "too_long", "contains_email", "contains_org", "common"]);
+export type PasswordRule = z.infer<typeof PasswordRule>;
+
+const SignInEmail = z.string().trim().toLowerCase().min(3).max(320);
+const TenantChoice = z.string().trim().min(1).max(100).optional();
+
+export const PasswordSignIn = z.object({ email: SignInEmail, password: PasswordText, tenant: TenantChoice });
+
+export const SecondFactorMethod = z.enum(["totp", "passkey", "recovery"]);
+export type SecondFactorMethod = z.infer<typeof SecondFactorMethod>;
+
+/**
+ * Where a password sign-in goes next: `done` (a console session, as POST /auth/session gives), `second-factor`
+ * (send a code or passkey with `pending`), or `setup` (owners and admins set up a second factor first; `postponable`
+ * until `dueAt`). `pending` lasts 5 minutes and opens nothing but the next step.
+ */
+export const SignInStep = z.discriminatedUnion("next", [
+  ConsoleLogin.extend({
+    next: z.literal("done"),
+    /** Shown once, right after a second factor was set up. */
+    recoveryCodes: z.array(z.string()).optional(),
+  }),
+  z.object({ next: z.literal("second-factor"), pending: z.string(), methods: z.array(SecondFactorMethod) }),
+  z.object({ next: z.literal("setup"), pending: z.string(), postponable: z.boolean(), dueAt: Timestamp.nullable() }),
+]);
+export type SignInStep = z.infer<typeof SignInStep>;
+
+export const LinkToken = z.string().min(20).max(200);
+export const PasswordLinkCheck = z.object({ token: LinkToken });
+/** What a valid set-password link is for (the link is not used up by checking it). */
+export const PasswordLinkInfo = z.object({ email: z.string(), organisation: z.string(), purpose: z.enum(["invite", "reset"]), expiresAt: Timestamp });
+export type PasswordLinkInfo = z.infer<typeof PasswordLinkInfo>;
+export const PasswordLinkUse = z.object({ token: LinkToken, password: PasswordText });
+export const ForgotPassword = z.object({ email: SignInEmail, tenant: TenantChoice });
+
+/** POST /v1/admin/users/{id}/password-link. `send` defaults to true when the server can send e-mail. */
+export const PasswordLinkInput = z.object({ purpose: z.enum(["invite", "reset"]), send: z.boolean().optional() });
+/** `url` only when the link was not e-mailed (no mail set up, `send: false`, or the send failed). */
+export const PasswordLinkResult = z.object({ expiresAt: Timestamp, sent: z.boolean(), url: z.string().optional() });
+export type PasswordLinkResult = z.infer<typeof PasswordLinkResult>;
+/** A pending sign-in's token (from `next: second-factor` or `next: setup`). */
+export const SetupPending = z.object({ pending: z.string().min(20).max(200) });
+/** `code`: 6 digits from the authenticator app, or a recovery code (`xxxx-xxxx-xxxx`, any case, separators ignored). */
+export const SecondFactorCode = z.object({ pending: z.string().min(20).max(200), code: z.string().trim().min(6).max(40) });
+/** A new authenticator: the secret in groups of four (for typing), its `otpauth://` address, its QR code (SVG data URL). */
+export const TotpSetup = z.object({ secret: z.string(), uri: z.string(), qrSvg: z.string() });
+export type TotpSetup = z.infer<typeof TotpSetup>;
+export const TotpConfirm = z.object({ code: z.string().trim().min(6).max(12) });
+/** Confirms a change to the second factor: the current password, or a current code from the authenticator app. */
+export const StepUpInput = z.object({ current: PasswordText.optional(), code: z.string().trim().max(40).optional() });
+export const PasswordChange = z.object({ current: PasswordText, password: PasswordText });
+/** Recovery codes, shown once. */
+export const RecoveryCodes = z.object({ codes: z.array(z.string()) });
+
+/** WebAuthn options for the browser (`PublicKeyCredential…OptionsJSON`), and the browser's answer as JSON. */
+export const WebAuthnJSON = z.record(z.string(), z.unknown());
+export const PasskeyName = z.string().trim().min(1).max(64);
+export const PasskeySignIn = z.object({ pending: z.string().min(20).max(200), response: WebAuthnJSON });
+export const PasskeySetup = PasskeySignIn.extend({ name: PasskeyName });
+export const PasskeyAdd = z.object({ response: WebAuthnJSON, name: PasskeyName });
+export const PasskeyRename = z.object({ name: PasskeyName });
+
+/** GET /v1/admin/me/security: how the signed-in person signs in. */
+export const MySecurity = z.object({
+  password: z.boolean(),
+  passwordChangedAt: Timestamp.nullable(),
+  sso: z.boolean(),
+  /** The organization allows passwords. */
+  localPasswords: z.boolean(),
+  /** An owner or admin with a password must use a second factor. */
+  secondFactorRequired: z.boolean(),
+  secondFactorDueAt: Timestamp.nullable(),
+  totp: z.object({ confirmedAt: Timestamp.nullable() }).nullable(),
+  secondFactors: z.array(z.enum(["totp", "passkey"])),
+  /** Passkeys made for this address of the console. */
+  passkeys: z.array(z.object({ id: Id, name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })),
+  recoveryCodesLeft: z.number().int(),
+  sessions: z.array(
+    z.object({
+      method: z.enum(["sso", "password"]),
+      factor: SecondFactorMethod.nullable(),
+      createdAt: Timestamp,
+      lastSeenAt: Timestamp,
+      ip: z.string().nullable(),
+      userAgent: z.string().nullable(),
+      /** The session making this request. */
+      current: z.boolean(),
+    }),
+  ),
+});
+export type MySecurity = z.infer<typeof MySecurity>;
 
 // ---------------------------------------------------------------------------
 // Evaluations: test suites of questions with expectations, run against an

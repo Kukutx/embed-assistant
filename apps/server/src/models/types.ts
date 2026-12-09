@@ -47,6 +47,8 @@ export type ChatTurn =
 /** A retrieved passage, numbered as the model should cite it ([1], [2], ...). */
 export interface SourcePassage {
   index: number;
+  /** The chunk it comes from, when it comes from the index (a follow-up search leaves it out). */
+  chunkId?: string | undefined;
   documentId: string;
   title: string;
   url: string | null;

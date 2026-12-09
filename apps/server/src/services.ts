@@ -7,10 +7,13 @@ import { createSql, type Sql } from "./db/pool.js";
 import { onUnreadableValue } from "./db/store.js";
 import { setDefaultLanguage } from "./i18n/messages.js";
 import type { Services } from "./http/env.js";
-import { deriveKey, keyring } from "./lib/crypto.js";
+import { deriveKey, keyring, previousKeys } from "./lib/crypto.js";
 import { createLogger, type Logger } from "./lib/log.js";
 import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
+import { createMailer, type Mailer } from "./lib/mail.js";
+import { commonPasswords, PasswordHasher } from "./auth/password.js";
+import { setPasskeyHost } from "./auth/console.js";
 import { ConnectionSync } from "./models/connections.js";
 import { ModelError } from "./models/types.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
@@ -32,7 +35,7 @@ export function serverVersion(): string {
 }
 
 /** Wire every dependency from configuration. Tests pass their own sql/models. */
-export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry } = {}): Services {
+export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry; mailer?: Mailer; passwords?: PasswordHasher } = {}): Services {
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
@@ -40,6 +43,9 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
+  // A package without the common-password list fails here, not at someone's first password.
+  commonPasswords();
+  setPasskeyHost(new URL(cfg.PUBLIC_BASE_URL).hostname);
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
@@ -97,9 +103,12 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sessions: new SessionSigner(
       deriveKey(cfg.SECRET_KEY, "session-token"),
       cfg.SESSION_TTL_SECONDS,
-      cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")),
+      // Former SECRET_KEY values, and each one's key of the old salt (tokens of servers before 1.0.45).
+      previousKeys(keyring(deriveKey(cfg.SECRET_KEY, "session-token"), cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")))),
     ),
     secretsKey,
+    passwords: overrides.passwords ?? new PasswordHasher(),
+    mailer: overrides.mailer ?? createMailer(cfg),
     ingest: { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS, secretsKey, apiPageDelayMs: cfg.API_SOURCE_PAGE_DELAY_MS },
   };
 }

@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, isStorableText, PROTOCOL_VERSION, STORABLE_TEXT_HINT, type OwnerAction } from "@embed-assistant/protocol";
+import { ErrorCode, isStorableText, PROTOCOL_VERSION, STORABLE_TEXT_HINT, type OwnerAction } from "@m-ai-a/protocol";
 import { can, requireOwner, routePermission } from "../auth/permissions.js";
 import { ApiError, badRequest, forbidden, unauthorized } from "../lib/errors.js";
 import type { AppEnv } from "./env.js";
@@ -189,7 +189,7 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
   return {
     openapi: "3.0.3",
     info: {
-      title: "embed-assistant API",
+      title: "m-ai-a API",
       version,
       description:
         `Protocol version ${PROTOCOL_VERSION}. Public chat endpoints authenticate with a short-lived session token ` +
@@ -201,7 +201,7 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
     components: {
       securitySchemes: {
         sessionToken: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
-        adminKey: { type: "http", scheme: "bearer", description: "Tenant admin key (ea_admin_..., every permission) or console session token (ea_cs_..., the user's role decides)" },
+        adminKey: { type: "http", scheme: "bearer", description: "Tenant admin key (ga_admin_..., every permission) or console session token (ga_cs_..., the user's role decides)" },
         platformToken: { type: "http", scheme: "bearer", description: "PLATFORM_ADMIN_TOKEN of the installation (operators only; the platform API is off when it is unset)" },
       },
       schemas: {

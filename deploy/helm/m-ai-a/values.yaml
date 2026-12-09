@@ -1,14 +1,18 @@
-# Default values for embed-assistant.
+# Default values for m-ai-a.
 # The chart does not run Postgres: point DATABASE_URL at a managed Postgres 15+
 # with the pgvector extension (or any Postgres operator you already use).
 
 image:
-  repository: ghcr.io/kukutx/embed-assistant
+  # Each release is also published as ghcr.io/kukutx/embed-assistant, the name before 1.0.45.
+  repository: ghcr.io/kukutx/m-ai-a
   # Defaults to the chart's appVersion.
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# A release installed before 1.0.45, when the chart was named embed-assistant, keeps its resource names and the
+# Deployments' selector (which cannot change) with nameOverride: embed-assistant, the name before 1.0.45. Its upgrade stops with this
+# advice, before changing anything, while the value is missing.
 nameOverride: ""
 fullnameOverride: ""
 
@@ -23,7 +27,7 @@ publicBaseUrl: "https://assistant.example.com"
 existingSecret: ""
 secrets: {}
 #  SECRET_KEY: "at-least-32-random-characters..."
-#  DATABASE_URL: "postgres://user:password@postgres:5432/embed_assistant?sslmode=require"
+#  DATABASE_URL: "postgres://user:password@postgres:5432/m_ai_a?sslmode=require"
 
 # Plain environment variables (see docs/configuration.md).
 env:
@@ -123,7 +127,7 @@ serviceMonitor:
   interval: 30s
   labels: {}
   bearerTokenSecret: {}
-  #  name: embed-assistant-env   # the Secret with METRICS_TOKEN: existingSecret, or the release's full name with `secrets`
+  #  name: m-ai-a-env   # the Secret with METRICS_TOKEN: existingSecret, or the release's full name with `secrets`
   #  key: METRICS_TOKEN
 
 networkPolicy:
