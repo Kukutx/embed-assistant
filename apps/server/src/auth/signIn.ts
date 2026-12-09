@@ -261,15 +261,17 @@ export class SignIns {
 
   /**
    * A completed sign-in from this address: its count starts again; after a correct code, the code holds of
-   * this address and the account's count of wrong codes too.
+   * this address and the account's count of wrong codes too. `counted`: the attempts this sign-in counted from
+   * this address (its password, its code checks).
    */
-  private async succeeded(tx: Tx, account: AccountRow, meta: RequestMeta, codeChecked: boolean): Promise<void> {
+  private async succeeded(tx: Tx, account: AccountRow, meta: RequestMeta, codeChecked: boolean, counted: number): Promise<void> {
     // The count of an e-mail shared with another organization also guards that organization's account: a sign-in
-    // here takes back only its own attempt, so wrong guesses against the other account stay counted.
+    // here takes back only the attempts it counted from this address, so wrong guesses against the other account stay
+    // counted.
     const shared = (await this.sharedEmails(tx, account.tenant_id, [account.email])).size > 0;
     await tx`
       UPDATE console_sign_in_holds SET
-        ${shared ? tx`failures = greatest(failures - 1, 0),` : tx`failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``}`}
+        ${shared ? tx`failures = greatest(failures - ${counted}, 0),` : tx`failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``}`}
         updated_at = now()
       WHERE subject = ${this.subject(account.email)} AND address = ${this.address(meta)}`;
     if (codeChecked) await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.accountSubject(account.id)} AND address = ${CODES_ROW}`;
@@ -357,9 +359,13 @@ export class SignIns {
     const account = accepted[0]!;
     let verified = account.password_hash!;
     if (passwords.needsRehash(verified)) {
-      const phc = await passwords.hash(input.password);
-      const rehashed = await sql`UPDATE console_users SET password_hash = ${phc} WHERE id = ${account.id} AND password_hash = ${verified} RETURNING 1`;
-      if (rehashed.length) verified = phc;
+      // A full queue leaves it for a later sign-in: the password was right, and the check below compares the hash checked.
+      const phc = await passwords.hash(input.password).catch((err: unknown) => {
+        if (err instanceof ApiError && err.code === ErrorCode.Busy) return null;
+        throw err;
+      });
+      const rehashed = phc ? await sql`UPDATE console_users SET password_hash = ${phc} WHERE id = ${account.id} AND password_hash = ${verified} RETURNING 1` : [];
+      if (phc && rehashed.length) verified = phc;
     }
     return sql.begin(async (tx) => {
       // The account as it is now, under the person's row lock (as a role change takes it): a promotion, a reset or a
@@ -370,27 +376,29 @@ export class SignIns {
         metrics.signIns.inc({ outcome: "refused" });
         throw signInFailed();
       }
-      return this.next(tx, now, meta);
+      return this.next(tx, now, meta, true);
     });
   }
 
   /**
    * After a correct password (or a password set with a link): the second factor when the account has
-   * one, its setup for owners and admins without one, otherwise a session.
+   * one, its setup for owners and admins without one, otherwise a session. `counted`: this request counted a
+   * password attempt from its address (not after a link).
    */
-  async next(tx: Tx, account: AccountRow, meta: RequestMeta): Promise<SignInStep> {
+  async next(tx: Tx, account: AccountRow, meta: RequestMeta, counted: boolean): Promise<SignInStep> {
     const factors = secondFactors(account);
+    const address = counted ? this.address(meta) : null;
     if (factors.length) {
       const left = await recoveryCodesLeft(tx, this.recoveryKeys, account.id);
       // `has_passkey` counts passkeys of this address of the console only (not those of a copied database).
-      const pending = await this.createPending(tx, account.id, "second-factor", false);
+      const pending = await this.createPending(tx, account.id, "second-factor", false, address);
       const methods = [...(account.totp_secret_enc ? (["totp"] as const) : []), ...(account.has_passkey ? (["passkey"] as const) : []), ...(left > 0 ? (["recovery"] as const) : [])];
       return { next: "second-factor", pending, methods };
     }
     if (secondFactorRequired(account)) {
       const due = account.second_factor_due_at;
       const postponable = due !== null && due.getTime() > Date.now();
-      const pending = await this.createPending(tx, account.id, "setup", postponable);
+      const pending = await this.createPending(tx, account.id, "setup", postponable, address);
       // Reset by an owner or admin, and no factor added by the person since: the setup says why it is asked again.
       // (Factors added in My account are recorded with the person as actor, not as target.)
       const [r] = await tx<{ reset: boolean }[]>`
@@ -403,27 +411,38 @@ export class SignIns {
         ) AS reset`;
       return { next: "setup", pending, postponable, dueAt: postponable ? iso(due) : null, ...(r!.reset ? { afterReset: true } : {}) };
     }
-    return this.openSession(tx, account, meta, null);
+    return this.openSession(tx, account, meta, null, {}, counted ? 1 : 0);
   }
 
-  /** A pending sign-in: shown once, only its hash stored; it opens nothing but the next step of its purpose. */
-  async createPending(tx: Tx, userId: string, purpose: "second-factor" | "setup", postponable: boolean): Promise<string> {
+  /**
+   * A pending sign-in: shown once, only its hash stored; it opens nothing but the next step of its purpose.
+   * `address`: where its password attempt was counted from (address()), null when none was.
+   */
+  async createPending(tx: Tx, userId: string, purpose: "second-factor" | "setup", postponable: boolean, address: string | null): Promise<string> {
     const token = randomToken(32);
     await tx`
-      INSERT INTO console_pending_sign_ins (token_hash, user_id, purpose, postponable, expires_at)
-      VALUES (${sha256(token)}, ${userId}, ${purpose}, ${postponable}, now() + make_interval(secs => ${PENDING_SECONDS}))`;
+      INSERT INTO console_pending_sign_ins (token_hash, user_id, purpose, postponable, expires_at, address)
+      VALUES (${sha256(token)}, ${userId}, ${purpose}, ${postponable}, now() + make_interval(secs => ${PENDING_SECONDS}), ${address})`;
     return token;
   }
 
   /**
    * The session at the end of a password sign-in, its `auth.login` entry in the same transaction, and a
    * fresh count for this address. `factor`: the second factor just checked (null: none needed or postponed).
+   * `counted`: the attempts this sign-in counted from this address (see succeeded).
    */
-  async openSession(tx: Tx, account: AccountRow, meta: RequestMeta, factor: SecondFactor | null, extra: { recoveryCodes?: string[]; recoveryCodesLeft?: number } = {}): Promise<SignInStep> {
+  async openSession(
+    tx: Tx,
+    account: AccountRow,
+    meta: RequestMeta,
+    factor: SecondFactor | null,
+    extra: { recoveryCodes?: string[]; recoveryCodesLeft?: number } = {},
+    counted = 0,
+  ): Promise<SignInStep> {
     const s = await createSession(tx, account.id, this.s.cfg.CONSOLE_SESSION_HOURS, { ip: meta.ip, userAgent: meta.userAgent }, "password", factor);
     await tx`UPDATE console_users SET last_login_at = now() WHERE id = ${account.id}`;
     await this.audit(tx, account, "auth.login", { method: "password", factor }, meta);
-    await this.succeeded(tx, account, meta, factor === "totp" || factor === "passkey" || factor === "recovery");
+    await this.succeeded(tx, account, meta, factor === "totp" || factor === "passkey" || factor === "recovery", counted);
     metrics.signIns.inc({ outcome: "done" });
     const user = (await this.account(account.id, tx))!;
     return { next: "done", token: s.token, expiresAt: s.expiresAt.toISOString(), user: toConsoleUser(user), ...extra };

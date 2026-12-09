@@ -83,6 +83,16 @@ export function unstorableTextError(err: unknown): boolean {
   return e.code === "22P02" && /unicode|surrogate/i.test(`${String(e.message ?? "")} ${String(e.detail ?? "")}`);
 }
 
+/**
+ * A transaction the database ended so that another could go on (a deadlock, or a serialization failure): nothing of
+ * it was kept. The step is started again (a passkey step has used its challenge before its transaction: it needs new
+ * options).
+ */
+export function retryableDbError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "40P01" || code === "40001";
+}
+
 /** @simplewebauthn/browser's UMD bundle (global SimpleWebAuthnBrowser); null when the package is missing. */
 function webAuthnBundle(): string | null {
   try {
@@ -116,6 +126,12 @@ export function createApp(s: Services): Hono<AppEnv> {
       // A stored secret saved under another SECRET_KEY (logged once where it was read): the admin enters it again.
       const body: ErrorBody = { error: { code: ErrorCode.BadRequest, message: err.message, requestId, details: { reason: err.code } } };
       return c.json(body, 400);
+    }
+    if (retryableDbError(err)) {
+      s.log.warn({ requestId, path: c.req.path, code: (err as { code?: string }).code }, "a database transaction was ended to let another go on; the client may try again");
+      c.header("Retry-After", "1");
+      const body: ErrorBody = { error: { code: ErrorCode.Busy, message: "the server was busy with a change at the same moment, and this change was not made: start this step again", requestId, details: { reason: "retry" } } };
+      return c.json(body, 503);
     }
     if (unstorableTextError(err)) {
       // A safety net: request text is checked before it reaches the database.

@@ -6,7 +6,8 @@
  *   (each check is reserved on it before the code is looked at, so requests at once cannot get past 5);
  *   the step that succeeds uses it up in the session's transaction. A password change, a change of the
  *   authenticator and an admin's reset end the person's pending sign-ins; a `setup` one ends once the
- *   account has a factor.
+ *   account has a factor, and its later steps say so (`410 factor_added`, kept in console_ended_sign_ins
+ *   until it would have expired) rather than that it expired.
  * - Code checks count, before the code is looked at, as attempts for the e-mail and address (holds that
  *   double), and for the e-mail from all addresses (past 20 since the last completed sign-in, the code step
  *   waits for the whole account).
@@ -42,10 +43,19 @@ interface PendingRow {
   postponable: boolean;
   wrong_codes: number;
   challenge: string | null;
+  /** Where its password attempt was counted from (SignIns.address), null when none was. */
+  address: string | null;
+  /** Its code checks from that address. */
+  address_checks: number;
 }
+
+const PENDING_COLUMNS = ["user_id", "purpose", "postponable", "wrong_codes", "challenge", "address", "address_checks"];
 
 /** One answer for a pending sign-in that is unknown, expired, used, ended or of another purpose. */
 export const pendingExpired = () => new ApiError(ErrorCode.NotFound, "this sign-in has expired; start again", { reason: "pending_expired" }, undefined, 410);
+/** A setup sign-in ended because a second factor was set up meanwhile (in another tab, or in My account). */
+export const factorAdded = () =>
+  new ApiError(ErrorCode.NotFound, "a second factor was set up meanwhile (in another tab, say): sign in again and use it", { reason: "factor_added" }, undefined, 410);
 /** `left`: the checks this sign-in still has (the client warns before the last one). */
 export const codeWrong = (left?: number) =>
   new ApiError(ErrorCode.Unauthorized, "the code is wrong; check that your phone's time is correct", { reason: "code_wrong", ...(left === undefined ? {} : { left }) });
@@ -91,9 +101,19 @@ export class SecondFactors {
 
   async findPending(tx: Tx, token: string, purpose: PendingPurpose): Promise<PendingRow | null> {
     const [r] = await tx<PendingRow[]>`
-      SELECT user_id, purpose, postponable, wrong_codes, challenge FROM console_pending_sign_ins
+      SELECT ${tx(PENDING_COLUMNS)} FROM console_pending_sign_ins
       WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now()`;
     return r ?? null;
+  }
+
+  /**
+   * Why a pending sign-in cannot be used: a setup ended by a factor set up meanwhile says so (until it would have
+   * expired); anything else is the one answer for an unknown, expired, used or ended sign-in.
+   */
+  private async gone(token: string, purpose: PendingPurpose, tx: Tx = this.s.sql): Promise<ApiError> {
+    if (purpose !== "setup") return pendingExpired();
+    const [r] = await tx`SELECT 1 FROM console_ended_sign_ins WHERE token_hash = ${sha256(token)} AND expires_at > now()`;
+    return r ? factorAdded() : pendingExpired();
   }
 
   /** Uses a pending sign-in up: one caller gets it. */
@@ -105,22 +125,35 @@ export class SecondFactors {
     await tx`SELECT 1 FROM console_users WHERE id = ${p.user_id} FOR NO KEY UPDATE`;
     const [r] = await tx<PendingRow[]>`
       DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now()
-      RETURNING user_id, purpose, postponable, wrong_codes, challenge`;
+      RETURNING ${tx(PENDING_COLUMNS)}`;
     if (!r) return null;
     // The account as it is now, under its lock: disabled or with passwords turned off since pendingAccount read it,
     // or (for a setup) with a factor added meanwhile, it does not go on.
     const now = await this.signIns.account(r.user_id, tx);
-    if (!now || !qualifies(now) || (purpose === "setup" && secondFactors(now).length)) return null;
+    if (!now || !qualifies(now)) return null;
+    if (purpose === "setup" && secondFactors(now).length) throw factorAdded();
     return r;
+  }
+
+  /**
+   * The attempts a sign-in counted from the address it completes from, taken back when its e-mail has an account in
+   * another organization (SignIns.succeeded): its password when counted from there, and its code checks from there
+   * (`code`: this step's check was counted, from here). A check from another address is not taken back here.
+   */
+  private counted(p: PendingRow, meta: RequestMeta, code: boolean): number {
+    const here = p.address !== null && p.address === this.signIns.address(meta);
+    if (!code) return here ? 1 : 0;
+    return here ? 1 + p.address_checks : 1;
   }
 
   /**
    * Reserves one code check on a pending sign-in, before the code is looked at: at most 5 per sign-in,
    * also for requests sent at once. Returns how many it has had, or null when it has none left.
    */
-  private async reserveCheck(token: string, purpose: PendingPurpose): Promise<number | null> {
+  private async reserveCheck(token: string, purpose: PendingPurpose, meta: RequestMeta): Promise<number | null> {
     const [r] = await this.s.sql<{ checks: number }[]>`
-      UPDATE console_pending_sign_ins SET wrong_codes = wrong_codes + 1
+      UPDATE console_pending_sign_ins SET wrong_codes = wrong_codes + 1,
+        address_checks = address_checks + CASE WHEN address = ${this.signIns.address(meta)} THEN 1 ELSE 0 END
       WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() AND wrong_codes < ${PENDING_WRONG_CODES}
       RETURNING wrong_codes AS checks`;
     return r?.checks ?? null;
@@ -129,12 +162,16 @@ export class SecondFactors {
   /** The pending sign-in and its account, while the account may still sign in with a password. */
   private async pendingAccount(token: string, purpose: PendingPurpose): Promise<{ pending: PendingRow; account: AccountRow }> {
     const pending = await this.findPending(this.s.sql, token, purpose);
-    if (!pending) throw pendingExpired();
+    if (!pending) throw await this.gone(token, purpose);
     const account = await this.signIns.account(pending.user_id);
-    // A setup is over once the account has a factor (added meanwhile elsewhere).
-    if (!account || !qualifies(account) || (purpose === "setup" && secondFactors(account).length)) {
+    if (!account || !qualifies(account)) {
       await this.s.sql`DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)}`;
       throw pendingExpired();
+    }
+    // A setup is over once the account has a factor (added meanwhile elsewhere).
+    if (purpose === "setup" && secondFactors(account).length) {
+      await this.endSetups(this.s.sql, account.id);
+      throw factorAdded();
     }
     return { pending, account };
   }
@@ -152,9 +189,16 @@ export class SecondFactors {
     throw used ? codeUsed(PENDING_WRONG_CODES - checks) : codeWrong(PENDING_WRONG_CODES - checks);
   }
 
-  /** Ends the person's other setup sign-ins once a first factor is in (another tab cannot add a second one and new codes). */
+  /**
+   * Ends the person's other setup sign-ins once a first factor is in (another tab cannot add a second one and new
+   * codes), kept as ended for that reason until they would have expired, so their later steps say why.
+   */
   private async endSetups(tx: Tx, userId: string): Promise<void> {
-    await tx`DELETE FROM console_pending_sign_ins WHERE user_id = ${userId} AND purpose = 'setup'`;
+    await tx`
+      WITH ended AS (DELETE FROM console_pending_sign_ins WHERE user_id = ${userId} AND purpose = 'setup' RETURNING token_hash, user_id, expires_at)
+      INSERT INTO console_ended_sign_ins (token_hash, user_id, reason, expires_at)
+      SELECT token_hash, user_id, 'factor_added', expires_at FROM ended
+      ON CONFLICT (token_hash) DO NOTHING`;
   }
 
   /** Ends every sign-in of the person waiting for its next step. */
@@ -222,18 +266,20 @@ export class SecondFactors {
     await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
     const { account } = await this.pendingAccount(token, "second-factor");
     const attempt = await this.countCodeCheck(account, meta);
-    const checks = await this.reserveCheck(token, "second-factor");
+    const checks = await this.reserveCheck(token, "second-factor", meta);
     if (checks === null) throw pendingExpired();
     let used: { factor: "totp" | "recovery"; left?: number } | null = null;
     try {
       const step = await this.s.sql.begin(async (tx) => {
-        if (!(await this.takePending(tx, token, "second-factor"))) throw pendingExpired();
+        const taken = await this.takePending(tx, token, "second-factor");
+        if (!taken) throw pendingExpired();
         const checked = await this.checkCode(tx, account, code);
         if (!checked || checked === "used") throw new WrongCode(checked === "used");
         used = checked;
         if (used.factor === "recovery") await this.signIns.audit(tx, account, "auth.recovery-code-used", { left: used.left }, meta);
         // After a recovery code, the codes left (the console suggests new ones when few are).
-        return this.signIns.openSession(tx, account, meta, used.factor, used.factor === "recovery" ? { recoveryCodesLeft: used.left ?? 0 } : {});
+        const extra = used.factor === "recovery" ? { recoveryCodesLeft: used.left ?? 0 } : {};
+        return this.signIns.openSession(tx, account, meta, used.factor, extra, this.counted(taken, meta, true));
       });
       this.signIns.recordAttempt([account], attempt, meta, "code", null);
       const u = used as { factor: "totp" | "recovery"; left?: number } | null;
@@ -296,16 +342,17 @@ export class SecondFactors {
     await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
     const { account } = await this.pendingAccount(token, "setup");
     await this.accountCodeLimit(account.id);
-    const checks = await this.reserveCheck(token, "setup");
-    if (checks === null) throw pendingExpired();
+    const checks = await this.reserveCheck(token, "setup", meta);
+    if (checks === null) throw await this.gone(token, "setup");
     try {
       const step = await this.s.sql.begin(async (tx) => {
-        if (!(await this.takePending(tx, token, "setup"))) throw pendingExpired();
+        const taken = await this.takePending(tx, token, "setup");
+        if (!taken) throw await this.gone(token, "setup", tx);
         if (!(await this.confirmTotp(tx, account, code))) throw new WrongCode();
         await this.endSetups(tx, account.id);
         const recoveryCodes = await replaceRecoveryCodes(tx, this.keys, account.id);
         await this.signIns.audit(tx, account, "auth.second-factor-added", { kind: "totp" }, meta);
-        return this.signIns.openSession(tx, account, meta, "totp", { recoveryCodes });
+        return this.signIns.openSession(tx, account, meta, "totp", { recoveryCodes }, this.counted(taken, meta, false));
       });
       this.mail(account, { kind: "factor-added", organisation: account.tenant_name, email: account.email, at: new Date(), factor: "totp" });
       return step;
@@ -321,10 +368,10 @@ export class SecondFactors {
     return this.s.sql.begin(async (tx) => {
       const [fresh] = await tx<{ due: boolean }[]>`SELECT second_factor_due_at > now() AS due FROM console_users WHERE id = ${account.id}`;
       const pending = await this.takePending(tx, token, "setup");
-      if (!pending) throw pendingExpired();
+      if (!pending) throw await this.gone(token, "setup", tx);
       if (!pending.postponable || !fresh?.due) throw forbidden("a second factor is required now: set one up", { reason: "not_postponable" });
       await this.signIns.audit(tx, account, "auth.second-factor-postponed", null, meta);
-      return this.signIns.openSession(tx, account, meta, null);
+      return this.signIns.openSession(tx, account, meta, null, {}, this.counted(pending, meta, false));
     });
   }
 
@@ -390,6 +437,7 @@ export class SecondFactors {
     const out = await this.s.sql.begin(async (tx) => {
       if (!(await this.confirmTotp(tx, account, code))) throw codeWrong();
       await this.endOtherSessions(tx, account.id, currentToken);
+      await this.endSetups(tx, account.id);
       await this.endPending(tx, account.id);
       return (await this.codesLeft(tx, account.id)) > 0 ? {} : { recoveryCodes: await replaceRecoveryCodes(tx, this.keys, account.id) };
     });
@@ -467,7 +515,7 @@ export class SecondFactors {
   private async setChallenge(token: string, purpose: PendingPurpose, challenge: string): Promise<void> {
     const set = await this.s.sql`
       UPDATE console_pending_sign_ins SET challenge = ${challenge} WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() RETURNING 1`;
-    if (!set.length) throw pendingExpired();
+    if (!set.length) throw await this.gone(token, purpose);
   }
 
   /** Takes a pending sign-in's challenge: it works once, whatever the response turns out to be. */
@@ -500,15 +548,16 @@ export class SecondFactors {
     await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
     const { account } = await this.pendingAccount(token, "second-factor");
     const attempt = await this.countCodeCheck(account, meta);
-    const checks = await this.reserveCheck(token, "second-factor");
+    const checks = await this.reserveCheck(token, "second-factor", meta);
     if (checks === null) throw pendingExpired();
     const challenge = await this.takeChallenge(token, "second-factor");
     try {
       return await this.s.sql.begin(async (tx) => {
         if (!challenge) throw new WrongCode();
-        if (!(await this.takePending(tx, token, "second-factor"))) throw pendingExpired();
+        const taken = await this.takePending(tx, token, "second-factor");
+        if (!taken) throw pendingExpired();
         if (!(await this.passkeys.verifyAuthentication(tx, account.id, response, challenge))) throw new WrongCode();
-        return this.signIns.openSession(tx, account, meta, "passkey");
+        return this.signIns.openSession(tx, account, meta, "passkey", {}, this.counted(taken, meta, true));
       });
     } catch (err) {
       if (!(err instanceof WrongCode)) throw err;
@@ -532,19 +581,20 @@ export class SecondFactors {
     await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
     const { account } = await this.pendingAccount(token, "setup");
     await this.accountCodeLimit(account.id);
-    const checks = await this.reserveCheck(token, "setup");
-    if (checks === null) throw pendingExpired();
+    const checks = await this.reserveCheck(token, "setup", meta);
+    if (checks === null) throw await this.gone(token, "setup");
     const challenge = await this.takeChallenge(token, "setup");
     const credential = challenge ? await this.passkeys.verifyRegistration(response, challenge) : null;
     if (!credential) return this.wrongOnPending(token, checks, account, meta);
     const step = await this.s.sql.begin(async (tx) => {
-      if (!(await this.takePending(tx, token, "setup"))) throw pendingExpired();
+      const taken = await this.takePending(tx, token, "setup");
+      if (!taken) throw await this.gone(token, "setup", tx);
       if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
       await this.endSetups(tx, account.id);
       await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
       const recoveryCodes = await replaceRecoveryCodes(tx, this.keys, account.id);
       await this.signIns.audit(tx, account, "auth.second-factor-added", { kind: "passkey", name }, meta);
-      return this.signIns.openSession(tx, account, meta, "passkey", { recoveryCodes });
+      return this.signIns.openSession(tx, account, meta, "passkey", { recoveryCodes }, this.counted(taken, meta, false));
     });
     this.mail(account, { kind: "factor-added", organisation: account.tenant_name, email: account.email, at: new Date(), factor: "passkey" });
     return step;
@@ -575,13 +625,16 @@ export class SecondFactors {
     if (!credential) throw conflictBecause("the passkey could not be checked: start adding it again", "passkey_invalid");
     const out = await this.s.sql.begin(async (tx) => {
       // The person's row first (as a reset takes it), then the session the challenge came from: a reset or a sign-out
-      // since the challenge was taken ended it, and the passkey is not stored.
+      // since the challenge was taken ended it, and the passkey is not stored. Its row is held until the passkey is
+      // stored (KEY SHARE: a sign-out of it waits, its last-seen time does not), so a sign-out comes before or after.
       await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
-      const [live] = await tx`SELECT 1 FROM console_sessions WHERE token_hash = ${sha256(currentToken!)} AND user_id = ${account.id} AND expires_at > now()`;
+      const [live] = await tx`
+        SELECT 1 FROM console_sessions WHERE token_hash = ${sha256(currentToken!)} AND user_id = ${account.id} AND expires_at > now() FOR KEY SHARE`;
       if (!live) throw conflictBecause("sign in to the console to add a passkey", "no_session");
       if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
       await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
       await this.endOtherSessions(tx, account.id, currentToken);
+      await this.endSetups(tx, account.id);
       await this.endPending(tx, account.id);
       return (await this.codesLeft(tx, account.id)) > 0 ? {} : { recoveryCodes: await replaceRecoveryCodes(tx, this.keys, account.id) };
     });
