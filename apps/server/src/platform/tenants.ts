@@ -100,6 +100,17 @@ const LOOSE_TABLES = ["jobs"] as const;
 
 /** Delete a tenant and everything it owns. The tenant must be suspended first. */
 export async function deleteTenant(sql: Sql, id: string): Promise<"deleted" | "not_found" | "active"> {
+  try {
+    return await deleteTenantOnce(sql, id);
+  } catch (err) {
+    // One of its runs storing its tokens at that moment (the usage ledger's trigger) can deadlock with the cascade:
+    // Postgres stops one side, and this is tried once more.
+    if ((err as { code?: string }).code === "40P01") return deleteTenantOnce(sql, id);
+    throw err;
+  }
+}
+
+function deleteTenantOnce(sql: Sql, id: string): Promise<"deleted" | "not_found" | "active"> {
   return sql.begin(async (tx) => {
     const [t] = await tx<{ status: string }[]>`SELECT status FROM tenants WHERE id = ${id} FOR UPDATE`;
     if (!t) return "not_found";

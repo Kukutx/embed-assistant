@@ -93,6 +93,12 @@ export interface ChatRequest {
    * instead, so a caller can stop there (e.g. a run whose widget was paused meanwhile starts no other model).
    */
   beforeFailover?: () => Promise<void>;
+  /**
+   * Called once when a call the provider took ends without its usage chunk (stopped, failed, cut off, or the caller
+   * stopped reading): the tokens used so far, estimated where the provider did not say. Never with a usage chunk too.
+   * The router adds the deployment.
+   */
+  onPartialUsage?: (usage: { inputTokens: number; outputTokens: number }, deploymentId?: string) => void;
 }
 
 export type ChatChunk =

@@ -58,7 +58,7 @@ class Metered implements ChatModel {
   readonly provider = "test";
   readonly model = "metered";
   calls = 0;
-  /** While set, each answer waits after its text and usage until released or stopped. */
+  /** While set, each answer waits after its first words (before its usage) until released or stopped. */
   gate: Gate | null = null;
   constructor(
     readonly id: string,
@@ -68,22 +68,29 @@ class Metered implements ChatModel {
   available() {
     return true;
   }
+  /** Like the real adapters: the usage chunk comes last, and a call that ends early reports what it used instead. */
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     this.calls++;
     if (this.fails === "before") throw new ModelError("connection refused", true);
-    yield { type: "text", text: `Answer from ${this.id}.` };
-    yield { type: "usage", ...this.usage };
-    const g = this.gate;
-    if (g) {
-      // Runs once the caller took the usage chunk.
-      g.reached = true;
-      await new Promise<void>((resolve, reject) => {
-        void g.wait.then(resolve);
-        if (req.signal.aborted) reject(req.signal.reason as Error);
-        req.signal.addEventListener("abort", () => reject(req.signal.reason as Error), { once: true });
-      });
+    let reported = false;
+    try {
+      yield { type: "text", text: `Answer from ${this.id}.` };
+      const g = this.gate;
+      if (g) {
+        // Runs once the caller took the first words.
+        g.reached = true;
+        await new Promise<void>((resolve, reject) => {
+          void g.wait.then(resolve);
+          if (req.signal.aborted) reject(req.signal.reason as Error);
+          req.signal.addEventListener("abort", () => reject(req.signal.reason as Error), { once: true });
+        });
+      }
+      if (this.fails === "after") throw new ModelError("the stream broke", false);
+      reported = true;
+      yield { type: "usage", ...this.usage };
+    } finally {
+      if (!reported) req.onPartialUsage?.({ ...this.usage });
     }
-    if (this.fails === "after") throw new ModelError("the stream broke", false);
   }
 }
 
@@ -210,6 +217,9 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
 
   it("runs the budget out after create, ask and delete, again and again: the next answer is quotes", async () => {
     const w = await widget("metered", { dailyTokenBudget: 250 });
+    // Yesterday's use does not count today.
+    await sql`INSERT INTO usage_ledger (tenant_id, widget_id, day, input_tokens, output_tokens, runs)
+              VALUES (${tenantId}, ${w.id}, (now() AT TIME ZONE 'UTC')::date - 1, 5000, 0, 1)`;
     const v = await visitor(w.id);
     const before = metered.calls;
     for (let i = 0; i < 3; i++) expect(await v.askAndDelete(), `question ${i + 1}`).toMatchObject({ answerMode: "model", mode: null });
@@ -221,7 +231,7 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
     expect(await v.answer(await v.ask(conv))).toMatchObject({ answerMode: "quotes", mode: "quotes_budget" });
     expect(metered.calls - before).toBe(3);
     expect((await json(req("GET", `/v1/widgets/${w.id}/config`, undefined, ""), 200)).answerMode).toBe("quotes");
-    expect(await ledger(w.id)).toEqual({ inputTokens: 240, outputTokens: 60, runs: 4 });
+    expect(await ledger(w.id)).toEqual({ inputTokens: 5240, outputTokens: 60, runs: 5 });
   });
 
   it("counts the tokens of a failover, of the extractive fallback, of a failed and of a stopped answer, each once", async () => {
@@ -332,8 +342,21 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
       const tenant = toTenant((await getTenant(sql, tenantId))!).usage;
       return { runs: usage.runs, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, usedToday: budget.usedToday, tenantIn: tenant.inputTokens, tenantOut: tenant.outputTokens };
     };
+    // Another tenant's use (even under the same widget id) and this tenant's from 40 days ago count nowhere here.
+    const other = await createTenant(sql, "Other");
+    await sql`INSERT INTO usage_ledger (tenant_id, widget_id, day, input_tokens, output_tokens, runs)
+              VALUES (${other}, ${w.id}, (now() AT TIME ZONE 'UTC')::date, 7000, 700, 7),
+                     (${tenantId}, ${w.id}, (now() AT TIME ZONE 'UTC')::date - 40, 9000, 900, 9)`;
     const before = await read();
     expect(before.usedToday).toBe(300);
+    const own = async (days: number) => {
+      const [r] = await sql<{ runs: string; inp: string; out: string }[]>`
+        SELECT sum(runs) AS runs, sum(input_tokens) AS inp, sum(output_tokens) AS out FROM usage_ledger
+        WHERE tenant_id = ${tenantId} AND day > (now() AT TIME ZONE 'UTC')::date - ${days}::int`;
+      return [Number(r!.runs), Number(r!.inp), Number(r!.out)];
+    };
+    expect([before.runs, before.inputTokens, before.outputTokens]).toEqual(await own(7));
+    expect([before.tenantIn, before.tenantOut]).toEqual((await own(30)).slice(1));
     // The usage window is whole UTC days, today the last.
     const usage = await admin("GET", "/usage?days=7");
     const from = new Date(usage.from);
@@ -357,12 +380,39 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
     const again = { runId: run, tenantId, widgetId: w.id, createdAt: r!.created_at, inputTokens: 80, outputTokens: 20 };
     expect(await addUsageOfDeletedRun(sql, again)).toBe(false);
     expect(await ledger(w.id)).toEqual({ inputTokens: 80, outputTokens: 20, runs: 1 });
+    // A run whose tenant is gone (deleted meanwhile): nothing to count, and no error.
+    expect(await addUsageOfDeletedRun(sql, { ...again, runId: "run_gone", tenantId: "ten_gone" })).toBe(false);
     await v.remove(conv);
     // Once deleted it is counted, on the day the run started (two days ago here).
     expect(await addUsageOfDeletedRun(sql, { ...again, createdAt: new Date(Date.now() - 2 * 86_400_000) })).toBe(true);
     const days = await sql<{ ago: number; input_tokens: string }[]>`
       SELECT (now() AT TIME ZONE 'UTC')::date - day AS ago, input_tokens FROM usage_ledger WHERE widget_id = ${w.id} ORDER BY day DESC`;
     expect(days.map((d) => [d.ago, Number(d.input_tokens)])).toEqual([[0, 80], [2, 80]]);
+  });
+
+  it("deletes a tenant while one of its runs stores its tokens (a deadlock is tried once more)", async () => {
+    const t = await createTenant(sql, "Leaving");
+    await sql`UPDATE tenants SET status = 'suspended' WHERE id = ${t}`;
+    await sql`INSERT INTO assistants (id, tenant_id, name, greeting) VALUES ('ast_leaving', ${t}, 'A', 'Hi')`;
+    await sql`INSERT INTO widgets (id, tenant_id, assistant_id, name, theme, features, identity_secret) VALUES ('wgt_leaving', ${t}, 'ast_leaving', 'W', '{}', '{}', 'x')`;
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES ('conv_leaving', ${t}, 'ast_leaving', 'wgt_leaving', 'anon:x', 'anonymous')`;
+    await sql`INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version) VALUES ('run_leaving', ${t}, 'conv_leaving', 'wgt_leaving', 'msg_x', 'running', 'standard', 1)`;
+    // The run's end holds its row, then stores its tokens (the trigger needs the tenant); the deletion starts between.
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    const end = sql.begin(async (tx) => {
+      await tx`SELECT id FROM runs WHERE id = 'run_leaving' FOR UPDATE`;
+      await gate;
+      await tx`UPDATE runs SET status = 'failed', finished_at = now(), input_tokens = 100, output_tokens = 10 WHERE id = 'run_leaving'`;
+    });
+    await sleep(100);
+    const deleted = deleteTenant(sql, t);
+    await sleep(300);
+    go();
+    const [ended, result] = await Promise.allSettled([end, deleted]);
+    expect(ended.status).toBe("fulfilled");
+    expect(result).toEqual({ status: "fulfilled", value: "deleted" });
+    expect((await sql`SELECT 1 FROM usage_ledger WHERE tenant_id = ${t}`).length).toBe(0);
   });
 
   it("follows the retention period, keeps a deleted widget's use, and goes with its tenant", async () => {

@@ -391,9 +391,10 @@ regularly; a backup you have never restored is a hope, not a backup. Restore
 whole dumps into an empty database as above: a dump made with 1.0.45 or later
 brings its usage ledger, and one made before gets it from migration 052 when
 the server starts. Do not restore data only (`--data-only`) into an existing
-schema: the ledger's triggers on `runs` would count the restored answers a
-second time, and with `--disable-triggers` the answers of a dump made before
-1.0.45 would be left out of it.
+schema: the ledger would not match the answers. A dump made with 1.0.45 or
+later holds the ledger too, so the triggers on `runs` would count its answers a
+second time (or the ledger's rows would be refused as duplicates); a dump made
+before, restored with `--disable-triggers`, would leave its answers out.
 
 Knowledge from crawled sites can always be rebuilt with a sync, but uploaded
 files and pushed documents exist only in the database.

@@ -743,6 +743,11 @@ export class RunExecutor {
           language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
           beforeFailover,
+          // A call that ends early (stopped, deleted, cut off, failed over) still used tokens: they count.
+          onPartialUsage: (u) => {
+            usage.inputTokens += u.inputTokens;
+            usage.outputTokens += u.outputTokens;
+          },
         })) {
           deploymentId = dep;
           builtin = quotes;
