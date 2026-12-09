@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.45 (Unreleased)
+
+### Changed
+
+- **A new installation's sign-in page shows the admin key first.** While no account has a password and no single sign-on is set up, the key form comes first, with a line saying the installation guide tells where the key is; the password form is under **Other ways to sign in** (`GET /auth/methods` adds `keyFirst`). The key field has the stable name `adminKey`.
+- **Sign in again with the password.** When a password session ends while the console is open, **Sign in again** asks the same person's password, and then the second factor, in its dialog: what was typed on the page is kept. The admin key is under **Other ways to sign in** there.
+- **Clearer second-factor step.** A code with fewer than 6 digits is pointed out before it is sent; a right code used twice says so (`401 code_used`, with the checks `left`); the 4th wrong code warns that the next ends the sign-in, and the 5th says so (`410 too_many_codes`) and leaves only **Back to sign-in**, which keeps the e-mail. A setup step that ended (it expired, or a factor was set up in another tab) does the same. After a sign-in with a recovery code, a dialog says how many are left (`recoveryCodesLeft`) and suggests new ones below 3; a setup after an owner's or admin's reset says why it is asked (`afterReset`).
+- **Team and sign-in:** the hold after failed sign-ins is explained in the row, not only in a tooltip; an Admin who invites an Admin or Owner sees that an Owner sends the link; the first person invited into an organization with no Owner account defaults to Owner; **Disable** asks first; a refusal such as the last-owner guard is titled as a refusal; the link button of someone with a password reads **New password link**; the link dialog has one **Close**. Signed in with a key, the account menu names it as a key. Dates show without seconds.
+- **Italian:** «Secondo fattore» is now «Verifica in due passaggi», «Benvenuto» «Ti diamo il benvenuto»; the console explains `password_changed` and `no_session` in every language. Sign-in cards have a `main` landmark and an `h1`, and the focus moves to each new step.
+
 ## 1.0.44 (Unreleased)
 
 ### Before you upgrade

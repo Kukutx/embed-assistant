@@ -64,7 +64,17 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
     it("tells which sign-in methods the server offers", async () => {
       const r = await t.auth("/auth/methods");
       expect(r.status).toBe(200);
-      expect(r.body).toEqual({ sso: { enabled: false, tenantRequired: false }, password: { enabled: true, forgotPassword: true } });
+      // Nobody has a password yet and there is no single sign-on: the admin key comes first.
+      expect(r.body).toEqual({ sso: { enabled: false, tenantRequired: false }, password: { enabled: true, forgotPassword: true }, keyFirst: true });
+      // Single sign-on set up: people sign in with it.
+      await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${t.tenantId}, true, 'https://login.example.com', 'console')`;
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(false);
+      await t.sql`DELETE FROM sso_configs WHERE tenant_id = ${t.tenantId}`;
+      // An invited person without a password does not change that; a password does.
+      const u = await t.user("editor");
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(true);
+      await t.sql`UPDATE console_users SET password_hash = ${await t.passwords.hash(PW)} WHERE id = ${u.id}`;
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(false);
     });
 
     it("accepts JSON only, so a cross-site form cannot post a sign-in", async () => {

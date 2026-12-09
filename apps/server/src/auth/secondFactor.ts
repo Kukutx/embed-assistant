@@ -46,12 +46,23 @@ interface PendingRow {
 
 /** One answer for a pending sign-in that is unknown, expired, used, ended or of another purpose. */
 export const pendingExpired = () => new ApiError(ErrorCode.NotFound, "this sign-in has expired; start again", { reason: "pending_expired" }, undefined, 410);
-export const codeWrong = () => new ApiError(ErrorCode.Unauthorized, "the code is wrong; check that your phone's time is correct", { reason: "code_wrong" });
+/** `left`: the checks this sign-in still has (the client warns before the last one). */
+export const codeWrong = (left?: number) =>
+  new ApiError(ErrorCode.Unauthorized, "the code is wrong; check that your phone's time is correct", { reason: "code_wrong", ...(left === undefined ? {} : { left }) });
+/** A right code whose time step was already used (another tab, or the setup a moment ago): the next one works. */
+const codeUsed = (left: number) => new ApiError(ErrorCode.Unauthorized, "this code was already used; wait for the next one (at most 30 seconds)", { reason: "code_used", left });
+/** The 5th wrong check ends the sign-in. */
+const tooManyCodes = () => new ApiError(ErrorCode.NotFound, "too many wrong codes: for your safety, sign in again from the start", { reason: "too_many_codes" }, undefined, 410);
 const held = (seconds: number) => new ApiError(ErrorCode.RateLimited, "too many wrong codes; wait and try again", { reason: "held" }, Math.max(1, seconds));
 const stepUpRefused = () => forbidden("confirm with your current password or a code from your authenticator app", { reason: "step_up" });
 
 /** Thrown inside a transaction to undo it when a code is wrong. */
-class WrongCode extends Error {}
+class WrongCode extends Error {
+  /** `used`: the code was right but its time step was taken already. */
+  constructor(readonly used = false) {
+    super();
+  }
+}
 
 /** What a step-up may carry: the current password, or a current code from the authenticator app. */
 export interface StepUp {
@@ -132,13 +143,13 @@ export class SecondFactors {
    * After a wrong code: the pending sign-in ends with its 5th check (then the person is told by e-mail, at
    * most once a day: someone else may know the password); otherwise 401.
    */
-  private async wrongOnPending(token: string, checks: number, account: AccountRow, meta: RequestMeta): Promise<never> {
+  private async wrongOnPending(token: string, checks: number, account: AccountRow, meta: RequestMeta, used = false): Promise<never> {
     if (checks >= PENDING_WRONG_CODES) {
       await this.s.sql`DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)}`;
       this.signIns.notice(account, "codes", meta);
-      throw pendingExpired();
+      throw tooManyCodes();
     }
-    throw codeWrong();
+    throw used ? codeUsed(PENDING_WRONG_CODES - checks) : codeWrong(PENDING_WRONG_CODES - checks);
   }
 
   /** Ends the person's other setup sign-ins once a first factor is in (another tab cannot add a second one and new codes). */
@@ -165,11 +176,13 @@ export class SecondFactors {
   }
 
   /** Checks a code against the person's authenticator (taking its time step) or recovery codes, in `tx`. */
-  private async checkCode(tx: Tx, account: AccountRow, code: string): Promise<{ factor: "totp" | "recovery"; left?: number } | null> {
+  private async checkCode(tx: Tx, account: AccountRow, code: string): Promise<{ factor: "totp" | "recovery"; left?: number } | "used" | null> {
     if (/^\s*\d{3}\s?\d{3}\s*$/.test(code)) {
       const secret = this.totpSecret(account, account.totp_secret_enc);
       const step = secret ? totpStep(secret, code) : null;
-      return step !== null && (await claimTotpStep(tx, account.id, step)) ? { factor: "totp" } : null;
+      if (step === null) return null;
+      // A right code whose step was taken (another tab, or the setup just now): said apart, and still counted.
+      return (await claimTotpStep(tx, account.id, step)) ? { factor: "totp" } : "used";
     }
     if (normalizeRecoveryCode(code)) {
       const used = await useRecoveryCode(tx, this.keys, account.id, code);
@@ -215,10 +228,12 @@ export class SecondFactors {
     try {
       const step = await this.s.sql.begin(async (tx) => {
         if (!(await this.takePending(tx, token, "second-factor"))) throw pendingExpired();
-        used = await this.checkCode(tx, account, code);
-        if (!used) throw new WrongCode();
+        const checked = await this.checkCode(tx, account, code);
+        if (!checked || checked === "used") throw new WrongCode(checked === "used");
+        used = checked;
         if (used.factor === "recovery") await this.signIns.audit(tx, account, "auth.recovery-code-used", { left: used.left }, meta);
-        return this.signIns.openSession(tx, account, meta, used.factor);
+        // After a recovery code, the codes left (the console suggests new ones when few are).
+        return this.signIns.openSession(tx, account, meta, used.factor, used.factor === "recovery" ? { recoveryCodesLeft: used.left ?? 0 } : {});
       });
       this.signIns.recordAttempt([account], attempt, meta, "code", null);
       const u = used as { factor: "totp" | "recovery"; left?: number } | null;
@@ -228,7 +243,7 @@ export class SecondFactors {
       if (!(err instanceof WrongCode)) throw err;
       metrics.signIns.inc({ outcome: "code_wrong" });
       this.signIns.recordAttempt([account], attempt, meta, "code", () => "second-factor");
-      return this.wrongOnPending(token, checks, account, meta);
+      return this.wrongOnPending(token, checks, account, meta, err.used);
     }
   }
 

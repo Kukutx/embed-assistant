@@ -88,6 +88,8 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
         const u = await person(role);
         const step = (await signIn(u.email)).body;
         expect(step).toMatchObject({ next: "setup", postponable: false });
+        // Never reset: nothing to explain.
+        expect(step).not.toHaveProperty("afterReset");
         const setup = await t.auth("/auth/setup/totp", { pending: step.pending }, { ip: ip() });
         expect(setup.status).toBe(200);
         expect(setup.body.uri).toMatch(/^otpauth:\/\/totp\/.*secret=/);
@@ -177,14 +179,20 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       const first = (await signIn(u.email)).body;
       expect(first).toMatchObject({ next: "second-factor", methods: ["totp", "recovery"] });
       const c = codeOf(u.secret);
-      expect((await code(first.pending, c)).body.next).toBe("done");
-      // The same code again, on a new sign-in: refused.
+      const done = (await code(first.pending, c)).body;
+      expect(done.next).toBe("done");
+      // Only a recovery code says how many are left.
+      expect(done).not.toHaveProperty("recoveryCodesLeft");
+      // The same code again, on a new sign-in: refused, saying it was used (not that it is wrong).
       const second = (await signIn(u.email)).body;
       const again = await code(second.pending, c);
       expect(again.status).toBe(401);
-      expect(again.body.error.details.reason).toBe("code_wrong");
-      // Two steps ahead: outside the window. One step ahead: inside.
-      expect((await code(second.pending, codeOf(u.secret, Date.now() + 60_000))).status).toBe(401);
+      expect(again.body.error.details).toEqual({ reason: "code_used", left: 4 });
+      expect(again.body.error.message).toMatch(/already used/);
+      // Two steps ahead: outside the window, so wrong. One step ahead: inside.
+      const ahead = await code(second.pending, codeOf(u.secret, Date.now() + 60_000));
+      expect(ahead.status).toBe(401);
+      expect(ahead.body.error.details).toEqual({ reason: "code_wrong", left: 3 });
       expect((await code(second.pending, codeOf(u.secret, Date.now() + 30_000))).body.next).toBe("done");
     });
 
@@ -280,14 +288,18 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       await backgroundIdle();
     });
 
-    it("ends a sign-in after 5 wrong codes and tells the person once", async () => {
+    it("ends a sign-in after 5 wrong codes, says how many tries are left, and tells the person once", async () => {
       const u = await withTotp();
       const p = (await signIn(u.email)).body.pending;
       const from = ip();
-      for (let i = 0; i < 4; i++) expect((await code(p, "000000", from)).status).toBe(401);
+      for (let i = 0; i < 4; i++) {
+        const r = await code(p, "000000", from);
+        expect(r.status).toBe(401);
+        expect(r.body.error.details).toEqual({ reason: "code_wrong", left: 4 - i });
+      }
       const fifth = await code(p, "000000", from);
       expect(fifth.status).toBe(410);
-      expect(fifth.body.error.details.reason).toBe("pending_expired");
+      expect(fifth.body.error.details.reason).toBe("too_many_codes");
       // Even the right code no longer works on it.
       expect((await code(p, codeOf(u.secret), from)).status).toBe(410);
       expect(t.mail.to(u.email).filter((m) => /Wrong second-factor codes/.test(m.subject))).toHaveLength(1);
@@ -359,6 +371,8 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       const p = (await signIn(u.email)).body.pending;
       const done = await code(p, u.codes[0]!.toLowerCase().replace(/-/g, " "));
       expect(done.body.next).toBe("done");
+      // The console tells the person how many are left, once.
+      expect(done.body.recoveryCodesLeft).toBe(9);
       expect((await audits(u.id, "auth.recovery-code-used")).map((a) => a.changes)).toEqual([{ left: 9 }]);
       expect(t.mail.to(u.email).some((m) => /recovery code was used/.test(m.subject))).toBe(true);
       const [s] = await t.sql<{ factor: string }[]>`SELECT factor FROM console_sessions WHERE token_hash = ${sha256(done.body.token)}`;
@@ -564,12 +578,32 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
   });
 
   describe("reset by an owner or admin", () => {
+    it("explains a setup only until the person adds a factor again", async () => {
+      const u = await withTotp("editor");
+      expect((await t.admin("DELETE", `/users/${u.id}/second-factors`)).status).toBe(204);
+      // An editor signs in without one, then adds an authenticator app in My account and removes it again.
+      const token = (await signIn(u.email)).body.token as string;
+      const s = (await t.call(token, "POST", "/me/totp", { current: PW })).body;
+      expect((await t.call(token, "POST", "/me/totp/confirm", { code: codeOf(s.secret) })).status).toBe(200);
+      expect((await t.call(token, "DELETE", "/me/totp", { current: PW })).status).toBe(204);
+      // Promoted to admin: a setup again, but not because of the reset.
+      expect((await t.admin("PATCH", `/users/${u.id}`, { role: "admin" })).status).toBe(200);
+      const step = (await signIn(u.email)).body;
+      expect(step).toMatchObject({ next: "setup" });
+      expect(step).not.toHaveProperty("afterReset");
+      // Reset again (nothing left to remove, but recorded): it is explained again.
+      await t.sql`INSERT INTO audit_log (id, tenant_id, at, actor_type, action, method, route, target_type, target_id, status)
+        VALUES ('01TESTRESET' || ${u.id}, ${t.tenantId}, now() + interval '1 second', 'api_key', 'users.second-factor-reset', 'DELETE', '/users/:id/second-factors', 'users', ${u.id}, 204)`;
+      expect((await signIn(u.email)).body).toMatchObject({ next: "setup", afterReset: true });
+    });
+
     it("removes every factor, ends the sessions, and asks for a new one at the next sign-in", async () => {
       const u = await withTotp("admin");
       expect((await t.admin("DELETE", `/users/${u.id}/second-factors`)).status).toBe(204);
       expect((await t.call(u.token, "GET", "/me")).status).toBe(401);
       expect(await t.sql`SELECT 1 FROM console_recovery_codes WHERE user_id = ${u.id}`).toHaveLength(0);
-      expect((await signIn(u.email)).body).toMatchObject({ next: "setup", postponable: false });
+      // The setup says why it is asked again.
+      expect((await signIn(u.email)).body).toMatchObject({ next: "setup", postponable: false, afterReset: true });
       expect(t.mail.to(u.email).some((m) => /second factor was reset/.test(m.subject))).toBe(true);
       expect(await t.sql`SELECT 1 FROM audit_log WHERE action = 'users.second-factor-reset' AND target_id = ${u.id}`).toHaveLength(1);
     });

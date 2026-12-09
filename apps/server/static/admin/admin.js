@@ -126,7 +126,8 @@ function render(error) {
     .map(([label, ids]) => [label, ids.filter((id) => VIEWS[id] && allowed(VIEWS[id].perm))])
     .filter(([, ids]) => ids.length)
     .map(([label, ids]) => h("div", { class: "nav-group", role: "group", "aria-label": label ?? undefined }, label ? h("div", { class: "nav-label", "aria-hidden": "true", text: label }) : null, ids.map(item)));
-  const who = me.email ?? me.name ?? tx("API key");
+  // A key is named as one ("Admin key (seed)"), so its name does not read like a person's.
+  const who = me.type === "api_key" ? tx("Admin key ({0})", me.name ?? "—") : (me.email ?? me.name ?? "—");
   const openNav = () => {
     document.body.classList.add("nav-open");
     document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "true");
@@ -149,7 +150,7 @@ function render(error) {
             "summary",
             { class: "who", title: who },
             h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
-            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: roleName(me.role) })),
+            h("span", { class: "who-text" }, h("span", { class: me.type === "api_key" ? "name key" : "name", text: who }), h("span", { class: "role", text: roleName(me.role) })),
             icon("chevron"),
           ),
           h(

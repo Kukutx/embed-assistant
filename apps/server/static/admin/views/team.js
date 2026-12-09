@@ -46,6 +46,7 @@ async function passwordLink(u, mail) {
     announce(tx("Link sent to {0}.", u.email));
     return;
   }
+  const copy = copyButton(r.url);
   const dlg = modal(
     tx("Set-password link"),
     h(
@@ -53,11 +54,17 @@ async function passwordLink(u, mail) {
       {},
       notice(mail ? tx("The e-mail could not be sent: copy the link and give it to the person yourself.") : tx("E-mail is not set up on this server: copy the link and give it to the person yourself.")),
       h("p", { class: "small", text: tx("For {0}. It works once, until {1}. A new link ends this one.", who, fmtDate(r.expiresAt)) }),
-      h("div", { class: "row" }, h("code", { class: "mono", style: "overflow-wrap:anywhere", text: r.url }), copyButton(r.url)),
-      h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() })),
+      h("div", { class: "row" }, h("code", { class: "mono", style: "overflow-wrap:anywhere", text: r.url }), copy),
     ),
   );
   dlg.classList.add("narrow");
+  copy.focus();
+}
+
+/** After a row action the page shows again: the focus goes back to that person's row. */
+async function backToRow(id) {
+  await route();
+  document.querySelector(`section.page:not(.pending) tr[data-user="${id}"]`)?.focus();
 }
 
 export async function team(main) {
@@ -106,16 +113,22 @@ export async function team(main) {
     rows.append(
       h(
         "tr",
-        {},
+        { "data-user": u.id, tabindex: "-1" },
         h("td", { "data-label": tx("Person") }, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted" }, address(u.email)), self ? h("span", { class: "badge", text: tx("you") }) : null),
         h("td", { "data-label": tx("Role") }, role),
         h(
           "td",
           { "data-label": tx("Status") },
           u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") }),
-          u.signInHeld ? h("span", { class: "badge warn", title: tx("Several sign-ins failed, so attempts have to wait. Unlock lets them through again."), text: tx("sign-in held") }) : null,
+          u.signInHeld ? [h("span", { class: "badge warn", text: tx("sign-in held") }), h("div", { class: "small muted", text: tx("Several sign-ins failed, so new attempts wait. Unlock lets them try again at once.") })] : null,
         ),
-        h("td", { class: "small", "data-label": tx("Sign-in"), text: signInWay(u) }),
+        h(
+          "td",
+          { class: "small", "data-label": tx("Sign-in") },
+          signInWay(u),
+          // Who sends this person's link, when it is not whoever is looking.
+          passwords && !u.password && !u.sso && !u.disabled && !signInReset ? h("div", { class: "muted", text: tx("An Owner sends the set-password link.") }) : null,
+        ),
         h("td", { class: "small", "data-label": tx("Second factor"), text: secondFactorCell(u) }),
         h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
@@ -125,7 +138,7 @@ export async function team(main) {
             ? null
             : [
                 passwords && !u.disabled && signInReset
-                  ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
+                  ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : u.password ? tx("New password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
                   : null,
                 u.secondFactors?.length && signInReset
                   ? h("button", {
@@ -137,7 +150,7 @@ export async function team(main) {
                         if (!(await confirmAction(text, tx("Reset second factor")))) return;
                         await api("DELETE", `/users/${u.id}/second-factors`);
                         announce(tx("Second factor of {0} reset.", who));
-                        route();
+                        await backToRow(u.id);
                       }),
                     })
                   : null,
@@ -149,7 +162,7 @@ export async function team(main) {
                       onclick: safely(async () => {
                         await api("POST", `/users/${u.id}/unlock`);
                         announce(tx("Sign-in attempts of {0} are let through again.", who));
-                        route();
+                        await backToRow(u.id);
                       }),
                     })
                   : null,
@@ -158,8 +171,9 @@ export async function team(main) {
                   type: "button",
                   text: u.disabled ? tx("Enable") : tx("Disable"),
                   onclick: safely(async () => {
+                    if (!u.disabled && !(await confirmAction(tx("Disable {0}? They are signed out and cannot sign in until someone enables them again.", who), tx("Disable")))) return;
                     await api("PATCH", `/users/${u.id}`, { disabled: !u.disabled });
-                    route();
+                    await backToRow(u.id);
                   }),
                 }),
                 h("button", {
@@ -181,7 +195,7 @@ export async function team(main) {
 
   main.append(
     h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Second factor"), tx("Last sign-in"), ""), rows)),
-    h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled })),
+    h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled, firstOwner: isOwner() && !users.some((u) => u.role === "owner") })),
     ssoCard(sso, { passwords }),
   );
   // A server before 1.0.44 has no switch; without single sign-on there is nothing to switch.
@@ -258,11 +272,16 @@ function passwordsCard(sso, { on, users }) {
   return h("div", { class: "card" }, h("h2", { text: tx("Passwords") }), form);
 }
 
-function inviteForm({ mail, passwords, sso }) {
+/** What the invite card says once the page shows again after an invitation (an Admin who invited an Admin). */
+let invited = null;
+
+function inviteForm({ mail, passwords, sso, firstOwner }) {
   const email = h("input", { name: "email", type: "email", required: true, maxlength: 320, placeholder: tx("name@company.com") });
   const name = h("input", { name: "name", maxlength: 100, placeholder: tx("Optional") });
-  const role = roleSelect("editor");
-  const msg = h("div");
+  // No Owner account yet (a new organization): the first person invited is usually its Owner.
+  const role = roleSelect(firstOwner ? "owner" : "editor");
+  const msg = h("div", {}, invited ? notice(invited) : null);
+  invited = null;
   const form = h(
     "form",
     {
@@ -271,10 +290,11 @@ function inviteForm({ mail, passwords, sso }) {
           try {
             const u = await api("POST", "/users", { email: email.value.trim(), name: name.value.trim() || null, role: role.value });
             saved();
-            route();
             // Where passwords are allowed, the invited person gets a link to set one (for an Owner or Admin, from an Owner).
-            if (passwords && (isOwner() || (u.role !== "owner" && u.role !== "admin"))) await passwordLink(u, mail).catch(showError);
-            else if (passwords) announce(tx("An Owner sends {0} the set-password link.", u.email));
+            const fromOwner = passwords && !isOwner() && (u.role === "owner" || u.role === "admin");
+            if (fromOwner) invited = tx("An Owner sends {0} the set-password link.", u.email);
+            route();
+            if (passwords && !fromOwner) await passwordLink(u, mail).catch(showError);
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
           }

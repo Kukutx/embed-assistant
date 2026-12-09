@@ -28,9 +28,13 @@ const check = async (page) => {
 test("account screens fit a phone and pass the accessibility check", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("embed-assistant-admin-lang", "en"));
   await page.goto("/admin/");
-  await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
+  // Before anyone has a password (a new installation) the admin key comes first and the password is folded.
+  const keyFirst = (await (await request.get("/auth/methods")).json()).keyFirst;
+  await expect(page.locator(keyFirst ? '.login input[name="adminKey"]' : '.login input[autocomplete="current-password"]')).toBeVisible();
   await check(page);
   await page.locator(".login details.other-ways summary").click();
+  await expect(page.locator('.login input[name="adminKey"]')).toBeVisible();
+  await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
   await check(page);
 
   // An owner invited with a link: set password, set up an authenticator app, save the codes.

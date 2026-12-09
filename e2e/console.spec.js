@@ -965,11 +965,11 @@ test("speaks the installation's language when neither a saved choice nor the bro
   });
   await page.goto("/admin/");
   await expect(page.locator("html")).toHaveAttribute("lang", "it");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Accedi con la chiave");
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Accedi con la chiave");
   // A choice made on the sign-in page wins from then on.
   await page.locator(".login-lang select").selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key");
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Sign in with key");
   await context.close();
 });
 
@@ -980,7 +980,7 @@ test("starts in English when the installation's language does not come within 3 
   const page = await context.newPage();
   await page.route("**/auth/brand", () => {});
   await page.goto("/admin/");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key", { timeout: 6000 });
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Sign in with key", { timeout: 6000 });
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await context.close();
 });
@@ -989,7 +989,8 @@ test("signs out", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
+  // The sign-in page: the password form, or the key form while nobody has a password yet.
+  await expect(page.locator('.login input[autocomplete="current-password"], .login input[name="adminKey"]').first()).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 
@@ -1265,7 +1266,7 @@ test("withdraws only the confirmation shown: one given meanwhile is kept, and th
     // Withdraw on what this page shows: refused (409 changed), said, and the list shows the new confirmation.
     allowConsoleError(page, /status of 409 .*\/readiness\/withdraw/);
     await review.getByRole("button", { name: "Withdraw" }).click();
-    const error = page.locator("dialog[open]", { hasText: "Something went wrong" });
+    const error = page.locator("dialog[open]", { hasText: "This cannot be done" });
     await expect(error).toContainText("This item changed while you were reading it. Close this window to see the list as it is now.");
     await error.getByRole("button", { name: "Close" }).first().click();
     await expect(review).toContainText("Second opinion");

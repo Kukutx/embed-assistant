@@ -27,7 +27,8 @@ export const present = (...kids) => kids.flat().filter((c) => c !== null && c !=
 export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
 /** The page open now (`#/view/…?…`), as the shell names it. */
 export const currentPage = () => (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
-export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
+/** A date and time to the minute (seconds only add noise in lists and messages). */
+export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 /** The browser's IANA time zone for the server's day counts (`tz`); UTC when it has none or gives an offset. */
 export const viewerZone = () => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -195,6 +196,8 @@ const CONFLICTS = () => ({
   has_password: tx("This person already has a password: send them a link to set a new one."),
   passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
   user_disabled: tx("This person is disabled: enable them first."),
+  password_changed: tx("Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one."),
+  no_session: tx("Your session has ended: sign in again, then add the passkey."),
   email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
   sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
   sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
@@ -585,7 +588,9 @@ export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
   const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
   body.id = id;
-  const dlg = modal(tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  // A refusal by a rule (the last owner, an owner-only action, a clash) is not a failure: its title says so.
+  const refused = what instanceof ApiError && (what.status === 403 || what.status === 409);
+  const dlg = modal(refused ? tx("This cannot be done") : tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
   dlg.setAttribute("aria-describedby", id);
   dlg.classList.add("narrow");
   return dlg;
