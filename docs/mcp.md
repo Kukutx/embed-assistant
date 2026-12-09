@@ -37,7 +37,7 @@ Protocol behaviour:
 - 2026-07-28 requests carry `_meta["io.modelcontextprotocol/protocolVersion"]` and must send matching `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name` headers; mismatches get `400` with error `-32020`, unknown versions `-32022` with the supported list, unknown methods `404`/`-32601`. Results include `resultType`, and `tools/list` includes `ttlMs`/`cacheScope`.
 - Older clients call `initialize` first; the server answers with the newest older revision it shares with the client.
 - Requests with an `Origin` header other than this server's own origin are rejected (`403`), which protects against DNS rebinding from browsers.
-- Limits: 120 tool calls per minute and 500 `ask` calls per day per key. Calls are counted in `/metrics` as `ga_mcp_tool_calls_total`.
+- Limits: 120 tool calls per minute and 500 `ask` calls per day per key, each over the last minute or 24 hours as they slide (see [rates slide](configuration.md#limits)). Calls are counted in `/metrics` as `ga_mcp_tool_calls_total`.
 
 Authentication uses the API key as a bearer token. OAuth 2.1 with protected-resource metadata is not implemented yet; clients that only support OAuth can't connect.
 
