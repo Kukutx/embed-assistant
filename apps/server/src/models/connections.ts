@@ -148,10 +148,18 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
   if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
   if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
-  if (patch.region !== undefined) set.region = patch.region;
+  // A region set by hand is for one address and model: another one goes back to its default, unless the same request
+  // sets another region (the console sends every field, the region it showed included).
+  const moved = [
+    patch.baseUrl !== undefined ? d.sql`base_url IS DISTINCT FROM ${patch.baseUrl}::text` : null,
+    patch.model !== undefined ? d.sql`model IS DISTINCT FROM ${patch.model}::text` : null,
+  ].filter((x) => x !== null);
+  const region = patch.region === undefined ? d.sql`region` : d.sql`${patch.region}::text`;
+  if (patch.region !== undefined && !moved.length) set.region = patch.region;
+  const regionSet = moved.length ? d.sql`, region = CASE WHEN (${moved.reduce((a, b) => d.sql`${a} OR ${b}`)}) AND region IS NOT DISTINCT FROM ${region} THEN NULL ELSE ${region} END` : d.sql``;
   if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
   const [row] = await d.sql<ModelConnectionRow[]>`
-    UPDATE model_connections SET ${d.sql(set)}, updated_at = now()
+    UPDATE model_connections SET ${d.sql(set)}${regionSet}, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
   return row ?? null;
 }

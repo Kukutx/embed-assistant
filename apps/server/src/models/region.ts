@@ -5,37 +5,43 @@ import { ANTHROPIC_API_URL, isLocalModelUrl } from "./location.js";
 
 const pattern = (p: string) => new RegExp(p, "i");
 
-/** The family of a known cloud address, or null. */
-function familyOf(host: string, families: readonly EndpointFamily[]): { f: EndpointFamily; suffix?: string } | null {
-  const labels = host.split(".");
+/** The family of a known cloud address, or null; `name`: the region's name its host pattern found. */
+function familyOf(host: string, families: readonly EndpointFamily[]): { f: EndpointFamily; suffix?: string; name?: string } | null {
   for (const f of families) {
     if (f.hosts?.includes(host)) return { f };
+    const m = f.hostPattern ? pattern(f.hostPattern).exec(host) : null;
+    if (m) return { f, name: m[1] };
     const suffix = f.suffixes?.find((s) => host.endsWith(s) && host.length > s.length);
-    if (suffix && (!f.labelPrefix || labels.some((l) => l.startsWith(f.labelPrefix!)))) return { f, suffix };
+    if (suffix) return { f, suffix };
   }
   return null;
 }
 
+/** A model id as typed, or decoded when it was pasted URL-encoded (`arn%3Aaws…%2F…`). */
+function plainModel(model: string): string {
+  try {
+    return decodeURIComponent(model);
+  } catch {
+    return model;
+  }
+}
+
 /** The region a family gives an address (and model), from its fixed answer or its lists of names. */
-function familyRegion(f: EndpointFamily, suffix: string | undefined, url: URL, model: string | undefined): Region {
+function familyRegion(known: { f: EndpointFamily; suffix?: string; name?: string }, url: URL, model: string | undefined): Region {
+  const { f, suffix } = known;
   if (f.region) return f.region;
   const host = url.hostname.toLowerCase();
-  const labels = host.split(".");
-  const listed = (n: string) => !!f.eu?.includes(n) || !!f.nonEu?.includes(n);
+  const before = host.slice(0, host.length - (suffix?.length ?? 0));
   const n = f.name;
-  const name = !n
-    ? undefined
-    : "label" in n
-      ? labels.find((l) => pattern(n.label).test(l))
-      : "beforeSuffix" in n
-        ? host.slice(0, host.length - (suffix?.length ?? 0))
-        : "anyListedLabel" in n
-          ? labels.find(listed)
-          : pattern(n.path).exec(url.pathname)?.[1]?.toLowerCase();
+  const name =
+    known.name ??
+    (!n ? undefined : "beforeSuffix" in n ? before : "labelBeforeSuffix" in n ? before.split(".").pop() : pattern(n.path).exec(url.pathname)?.[1]?.toLowerCase());
   if (!name) return "unknown";
   const byAddress: Region = f.eu?.includes(name) ? "eu" : f.nonEu?.includes(name) || (f.nonEuPattern && pattern(f.nonEuPattern).test(name)) ? "non_eu" : "unknown";
   if (!f.modelProfile) return byAddress;
-  const profile = pattern(f.modelProfile.pattern).exec((model ?? "").split("/").pop()!)?.[1]?.toLowerCase();
+  const id = plainModel(model ?? "");
+  if (f.modelProfile.unsaid && pattern(f.modelProfile.unsaid).test(id)) return byAddress === "non_eu" ? "non_eu" : "unknown";
+  const profile = pattern(f.modelProfile.pattern).exec(id.split("/").pop()!)?.[1]?.toLowerCase();
   if (!profile) return byAddress;
   // A profile that may route outside the EU wins over the address; an EU profile holds only from an EU address.
   if (!f.modelProfile.eu.includes(profile)) return "non_eu";
@@ -67,7 +73,7 @@ export function defaultRegion(t: RegionTarget, hostingCountry: string | null | u
     return "unknown";
   }
   const known = familyOf(url.hostname.toLowerCase(), families);
-  if (known) return familyRegion(known.f, known.suffix, url, t.model);
+  if (known) return familyRegion(known, url, t.model);
   // A local address in front of Claude is a relay to somewhere else.
   if (isLocalModelUrl(address)) return t.provider === "anthropic" ? "unknown" : here();
   return "unknown";

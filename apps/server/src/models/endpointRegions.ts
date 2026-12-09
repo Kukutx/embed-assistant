@@ -1,8 +1,8 @@
 /**
  * Where known cloud endpoints process data: data only, read by models/region.ts. A family names its hosts and either
- * a fixed region or where the region's name is (a host label, the host before a suffix, the path), with the names in
- * an EU member state and those outside it; a name in neither list is `unknown`. Adding a provider or a region is an
- * entry here, with a test.
+ * a fixed region or where the region's name is (a group of a host pattern, the host or its last label before a suffix,
+ * the path), with the names in an EU member state and those outside it; a name in neither list is `unknown`. Adding a
+ * provider or a region is an entry here, with a test.
  */
 import type { Region } from "@embed-assistant/protocol";
 
@@ -10,14 +10,14 @@ export interface EndpointFamily {
   family: string;
   /** Exact host names. */
   hosts?: string[];
-  /** Host suffixes (`.amazonaws.com`): the host ends with one of them. */
+  /** Host suffixes (`.models.ai.azure.com`): the host ends with one of them. */
   suffixes?: string[];
-  /** With `suffixes`: the host also has a label starting with this (a service among others on the same domain). */
-  labelPrefix?: string;
+  /** The whole host matches this pattern (one service among others on the same domain); group 1 is the region's name. */
+  hostPattern?: string;
   /** The answer for every host of the family. */
   region?: Region;
-  /** Where the region's name is: a host label matching this pattern, the host before its suffix, or a path pattern's first group. */
-  name?: { label: string } | { beforeSuffix: true } | { anyListedLabel: true } | { path: string };
+  /** Where the region's name is: the host before its suffix, the last label before it, or a path pattern's first group. */
+  name?: { beforeSuffix: true } | { labelBeforeSuffix: true } | { path: string };
   eu?: string[];
   nonEu?: string[];
   /** Names outside Europe by their form (`us-east-1`), so a new one there needs no entry. */
@@ -25,25 +25,27 @@ export interface EndpointFamily {
   /**
    * The model id may route a call elsewhere (an inference profile such as `eu.` or `global.`): group 1 of `pattern` is the
    * profile; a profile listed in `eu` keeps the address's answer when that is `eu` (else `unknown`), any other is `non_eu`.
+   * A model id matching `unsaid` routes where its id does not say: `unknown`, or `non_eu` from an address outside the EU.
    */
-  modelProfile?: { pattern: string; eu: string[] };
+  modelProfile?: { pattern: string; eu: string[]; unsaid?: string };
 }
 
 export const ENDPOINT_FAMILIES: EndpointFamily[] = [
   { family: "OpenAI", hosts: ["api.openai.com"], region: "non_eu" },
-  { family: "OpenAI (EU data residency)", hosts: ["eu.api.openai.com"], region: "eu" },
+  // Its data residency region is Europe (the EEA and Switzerland), so it may process outside the EU: the admin confirms.
+  { family: "OpenAI (Europe data residency)", hosts: ["eu.api.openai.com"], region: "unknown" },
   { family: "Anthropic", hosts: ["api.anthropic.com"], region: "non_eu" },
   {
-    // bedrock-runtime.<region>.amazonaws.com (and -fips, VPC endpoints); other AWS services may forward anywhere.
+    // bedrock-runtime(-fips) and bedrock-mantle in a region, directly or through a VPC endpoint. Other hosts, even named
+    // bedrock (an agent runtime, a load balancer, a bucket), may forward anywhere.
     family: "AWS Bedrock",
-    suffixes: [".amazonaws.com", ".api.aws"],
-    labelPrefix: "bedrock",
-    name: { label: "^[a-z]{2}(?:-[a-z]+)+-\\d+$" },
+    hostPattern: "^(?:vpce-[a-z0-9-]+\\.)?bedrock-(?:runtime(?:-fips)?|mantle)\\.([a-z]{2,4}(?:-[a-z]+)+-\\d+)\\.(?:amazonaws\\.com|vpce\\.amazonaws\\.com|api\\.aws)$",
     // London (eu-west-2) and Zurich (eu-central-2) are outside the EU.
     eu: ["eu-central-1", "eu-west-1", "eu-west-3", "eu-north-1", "eu-south-1", "eu-south-2"],
     nonEu: ["eu-west-2", "eu-central-2"],
     nonEuPattern: "^(?:us|us-gov|ca|sa|mx|ap|me|af|il|cn)-[a-z]+-\\d+$",
-    modelProfile: { pattern: "^([a-z]{2,6}(?:-[a-z]+)?)\\.[a-z0-9-]+\\.", eu: ["eu"] },
+    // An application inference profile (its ARN) may wrap a global or US profile.
+    modelProfile: { pattern: "^([a-z]{2,6}(?:-[a-z]+)?)\\.[a-z0-9-]+\\.", eu: ["eu"], unsaid: "application-inference-profile/" },
   },
   {
     family: "Google Vertex AI",
@@ -57,11 +59,12 @@ export const ENDPOINT_FAMILIES: EndpointFamily[] = [
   // The global endpoint: `locations/global` may process anywhere; another location on it is not read.
   { family: "Google Vertex AI (global endpoint)", hosts: ["aiplatform.googleapis.com"], name: { path: "/locations/([a-z0-9-]+)(?:/|$)" }, nonEu: ["global"] },
   {
-    // Serverless models and machine-learning endpoints name their region. An Azure OpenAI or AI Foundry resource address
-    // (<name>.openai.azure.com) does not, and a Global deployment behind it may process anywhere: not read.
+    // Serverless models and machine-learning endpoints name their region just before the suffix (<endpoint>.<region>.…;
+    // the endpoint's name is its owner's choice). An Azure OpenAI or AI Foundry resource address (<name>.openai.azure.com)
+    // does not, and a Global deployment behind it may process anywhere: not read.
     family: "Azure",
     suffixes: [".models.ai.azure.com", ".inference.ml.azure.com"],
-    name: { anyListedLabel: true },
+    name: { labelBeforeSuffix: true },
     eu: ["westeurope", "northeurope", "francecentral", "francesouth", "germanywestcentral", "germanynorth", "swedencentral", "swedensouth", "italynorth", "polandcentral", "spaincentral", "austriaeast", "belgiumcentral", "denmarkeast"],
     nonEu: [
       "uksouth", "ukwest", "switzerlandnorth", "switzerlandwest", "norwayeast", "norwaywest", "eastus", "eastus2", "westus", "westus2", "westus3", "centralus",
