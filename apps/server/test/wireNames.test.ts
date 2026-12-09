@@ -21,7 +21,7 @@ import { loadConfig } from "../src/config.js";
 import { CRAWLER_AGENT, OLD_CRAWLER_AGENT, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { extractPage } from "../src/knowledge/html.js";
 import { DEFAULT_USER_AGENT, type SafeFetchOptions } from "../src/knowledge/safeFetch.js";
-import { deriveKey } from "../src/lib/crypto.js";
+import { deriveKey, oldSaltKey } from "../src/lib/crypto.js";
 import { metrics } from "../src/lib/metrics.js";
 import { maskSecrets } from "../src/lib/secrets.js";
 import { McpClient } from "../src/mcp/client.js";
@@ -169,8 +169,11 @@ describe("keys and secrets", () => {
   });
 
   it("derive the same keys from SECRET_KEY, so stored secrets stay readable", () => {
-    // HKDF over SECRET_KEY with the salt "m-ai-a": this value was computed on 2026-12-07.
-    expect(deriveKey(SECRET_KEY, "session").toString("hex")).toBe("dd7a4717e5216e98450e3f550c70af5ecbd7e214438c2c717dd83a92f57e452c");
+    // HKDF over SECRET_KEY with the salt "m-ai-a" (since 1.0.45, computed on 2026-12-09), and the key of the salt
+    // "embed-assistant" that rides along to read what servers before 1.0.45 stored (computed on 2026-12-07; alias until 1.0.48).
+    const key = deriveKey(SECRET_KEY, "session");
+    expect(key.toString("hex")).toBe("b6c4941a07830107841eee7a208fcc88ff9aff3c4c260790af1b28bafc760417");
+    expect(oldSaltKey(key)?.toString("hex")).toBe("dd7a4717e5216e98450e3f550c70af5ecbd7e214438c2c717dd83a92f57e452c");
   });
 });
 
@@ -275,9 +278,6 @@ const LITERALS: [file: string, literal: string, why: string][] = [
   ["apps/server/static/admin/lib/brand.js", '"m-ai-a-admin-brand"', "console brand cache in the browser"],
   ["apps/server/static/admin/lib/waiting.js", '"m-ai-a-admin-inbox-alerts"', "console inbox alerts in the browser"],
   ["apps/server/static/admin/lib/readiness.js", '"m-ai-a-admin-readiness-shown"', "readiness check already shown, in the browser"],
-  [".github/workflows/deploy.yml", "vars.DEPLOY_ACTION || 'm-ai-a'", "deploy-gate action on installed servers"],
-  [".github/workflows/operations.yml", "vars.DEPLOY_ACTION || 'm-ai-a'", "deploy-gate status and backup actions on installed servers"],
-  ["deploy/ssh-deploy/README.md", "> /etc/deploy-gate/m-ai-a-status", "status action the Operations workflow runs"],
   // User agents not covered above.
   ["apps/server/src/http/routes/adminAgent.ts", 'userAgent: "m-ai-a-webhooks/1.0"', "user agent of the console's test webhook"],
   ["scripts/smoke.mjs", '"user-agent": "m-ai-a-smoke"', "user agent of the deployment check"],
@@ -298,40 +298,68 @@ const LITERALS: [file: string, literal: string, why: string][] = [
   ["apps/server/static/admin/theme.js", 'sessionStorage.getItem("m-ai-a-admin-key")', "console sign-in, read before the page paints"],
   ["apps/server/static/admin/lib/waiting.js", "`m-ai-a-admin-waiting:${", "console inbox waiting state per tenant"],
   ["apps/server/static/admin/views/inbox.js", "`m-ai-a-admin-visitor-name:${", "console visitor names per person"],
-  // Installed servers: the image they pull, the database they made, the version line in their .env.
-  ["docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-latest}", "image of the compose install"],
-  ["deploy/single-server/docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-latest}", "image of the single-server install"],
+  // Installed servers and releases (each old name next to its new one, the alias's row says until when): the image they
+  // pull, the database and compose project they made, the version line, folders, cron, logs and backups of the kits,
+  // the deploy-gate actions, the Oracle Cloud resources, the Helm chart's old name, the HKDF salts.
+  ["docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-${EMBED_ASSISTANT_VERSION:-latest}}", "image of the compose install, and the version line before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/single-server/docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-${EMBED_ASSISTANT_VERSION:-latest}}", "image of the single-server install, and the version line before 1.0.45 (alias until 1.0.48)"],
   ["deploy/helm/m-ai-a/values.yaml", "repository: ghcr.io/kukutx/m-ai-a", "image of the Helm chart"],
-  [".github/workflows/release.yml", "images: ghcr.io/kukutx/m-ai-a", "image name the release publishes"],
-  ["docker-compose.yml", "POSTGRES_DB: m_ai_a", "database of the compose install"],
-  ["docker-compose.yml", '"pg_isready -U postgres -d m_ai_a"', "database of the compose install"],
-  ["docker-compose.yml", "@db:5432/m_ai_a", "database of the compose install"],
-  ["deploy/single-server/docker-compose.yml", "POSTGRES_DB: m_ai_a", "database of the single-server install"],
-  ["deploy/single-server/docker-compose.yml", '"pg_isready -U postgres -d m_ai_a"', "database of the single-server install"],
-  ["deploy/single-server/docker-compose.yml", "@db:5432/m_ai_a}", "database of the single-server install"],
-  ["deploy/single-server/backup.sh", "--no-owner m_ai_a >", "database the backups dump"],
-  ["deploy/single-server/backup.sh", '.get("m_ai_a_backup_url"', "instance metadata key that deploy/oracle-cloud/offsite-backup.sh sets"],
-  ["deploy/single-server/status.sh", "psql -U postgres -d m_ai_a ", "database status.sh reads"],
+  [".github/workflows/release.yml", "\n            ghcr.io/kukutx/m-ai-a\n", "image name the release publishes"],
+  [".github/workflows/release.yml", "\n            ghcr.io/kukutx/embed-assistant\n", "image name installs before 1.0.45 pull (alias until 1.0.48)"],
+  ["docker-compose.yml", "POSTGRES_DB: ${POSTGRES_DB:-embed_assistant}", "database of the compose install: .env, or the name before 1.0.45 (alias until 1.0.48)"],
+  ["docker-compose.yml", "\"pg_isready -U postgres -d $${POSTGRES_DB}\"", "database of the compose install"],
+  ["docker-compose.yml", "@db:5432/${POSTGRES_DB:-embed_assistant}", "database of the compose install"],
+  ["deploy/single-server/docker-compose.yml", "POSTGRES_DB: ${POSTGRES_DB:-embed_assistant}", "database of the single-server install: .env, or the name before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/single-server/docker-compose.yml", "\"pg_isready -U postgres -d $${POSTGRES_DB}\"", "database of the single-server install"],
+  ["deploy/single-server/docker-compose.yml", "@db:5432/${POSTGRES_DB:-embed_assistant}}", "database of the single-server install"],
+  ["deploy/single-server/install.sh", "then setenv POSTGRES_DB embed_assistant; else setenv POSTGRES_DB m_ai_a; fi", "database named at install: the old one when its volume exists"],
+  ["deploy/single-server/upgrade.sh", "grep -q '^POSTGRES_DB=' .env || addenv POSTGRES_DB embed_assistant", "database of installs before 1.0.45, written into .env"],
+  ["deploy/single-server/backup.sh", "--no-owner \"$POSTGRES_DB\"'", "database the backups dump (the db container's)"],
+  ["deploy/single-server/status.sh", "docker compose exec -T db printenv POSTGRES_DB", "database status.sh reads (the db container's)"],
+  ["deploy/single-server/install.sh", "setenv COMPOSE_PROJECT_NAME \"$(project_of \"$DIR\")\"", "compose project (volumes) pinned at install"],
+  ["deploy/single-server/install.sh", "grep -q '^COMPOSE_PROJECT_NAME=' .env || addenv COMPOSE_PROJECT_NAME \"$(project_of \"$OLD_DIR\")\"", "compose project of an install moved from /opt/embed-assistant"],
+  ["deploy/single-server/upgrade.sh", "grep -q '^COMPOSE_PROJECT_NAME=' .env || addenv COMPOSE_PROJECT_NAME", "compose project of installs before 1.0.45, written into .env"],
+  ["deploy/single-server/backup.sh", "m.get(\"m_ai_a_backup_url\")", "instance metadata key that deploy/oracle-cloud/offsite-backup.sh sets"],
+  ["deploy/single-server/backup.sh", "m.get(\"embed_assistant_backup_url\")", "instance metadata key before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "--extended-metadata \"{\\\"m_ai_a_backup_url\\\":\\\"$URL\\\",\\\"embed_assistant_backup_url\\\":\\\"$URL\\\"}\"", "instance metadata keys that backup.sh reads"],
   ["deploy/single-server/install.sh", "setenv M_AI_A_VERSION ", "version line written at install"],
-  ["deploy/single-server/upgrade.sh", "if grep -q '^M_AI_A_VERSION=' .env; then", "version line read by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", 'sed -i "s/^M_AI_A_VERSION=.*/M_AI_A_VERSION=$1/" .env', "version line written by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", 'echo "M_AI_A_VERSION=$1" >> .env', "version line written by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", "'/^M_AI_A_VERSION=/ {", "version line restored by a rollback"],
-  ["deploy/single-server/upgrade.sh", "previous_line=$(grep -m1 '^M_AI_A_VERSION=' .env", "version line a rollback goes back to"],
-  // Installed servers: what the kits created, which running a kit again must find.
-  ["deploy/single-server/install.sh", "DIR=${DIR:-/opt/m-ai-a}", "install folder"],
-  ["deploy/single-server/install.sh", '$DIR/backup.sh >> /var/log/m-ai-a-backup.log 2>&1" > /etc/cron.d/m-ai-a-backup', "backup cron file and its log"],
+  ["deploy/single-server/install.sh", "sed -i 's/^EMBED_ASSISTANT_VERSION=/M_AI_A_VERSION=/' .env", "version line before 1.0.45, renamed (alias until 1.0.48)"],
+  ["deploy/single-server/upgrade.sh", "grep -q 'M_AI_A_VERSION' docker-compose.yml || key=EMBED_ASSISTANT_VERSION", "version line the compose file reads"],
+  ["deploy/single-server/upgrade.sh", "sed -i -E \"s/^(M_AI_A|EMBED_ASSISTANT)_VERSION=.*/$key=$1/\" .env", "version line written by upgrade.sh"],
+  ["deploy/single-server/upgrade.sh", "'/^(M_AI_A|EMBED_ASSISTANT)_VERSION=/ {", "version line restored by a rollback"],
+  ["deploy/single-server/upgrade.sh", "previous_line=$(grep -m1 \"^$key=\" .env || grep -m1 -E '^(M_AI_A|EMBED_ASSISTANT)_VERSION=' .env || true)", "version line a rollback goes back to"],
+  ["deploy/single-server/upgrade.sh", "ref=$(docker compose config --images server 2>/dev/null | head -1 || true)", "the reference a rollback tags (the image may have the name before 1.0.45)"],
+  ["deploy/single-server/upgrade.sh", "node dist/cli/rotateSecrets.js --before-1.0.45", "stored secrets moved back before going below 1.0.45"],
+  ["deploy/single-server/install.sh", "  DIR=/opt/m-ai-a\n", "install folder"],
+  ["deploy/single-server/install.sh", "OLD_DIR=/opt/embed-assistant", "install folder before 1.0.45, moved and linked (alias until 1.0.48)"],
+  ["deploy/single-server/install.sh", "$DIR/backup.sh >> /var/log/m-ai-a-backup.log 2>&1\" > /etc/cron.d/m-ai-a-backup", "backup cron file and its log"],
   ["deploy/single-server/install.sh", "chmod 644 /etc/cron.d/m-ai-a-backup", "backup cron file"],
-  ["deploy/single-server/backup.sh", 'name="m-ai-a-$(date -u +%Y%m%d-%H%M%S).dump"', "backup file name"],
-  ["deploy/single-server/backup.sh", "find backups -name 'm-ai-a-*.dump' -mtime +14 -delete", "cleanup of backups older than 14 days"],
-  ["deploy/single-server/status.sh", "[ -f /var/log/m-ai-a-backup.log ] && tail -1 /var/log/m-ai-a-backup.log", "backup log status.sh reads"],
-  ["deploy/oracle-cloud/offsite-backup.sh", '--extended-metadata "{\\"m_ai_a_backup_url\\":', "instance metadata key that backup.sh reads"],
-  ["deploy/oracle-cloud/create-vm.sh", "NAME=${NAME:-m-ai-a}", "Oracle Cloud VM and network name"],
-  ["deploy/oracle-cloud/offsite-backup.sh", "NAME=${NAME:-m-ai-a}", "Oracle Cloud VM the backup setup finds by name"],
-  ["deploy/oracle-cloud/offsite-backup.sh", "BUCKET=${BUCKET:-m-ai-a-backups}", "Oracle Cloud bucket of the backups"],
-  ["deploy/ssh-deploy/README.md", 'exec /opt/m-ai-a/upgrade.sh "$@"\\n\' > /etc/deploy-gate/m-ai-a', "upgrade action the Deploy workflow runs"],
+  ["deploy/single-server/install.sh", "rm -f /etc/cron.d/embed-assistant-backup", "backup cron file before 1.0.45, replaced"],
+  ["deploy/single-server/backup.sh", "name=\"m-ai-a-$(date -u +%Y%m%d-%H%M%S).dump\"", "backup file name"],
+  ["deploy/single-server/backup.sh", "find backups \\( -name 'm-ai-a-*.dump' -o -name 'embed-assistant-*.dump' \\) -mtime +14 -delete", "cleanup of backups older than 14 days, both names (alias until 1.0.48)"],
+  ["deploy/single-server/status.sh", "for log in /var/log/m-ai-a-backup.log /var/log/embed-assistant-backup.log; do", "backup log status.sh reads, the one before 1.0.45 too"],
+  ["deploy/single-server/install.sh", "for action in m-ai-a:upgrade.sh m-ai-a-status:status.sh m-ai-a-backup:backup.sh; do", "deploy-gate actions install.sh writes"],
+  ["deploy/single-server/install.sh", "old=\"$gate/embed-assistant${name#m-ai-a}\"", "deploy-gate actions before 1.0.45, kept as aliases"],
+  ["deploy/oracle-cloud/create-vm.sh", "  NAME=m-ai-a\n", "Oracle Cloud VM and network name"],
+  ["deploy/oracle-cloud/create-vm.sh", "if ! named m-ai-a && named embed-assistant; then NAME=embed-assistant; fi", "VM or network made before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "  NAME=m-ai-a\n", "Oracle Cloud VM the backup setup finds by name"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "  BUCKET=m-ai-a-backups\n", "Oracle Cloud bucket of the backups"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "BUCKET=embed-assistant-backups; fi", "bucket made before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "\\\"inclusionPrefixes\\\":[\\\"m-ai-a-\\\",\\\"embed-assistant-\\\"]", "backup names the bucket's lifecycle rule deletes"],
+  ["deploy/ssh-deploy/README.md", "exec /opt/m-ai-a/upgrade.sh \"$@\"\\n' > /etc/deploy-gate/m-ai-a", "upgrade action the Deploy workflow runs"],
   ["deploy/ssh-deploy/README.md", "exec /opt/m-ai-a/backup.sh\\n' > /etc/deploy-gate/m-ai-a-backup", "backup action the Operations workflow runs"],
-  ["deploy/ssh-deploy/README.md", 'deploy-gate m-ai-a m-ai-a-status m-ai-a-backup\\"', "actions the deploy key may run"],
+  ["deploy/ssh-deploy/README.md", "> /etc/deploy-gate/m-ai-a-status", "status action the Operations workflow runs"],
+  ["deploy/ssh-deploy/README.md", "deploy-gate m-ai-a m-ai-a-status m-ai-a-backup\\\"", "actions the deploy key may run"],
+  [".github/workflows/deploy.yml", "          ACTION=m-ai-a\n", "deploy-gate action on installed servers"],
+  [".github/workflows/deploy.yml", "grep -qE '^(this key may not run|unknown action): m-ai-a$' ~/gate.err; then\n            ACTION=embed-assistant", "deploy-gate action before 1.0.45 (alias until 1.0.48)"],
+  [".github/workflows/operations.yml", "\"$DEPLOY_USER@$HOST\" \"$ACTION-$TASK\"", "deploy-gate status and backup actions on installed servers"],
+  [".github/workflows/operations.yml", "          ACTION=m-ai-a\n", "deploy-gate status and backup actions on installed servers"],
+  [".github/workflows/operations.yml", "m-ai-a-$TASK\\$\" ~/gate.err; then\n            ACTION=embed-assistant", "deploy-gate actions before 1.0.45 (alias until 1.0.48)"],
+  ["deploy/helm/m-ai-a/templates/_helpers.tpl", "{{- $old := \"embed-assistant\" -}}", "chart name before 1.0.45: an upgrade without nameOverride stops (alias until 1.0.48)"],
+  ["apps/server/src/lib/crypto.ts", "const SALT = \"m-ai-a\";", "HKDF salt of every key derived from SECRET_KEY"],
+  ["apps/server/src/lib/crypto.ts", "const OLD_SALT = \"embed-assistant\";", "HKDF salt before 1.0.45, decrypt and verify only (alias until 1.0.48)"],
+  ["apps/server/src/db/pool.ts", "application_name: process.env.PGAPPNAME || \"m-ai-a\"", "connection name; servers before 1.0.45 connect as postgres.js"],
+  ["apps/server/src/ops/rotateSecrets.ts", "const OLDER_SERVER_APP_NAME = \"postgres.js\";", "connection name of servers before 1.0.45"],
 ];
 
 describe("installed Helm releases", () => {
