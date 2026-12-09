@@ -490,6 +490,8 @@ function dirtyForms(within = document) {
 }
 /** Whether a guarded form in `within` (default: anywhere) has changes not saved yet. */
 export const hasUnsaved = (within) => dirtyForms(within).length > 0;
+/** Whether `el` is in a guarded form with nothing unsaved: its fields show what was drawn or saved, not a draft. */
+export const inSavedForm = (el) => [...guarded].some((f) => f.contains(el) && !f.dataset.dirty);
 /** Resolves true when nothing unsaved would be lost, or the person agrees to lose it. */
 export async function mayLeave(within = document) {
   const dirty = dirtyForms(within);

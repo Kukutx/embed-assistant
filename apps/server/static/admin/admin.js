@@ -6,7 +6,7 @@ import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
 import { GROUPS, VIEWS } from "./lib/pages.js";
-import { KEY, app, brand, errorText, field, getKey, h, icon, langSelect, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
+import { KEY, app, brand, errorText, field, getKey, h, icon, inSavedForm, langSelect, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
 import { stopWaiting, watchWaiting } from "./lib/waiting.js";
 
 // ------------------------------------------------------------------ shell + router
@@ -89,10 +89,11 @@ async function route() {
 
 // A refresh of the same page (a poll, a reload after an action) must not drop what someone typed or where they were.
 // A control on the new page is the same one when it has the same kind, name and text, in the row of the same name
-// (the n-th of its like, when there are several).
+// (the n-th of its like, when there are several). A toggle names itself with data-focus-key, whatever it says now
+// (Enable and Disable of one person).
 const rowName = (x) => x.closest("tr")?.cells[0]?.textContent ?? "";
 const identity = (x) =>
-  [x.tagName, x.type, x.name, x.getAttribute("aria-label"), x.placeholder, x.matches("input, textarea, select") ? "" : x.textContent, rowName(x)].join("\n");
+  [x.tagName, x.type, x.name, x.getAttribute("aria-label"), x.placeholder, x.dataset.focusKey ?? (x.matches("input, textarea, select") ? "" : x.textContent), rowName(x)].join("\n");
 function counterpart(el, old, page) {
   const alike = (root) => [...root.querySelectorAll(el.tagName)].filter((x) => identity(x) === identity(el));
   return alike(page)[alike(old).indexOf(el)];
@@ -104,12 +105,15 @@ const take = (x) => {
 };
 
 // Text typed in a text area or text box (the search of Knowledge, which redraws itself while a source syncs) goes
-// to the same field on the new page when that one is empty, with the focus and cursor if it had them.
+// to the same field on the new page when that one is empty, with the focus and cursor if it had them. Not text that
+// cannot be a draft: a read-only field, or a guarded form with nothing unsaved (saved, or as drawn), whose new page
+// shows what the server has now (an invitation sent, the default look restored, single sign-on removed).
 const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=tel]";
+const isDraft = (field) => field.value && !field.readOnly && !field.disabled && !inSavedForm(field);
 function keepDrafts(oldPages, page) {
   for (const old of oldPages) {
     for (const field of old.querySelectorAll(TYPED)) {
-      const next = field.value ? counterpart(field, old, page) : null;
+      const next = isDraft(field) ? counterpart(field, old, page) : null;
       if (!next || next.value) continue;
       next.value = field.value;
       if (document.activeElement !== field) continue;
@@ -121,9 +125,9 @@ function keepDrafts(oldPages, page) {
 }
 
 // Nor the keyboard focus: a dialog that refreshes its page when it closes (Quick setup, Answers) gives it back to the
-// button that opened it, which would then go with the old page. The same control on the new page takes it; when that
-// one is gone or switched off (Disable that became Enable, Sync while the sync runs, a row deleted), the nearest one
-// of the same row, else the page's title.
+// button that opened it, which would then go with the old page. The same control on the new page takes it (a toggle:
+// the one with its data-focus-key); when that one is gone or switched off (Sync while the sync runs, a row deleted),
+// the nearest one of the same row, else the page's title.
 const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
 function keepFocus(oldPages, page) {
   const el = document.activeElement;

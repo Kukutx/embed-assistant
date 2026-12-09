@@ -156,6 +156,7 @@ export async function team(main) {
                 h("button", {
                   class: "btn",
                   type: "button",
+                  "data-focus-key": "disabled",
                   text: u.disabled ? tx("Enable") : tx("Disable"),
                   onclick: safely(async () => {
                     await api("PATCH", `/users/${u.id}`, { disabled: !u.disabled });

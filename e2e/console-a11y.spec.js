@@ -1,7 +1,7 @@
 // The console with the keyboard, assistive technology and quick clicks: where the focus goes, what screen readers are
 // told, and which form opens.
 import AxeBuilder from "@axe-core/playwright";
-import { allowConsoleError, expect, openPage, seed, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, openPage, seed, signIn, signInAs, test, title, withTestDatabase } from "./helpers.js";
 
 test("the skip link jumps over the menu to the page and is a skip link to axe (region)", async ({ page }) => {
   await signIn(page);
@@ -377,6 +377,11 @@ test("a page drawn again keeps the focus near where it was: a control switched o
     await person.getByRole("button", { name: "Disable" }).focus();
     await page.keyboard.press("Enter");
     await expect(person.getByRole("button", { name: "Enable" })).toBeFocused();
+    // And back: the set-password link comes back before it, so Enable's place is now the link's; the focus stays on
+    // the toggle (Disable), not on the link, which a second Enter would send at once.
+    await page.keyboard.press("Enter");
+    await expect(person.getByRole("button", { name: /^(Send set-password link|Copy link)$/ })).toBeVisible();
+    await expect(person.getByRole("button", { name: "Disable" })).toBeFocused();
 
     // Knowledge: Sync is switched off while the sync runs (the list says so until the end of the test): the focus goes
     // to the control before it in the row, and stays there while the page redraws itself.
@@ -437,6 +442,76 @@ test("a page that redraws itself keeps what was being typed in its search box", 
   await expect(query).toHaveValue("office hours");
   await expect(query).toBeFocused();
   await page.unroute("**/v1/admin/sources");
+});
+
+test("a page drawn again after a save shows what the server has, not the text sent: Invite, Restore the default look, Remove single sign-on", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const email = `invited-${Date.now()}@example.com`;
+  const shown = page.locator("section.page:not(.pending)");
+  try {
+    await signIn(page);
+    // Team > Invite: the form is empty again for the next person (the same address again would be refused).
+    await openPage(page, "team");
+    const invite = shown.locator("form", { has: page.getByRole("button", { name: "Invite", exact: true }) });
+    await invite.locator('input[name="email"]').fill(email);
+    await invite.locator('input[name="name"]').fill("Invited e2e");
+    await invite.getByRole("button", { name: "Invite", exact: true }).click();
+    await expect(shown.getByRole("row").filter({ hasText: email })).toBeVisible();
+    await expect(invite.locator('input[name="email"]')).toHaveValue("");
+    await expect(invite.locator('input[name="name"]')).toHaveValue("");
+
+    // Settings > Restore the default look: the name, subtitle, support contact and colour code set before are gone.
+    const brand = { name: "Comune e2e", subtitle: "Ufficio e2e", supportContact: "URP 1234", accentColor: "#0b5394" };
+    const set = await page.request.patch("/v1/admin/settings", { headers, data: { brand } });
+    expect(set.status(), await set.text()).toBe(200);
+    await openPage(page, "settings");
+    await expect(shown.locator('input[name="brand.name"]')).toHaveValue(brand.name);
+    await shown.getByRole("button", { name: "Restore the default look" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Restore", exact: true }).click();
+    for (const name of Object.keys(brand)) await expect(shown.locator(`input[name="brand.${name}"]`)).toHaveValue("");
+
+    // Team > Remove single sign-on: its fields are empty, as before it was set up.
+    await withTestDatabase((sql) => sql`
+      INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, allowed_domains)
+      SELECT id, true, 'https://login.example.com', 'console', '{example.com}' FROM tenants`);
+    await openPage(page, "team");
+    const sso = shown.locator("form", { has: page.locator('input[name="issuer"]') });
+    await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
+    await sso.getByRole("button", { name: "Remove single sign-on" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove single sign-on" }).click();
+    await expect(sso.getByRole("button", { name: "Remove single sign-on" })).toHaveCount(0);
+    for (const name of ["issuer", "clientId", "allowedDomains"]) await expect(sso.locator(`input[name="${name}"]`)).toHaveValue("");
+  } finally {
+    await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
+    await page.request.patch("/v1/admin/settings", { headers, data: { brand: { name: null, subtitle: null, supportContact: null, accentColor: null } } });
+    const users = await (await page.request.get("/v1/admin/users", { headers })).json();
+    for (const u of users.filter((x) => x.email === email)) await page.request.delete(`/v1/admin/users/${u.id}`, { headers });
+  }
+});
+
+test("a read-only field is never taken for a draft: an Admin's single sign-on shows what the server has after a redraw", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const email = `read-only-${Date.now()}@example.com`;
+  const user = await (await page.request.post("/v1/admin/users", { headers, data: { email, name: "Read-only e2e", role: "viewer" } })).json();
+  const shown = page.locator("section.page:not(.pending)");
+  await withTestDatabase((sql) => sql`
+    INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, allowed_domains)
+    SELECT id, true, 'https://login.example.com', 'console', '{example.com}' FROM tenants`);
+  try {
+    await signInAs(page, "admin");
+    await openPage(page, "team");
+    const sso = shown.locator("form", { has: page.locator('input[name="issuer"]') });
+    await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
+    // An Owner removes single sign-on meanwhile; the Admin's next action draws the page again.
+    await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
+    const person = shown.getByRole("row").filter({ hasText: email });
+    await person.getByRole("button", { name: "Disable" }).click();
+    await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
+    for (const name of ["issuer", "clientId", "allowedDomains"]) await expect(sso.locator(`input[name="${name}"]`)).toHaveValue("");
+  } finally {
+    await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
+    await page.request.delete(`/v1/admin/users/${user.id}`, { headers });
+  }
 });
 
 test("Overview's Quick setup opens one dialog on a double click during a slow read", async ({ page }) => {
