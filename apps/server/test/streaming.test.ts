@@ -22,7 +22,7 @@ import { compactRunEvents } from "../src/lib/retention.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { answerOnce } from "../src/runs/answer.js";
-import { RunEventInbox, type RunAnnouncement } from "../src/runs/events.js";
+import { RunEventBus, RunEventInbox, type RunAnnouncement } from "../src/runs/events.js";
 import { noteFailover } from "../src/runs/timings.js";
 import { closeDatabase, createServices } from "../src/services.js";
 
@@ -427,45 +427,90 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(trace.filter(([c, q]) => c === ANNOUNCER && !q.includes("pg_notify("))).toEqual([]);
   });
 
-  it("sends the announcements still waiting before the pool closes", async () => {
-    const C = await instance();
-    const [held, ...others] = await handRuns("closing-visitor-abcdefghij", "closing", 6);
-    const got: RunAnnouncement[] = [];
-    const offs = [held!, ...others].map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
-    // Another transaction holds the first run's row: storing its event, the statement that notifies, waits for it.
+  /** Another transaction holds a run's row: storing an event of that run waits until `release`. */
+  const holdRow = async (runId: string) => {
     const blocker = postgres(DB!, { max: 1, onnotice: () => {} });
-    let unblock!: () => void;
+    let release = () => {};
     let locked!: () => void;
     const isLocked = new Promise<void>((r) => (locked = r));
     const holding = blocker.begin(async (tx) => {
-      await tx`SELECT id FROM runs WHERE id = ${held!} FOR UPDATE`;
-      locked();
-      await new Promise<void>((r) => (unblock = r));
+      await tx`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`;
+      await new Promise<void>((r) => ((release = r), locked()));
     });
+    await Promise.race([isLocked, holding]);
+    return {
+      release: () => release(),
+      end: async () => {
+        release();
+        await holding.catch(() => {});
+        await blocker.end({ timeout: 5 });
+      },
+    };
+  };
+  /** Waits up to `ms` for `n` announcements: soon after their commit, they are there. */
+  const atLeast = async (got: RunAnnouncement[], n: number, ms: number) => {
+    for (const until = Date.now() + ms; got.length < n && Date.now() < until; ) await sleep(10);
+  };
+
+  it("sends the announcements still waiting before the database closes, waiting for them up to a limit", async () => {
+    const C = await instance();
+    const [held, ...others] = await handRuns("closing-visitor-abcdefghij", "closing", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    const row = await holdRow(held!);
     try {
-      await isLocked;
+      // The statement that stores and announces the held run's event waits; the others are stored meanwhile.
       const first = C.s.bus.append(held!, 1, "run.started", { modelAlias: "stream" });
       await sleep(100);
-      // Stored meanwhile, so waiting to be announced.
       for (const id of others) await C.s.bus.append(id, 1, "run.started", { modelAlias: "stream" });
-      // Waiting for them has a time limit: it says they are not all sent yet.
+      // Waiting for them has a time limit, and says they are not all sent.
       const t0 = Date.now();
       expect(await C.s.bus.flush(150)).toBe(false);
       expect(Date.now() - t0).toBeLessThan(1000);
-      setTimeout(() => unblock(), 300);
-      // As when the server stops: the database closes only once they are sent.
+      expect(got).toEqual([]);
+      setTimeout(row.release, 1000);
+      // As when the server stops: the database closes once they are sent, so nothing is left to send after it...
       await C.s.executor.shutdown(0);
       await closeDatabase(C.s);
-      await first;
-      await sleep(300);
-      expect(got.map((x) => x.runId).sort()).toEqual([held!, ...others].sort());
+      expect(await C.s.bus.flush(0)).toBe(true);
+      // ...and the other instance has them at once, not only when the row is let go a second later.
+      await atLeast(got, all.length, 300);
+      expect(got.map((x) => x.runId).sort()).toEqual([...all].sort());
       expect(got.every((x) => x.event?.type === "run.started")).toBe(true);
+      await first;
     } finally {
-      unblock?.();
-      await holding.catch(() => {});
-      await blocker.end({ timeout: 5 });
+      await row.end();
       offs.forEach((off) => off());
-      await endRuns([held!, ...others]);
+      await endRuns(all);
+    }
+  });
+
+  it("without a connection of its own, sends the announcements still waiting before the pool ends", async () => {
+    // Announcements on the pool: one issued once the pool is ending would be refused.
+    const pool = postgres(DB!, { max: 4, onnotice: () => {}, transform: { undefined: null }, infer: true }) as unknown as Sql;
+    const bus = new RunEventBus(pool);
+    const [held, ...others] = await handRuns("closing-pool-visitor-abcdefg", "closingpool", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    const row = await holdRow(held!);
+    try {
+      const first = bus.append(held!, 1, "run.started", { modelAlias: "stream" });
+      await sleep(100);
+      for (const id of others) await bus.append(id, 1, "run.started", { modelAlias: "stream" });
+      expect(await bus.flush(0)).toBe(false);
+      setTimeout(row.release, 500);
+      expect(await bus.close()).toBe(true);
+      await pool.end({ timeout: 5 });
+      await atLeast(got, all.length, 300);
+      expect(got.map((x) => x.runId).sort()).toEqual([...all].sort());
+      await first;
+    } finally {
+      await row.end();
+      await pool.end({ timeout: 5 });
+      offs.forEach((off) => off());
+      await endRuns(all);
     }
   });
 
