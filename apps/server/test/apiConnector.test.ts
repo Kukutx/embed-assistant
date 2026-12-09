@@ -153,12 +153,12 @@ describe("api reads at the item limit", () => {
     // The limit falls inside a page...
     const cut = await sync(`${base}/list`, paged, { maxItems: 3 });
     expect(cut.stored).toEqual(["1", "2", "3"]);
-    expect(cut.result).toMatchObject({ items: 3, pages: null, pageError: expect.stringMatching(/^the items after the first 3 /) });
+    expect(cut.result).toMatchObject({ items: 3, pages: null, pageError: expect.stringMatching(/^the items after the first 3 /), itemLimit: true });
     // ...or at its end, with more on the next page: that page is asked for, its items are not kept.
     hits.clear();
     const atEnd = await sync(`${base}/list`, paged, { maxItems: 4 });
     expect(atEnd.stored).toEqual(["1", "2", "3", "4"]);
-    expect(atEnd.result).toMatchObject({ items: 4, pages: null, pageError: expect.stringMatching(limitError) });
+    expect(atEnd.result).toMatchObject({ items: 4, pages: null, pageError: expect.stringMatching(limitError), itemLimit: true });
     expect(hits.get("/list")).toBe(3);
     // One request without pagination counts the same.
     expect((await sync(`${base}/list`, cfg({ itemsPath: "data", fields }), { maxItems: 1 })).result).toMatchObject({ items: 1, pages: null, pageError: expect.stringMatching(/first 1 /) });
@@ -170,6 +170,7 @@ describe("api reads at the item limit", () => {
     const exact = await sync(`${base}/list`, paged, { maxItems: 4 });
     expect(exact.stored).toEqual(["1", "2", "3", "4"]);
     expect(exact.result.pageError).toBeNull();
+    expect(exact.result.itemLimit).toBe(false);
     // Page 3 was asked for, came back empty and ended the list; it is remembered with the others.
     expect(hits.get("/list")).toBe(3);
     expect(exact.result.pages).toHaveLength(3);
