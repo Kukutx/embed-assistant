@@ -238,6 +238,42 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect(u).toEqual({ role: "admin", cleared: true, sessions: 0 });
   });
 
+  it("opens no session with a password that was replaced while the sign-in was finishing", async () => {
+    const admin = await t.user("admin");
+    const viewer = await t.user("viewer");
+    const other = await t.user("viewer");
+    for (const [id, password] of [[viewer.id, PW], [other.id, PW_A]] as const) {
+      expect((await t.auth("/auth/password-link", { token: await inviteToken(admin.token, id), password }, { ip: ip() })).body.next).toBe("done");
+    }
+    const sessions = async () =>
+      (await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_sessions WHERE user_id = ${viewer.id}`)[0]!.n;
+    const before = await sessions();
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let changed!: () => void;
+    const changing = new Promise<void>((r) => (changed = r));
+    // A new password for the person (another valid one, as a reset link stores it), held open before it commits.
+    const replace = t.sql.begin(async (tx) => {
+      await tx`UPDATE console_users SET password_hash = (SELECT password_hash FROM console_users WHERE id = ${other.id}) WHERE id = ${viewer.id}`;
+      changed();
+      await released;
+    });
+    let signIn: ReturnType<typeof t.auth> | undefined;
+    try {
+      await Promise.race([changing, replace]);
+      // The sign-in checks the old password while the new one is not committed yet.
+      signIn = t.auth("/auth/password", { email: viewer.email, password: PW }, { ip: ip() });
+      await lockWaiters(t.sql, 1);
+    } finally {
+      release();
+      await Promise.allSettled([replace, signIn]);
+    }
+    const r = await signIn!;
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(401);
+    expect(r.body.error.details.reason).toBe("sign_in_failed");
+    expect(await sessions()).toBe(before);
+  });
+
   it("runs an owner's second-factor reset and the person's code sign-in one after the other, without a deadlock", async () => {
     const owner = await t.user("owner");
     const email = "reset.race@acme.example";
