@@ -168,7 +168,7 @@ On SIGTERM (a rolling update, `docker compose stop`, a node drain) an instance:
 
 The orchestrator must wait longer than that, or it kills the process first
 and those answers are only marked failed about 12 seconds later
-(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 20 seconds below its limit (those 15 seconds and a few to spare):
+(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 20 seconds below its limit (steps 3 and 4 take up to 15 seconds, and a few to spare):
 
 | Runs on | Its limit | With the default 25 s |
 | --- | --- | --- |
