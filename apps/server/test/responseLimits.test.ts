@@ -105,8 +105,8 @@ data: [DONE]
         return endless(path, rs, { "content-type": "text/event-stream" }, `${START}event: content_block_delta\r\n`, `data: ${"d".repeat(1000)}\r\n`);
       case "/anth-comments/v1/messages": // comment lines, never a blank line
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\n`);
-      case "/anth-err-sse/v1/messages": // an error answer labelled as a stream
-        return endless(path, rs, { "content-type": "text/event-stream" }, "", `${"e".repeat(1000)}\n`, 500);
+      case "/anth-err-sse/v1/messages": // an error answer labelled as a stream, in complete events: only the error cut ends it early
+        return endless(path, rs, { "content-type": "text/event-stream" }, "", `data: ${"e".repeat(1000)}\n\n`, 500);
       case "/anth-json/v1/messages": // not a stream, and endless
         return endless(path, rs, { "content-type": "application/json" }, '{"pad":"', "j".repeat(16 * 1024));
       case "/events/chat/completions": // complete events, without end
