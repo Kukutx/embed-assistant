@@ -4,7 +4,7 @@
  * or llms.txt) keep the measure of their list and a list a sync refused; every crawled source keeps why its last
  * sync read it only in part.
  */
-import type { ShorterList, SourceSyncNote } from "@embed-assistant/protocol";
+import type { ShorterList, SourceSyncNote } from "@m-ai-a/protocol";
 import type { SourceRow } from "../db/store.js";
 import { sha256Hex } from "../lib/crypto.js";
 import type { ApiPageRecord } from "./connectors/jsonApi.js";
