@@ -154,3 +154,29 @@ describe("command names in hints", () => {
     expect(r.stderr).toContain("No tenant yet: run `tsx src/cli/seed.ts` without flags first.");
   });
 });
+
+describe("rotate-secrets: its options", () => {
+  /** Without a database or SECRET_KEY: what is tested here stops before either is read. */
+  const run = (...args: string[]) => {
+    const { DATABASE_URL: _db, SECRET_KEY: _key, SECRET_KEY_PREVIOUS: _previous, ...bare } = env;
+    return spawnSync(process.execPath, [tsx, "src/cli/rotateSecrets.ts", ...args], { cwd: server, encoding: "utf8", env: { ...bare, NODE_ENV: "test" } });
+  };
+
+  it("shows its usage with --help, without a configuration", () => {
+    for (const flag of ["--help", "-h"]) {
+      const r = run(flag);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toContain("tsx src/cli/rotateSecrets.ts --before-1.0.45");
+      expect(r.stdout).toContain("--dry-run");
+    }
+  }, 60_000);
+
+  it("stops on an option it does not know, before anything is read or changed", () => {
+    for (const args of [["--dryrun"], ["--before-1.0.44"], ["help"], ["--dry-run", "--before"]]) {
+      const r = run(...args);
+      expect(r.status, args.join(" ")).toBe(2);
+      expect(r.stderr).toContain("Nothing was changed.");
+      expect(r.stderr).not.toContain("Invalid configuration");
+    }
+  }, 60_000);
+});

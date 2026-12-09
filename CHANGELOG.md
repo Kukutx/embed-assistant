@@ -113,6 +113,7 @@ Console accounts, after the review of 1.0.44:
 - **A right password whose stored hash is renewed signs in even when the password queue is full**: the renewal waits for a later sign-in instead of answering `503`.
 - **While passwords are off, the last owner who can sign in with single sign-on is counted by the e-mail domains it admits now**: an owner linked before the domains were narrowed no longer counts. A single sign-on that finished with settings saved over meanwhile (another owner's new client secret, say) no longer makes those settings ready.
 - **A sign-out while a passkey is being added** ends the session before or after the passkey is stored, never in between.
+- **`rotateSecrets.js` stops on an option it does not know.** A mistyped option (`--dryrun`, or `--before-1.0.44` when moving the secrets back) or `--help` ran the real re-encryption. Now an unknown option or argument exits with status 2 and changes nothing, and `--help` (`-h`) shows the usage, also without a configuration.
 
 ### Rolling back to 1.0.44
 
