@@ -4,7 +4,7 @@ import { readSignInBrand, tx } from "./i18n.js";
 import { cancelRefresh, render, route } from "./nav.js";
 import { VIEWS } from "./pages.js";
 import { WAY_KEY, passwordForm, signInCard } from "./signin.js";
-import { KEY, announce, api, busySubmit, errorNotice, field, getKey, h, hasUnsaved, mayLeave, modal, notice, onSessionEnd, setBrand } from "./ui.js";
+import { KEY, announce, api, busySubmit, errorNotice, field, getKey, h, hasUnsaved, mayLeave, modal, notice, onSessionEnd, quietAnnouncements, setBrand } from "./ui.js";
 
 export let me = null;
 export const allowed = (perm) => !perm || (me?.permissions ?? []).includes(perm);
@@ -89,6 +89,8 @@ const firstEmpty = (el) => [...el.querySelectorAll("input")].find((i) => !i.valu
  */
 export function loginView(error) {
   signInBrand();
+  // After Sign out, "Signed in." must not stay in the status line of the sign-in page.
+  quietAnnouncements();
   const msg = h("div", {}, error ? notice(error, true) : null);
   const methods = h("div");
   const others = h("div");
@@ -145,10 +147,13 @@ function ssoForm(o, { primary }) {
   );
 }
 
-/** The sign-in page's brand: the last one shown here, then the server's (it may have changed). */
-function signInBrand() {
+/**
+ * The brand of the pages shown before signing in (the sign-in page, a set-password link and the steps after it):
+ * the last one shown here, then the server's (it may have changed). `title` names the page in the tab.
+ */
+export function signInBrand(title = tx("Sign in")) {
   setBrand(cachedBrand("signin") ?? currentBrand(), "signin");
-  pageTitle(tx("Sign in"));
+  pageTitle(title);
   readSignInBrand()
     .then((b) => {
       // Signed in meanwhile: the organization's own brand applies.

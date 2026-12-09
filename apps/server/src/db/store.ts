@@ -966,8 +966,8 @@ export async function adminGetConversation(sql: Tx, tenantId: string, id: string
 // Knowledge sources and documents
 // ---------------------------------------------------------------------------
 
-/** A source's documents; a feed's items that can show (never documents). */
-const documentCount = (sql: Tx) => sql`CASE WHEN s.type = 'suggestions'
+/** A source's documents; a feed's items that can show (never documents). The source is `s` in the query. */
+export const documentCount = (sql: Tx) => sql`CASE WHEN s.type = 'suggestions'
   THEN (SELECT count(*) FROM suggestion_items i WHERE i.source_id = s.id AND NOT i.hidden AND i.seen_at > now() - interval '7 days')
   ELSE (SELECT count(*) FROM documents d WHERE d.source_id = s.id) END`;
 

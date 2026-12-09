@@ -1,6 +1,6 @@
 // Signing in with the console's own accounts: e-mail and password, forgot password, set-password links.
 // Single sign-on and admin keys stay in auth.js; every way ends in the same session token in tab storage.
-import { signedIn } from "./auth.js";
+import { signInBrand, signedIn } from "./auth.js";
 import { tx } from "./i18n.js";
 import { render } from "./nav.js";
 import { ApiError, KEY, announce, brand, busy, busySubmit, copyButton, errorNotice, field, fmtDate, h, langSelect, modal, notice, supportLine } from "./ui.js";
@@ -618,6 +618,8 @@ export async function setPasswordView() {
   const fromUrl = new URLSearchParams(location.hash.split("?")[1] ?? "").get("token");
   if (fromUrl) sessionStorage.setItem(LINK_KEY, fromUrl);
   history.replaceState(null, "", "/admin/#/set-password");
+  // The organization's name, logo and colours, as on the sign-in page (and on the steps that follow).
+  signInBrand(tx("Set your password"));
   const token = sessionStorage.getItem(LINK_KEY);
   const app = document.getElementById("app");
   const toSignIn = h("button", { class: "btn ghost block", type: "button", text: tx("Go to the sign-in page"), onclick: () => leave() });

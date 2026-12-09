@@ -35,6 +35,30 @@ test("a viewer opens every page of their menu without a refusal", async ({ page 
   expect(failed).toEqual([]);
 });
 
+test("read-only roles see no stray \"null\" on any page or in the verified answers", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const made = await page.request.post("/v1/admin/sources", { headers, data: { name: "Answers e2e", type: "answers" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const source = await made.json();
+  try {
+    await signInAs(page, "viewer");
+    // A control left out for this role must leave nothing: append() writes null as the text "null", on a line of its own
+    // between blocks (getByText cannot see a bare text node next to elements, the rendered text can).
+    const strayNull = /^\s*(null\s*)+$/m;
+    for (const view of await menuViews(page)) {
+      await openPage(page, view);
+      await expect(page.getByRole("main"), view).not.toContainText(strayNull, { useInnerText: true });
+    }
+    await openPage(page, "knowledge");
+    await page.getByRole("row").filter({ has: page.getByText("Answers e2e", { exact: true }) }).getByRole("button", { name: "Answers" }).click();
+    const dialog = page.getByRole("dialog", { name: "Answers e2e · verified answers" });
+    await expect(dialog.getByRole("button", { name: "Export CSV" })).toBeVisible();
+    await expect(dialog).not.toContainText(strayNull, { useInnerText: true });
+  } finally {
+    await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+  }
+});
+
 test("an admin is not offered the owner-only controls, and an owner is", async ({ page, browser }) => {
   const failed = watchApi(page);
   await signInAs(page, "admin");

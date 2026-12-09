@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
+import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, opener, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
 import { csvSeparator } from "./answers.js";
 import { fmtDay, pauseText, sentences } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
@@ -436,7 +436,8 @@ function alertText(a, days) {
     case "source_sync_failed":
       return {
         title: tx("The knowledge source \"{0}\" could not be updated", p.source),
-        meaning: tx("Answers use the last copy that was read."),
+        // documents: what the source still holds (servers before 1.0.44 leave it out).
+        meaning: p.documents === 0 ? tx("No page has been read: the assistant has no content from this source.") : tx("Answers use the last copy that was read."),
         technical: p.error ?? null,
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
@@ -724,7 +725,8 @@ async function setupCard(models) {
       : h(
           "div",
           { class: "row", style: "margin:4px 0 12px" },
-          h("button", { class: "btn primary", type: "button", onclick: () => quickStart(), text: tx("Quick setup") }),
+          // One Quick setup at a time, also on a double click during a slow read (see opener).
+          h("button", { class: "btn primary", type: "button", onclick: opener((e, signal) => quickStart(signal)), text: tx("Quick setup") }),
           h("span", { class: "muted small", text: tx("Template, website and embed code in one step.") }),
         ),
     h(
