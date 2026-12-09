@@ -1,4 +1,4 @@
-import type { Region } from "@embed-assistant/protocol";
+import type { Region } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 
 /** Plain text turn (stored conversation history). */

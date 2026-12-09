@@ -5,7 +5,7 @@
  * changes them only while it is the installation's only one and the platform API is off (else the operator does),
  * and a tenant never sees the name of another tenant's person who saved them.
  */
-import { COUNTRY_CODES, isEuCountry, VendorSettingsPatch, type VendorSettings, type VendorSettingsView } from "@embed-assistant/protocol";
+import { COUNTRY_CODES, isEuCountry, VendorSettingsPatch, type VendorSettings, type VendorSettingsView } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "./time.js";
 

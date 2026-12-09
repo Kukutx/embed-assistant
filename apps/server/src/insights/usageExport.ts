@@ -4,7 +4,7 @@
  * with the overview's rules, and from model_usage for model calls outside runs; priced like the overview's cost
  * estimate (the console connections' prices).
  */
-import { isCalendarDay, USAGE_EXPORT_MAX_DAYS, type UsageBucket, type UsageExport, type UsageExportRow, type UsageGroup } from "@embed-assistant/protocol";
+import { isCalendarDay, USAGE_EXPORT_MAX_DAYS, type UsageBucket, type UsageExport, type UsageExportRow, type UsageGroup } from "@m-ai-a/protocol";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { badRequest } from "../lib/errors.js";

@@ -2,7 +2,7 @@ import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { OutputMarking, Region, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
+import { OutputMarking, Region, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@m-ai-a/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";

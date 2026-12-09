@@ -1,6 +1,6 @@
 /** Usage export: buckets in a time zone (clock changes included), the groupings, the cost, the range limits and the CSV. */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Role, UsageExport, UsageExportRow } from "@embed-assistant/protocol";
+import type { Role, UsageExport, UsageExportRow } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";

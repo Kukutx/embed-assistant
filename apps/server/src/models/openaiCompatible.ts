@@ -1,4 +1,4 @@
-import type { Region } from "@embed-assistant/protocol";
+import type { Region } from "@m-ai-a/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";

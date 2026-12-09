@@ -4,7 +4,7 @@
  * the path), with the names in an EU member state and those outside it; a name in neither list is `unknown`. Adding a
  * provider or a region is an entry here, with a test.
  */
-import type { Region } from "@embed-assistant/protocol";
+import type { Region } from "@m-ai-a/protocol";
 
 export interface EndpointFamily {
   family: string;

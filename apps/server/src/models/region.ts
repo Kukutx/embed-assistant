@@ -1,5 +1,5 @@
 // Where a model or search provider processes the data: in the EU, outside it, or not known from its address.
-import { isEuCountry, Region } from "@embed-assistant/protocol";
+import { isEuCountry, Region } from "@m-ai-a/protocol";
 import { ENDPOINT_FAMILIES, type EndpointFamily } from "./endpointRegions.js";
 import { ANTHROPIC_API_URL, isLocalModelUrl } from "./location.js";
 

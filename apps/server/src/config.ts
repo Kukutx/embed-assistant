@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OutputMarking, Region } from "@embed-assistant/protocol";
+import { OutputMarking, Region } from "@m-ai-a/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 

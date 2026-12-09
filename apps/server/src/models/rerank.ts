@@ -1,4 +1,4 @@
-import type { Region } from "@embed-assistant/protocol";
+import type { Region } from "@m-ai-a/protocol";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { ModelError, isRetryableStatus } from "./types.js";
 

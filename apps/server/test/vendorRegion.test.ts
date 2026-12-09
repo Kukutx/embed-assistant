@@ -1,6 +1,6 @@
 /** Vendor settings of the installation and the region of each model: defaults by address, the operator's setting, who may change them. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Role } from "@embed-assistant/protocol";
+import type { Role } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";

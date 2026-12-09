@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Region } from "@embed-assistant/protocol";
+import type { Region } from "@m-ai-a/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn } from "./types.js";
 import { ModelError, failsOver } from "./types.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
