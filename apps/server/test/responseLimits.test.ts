@@ -112,6 +112,9 @@ data: [DONE]
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `id: ${"i".repeat(1000)}\n\n`);
       case "/anth-unnamed-blocks/v1/messages":
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\nevent: \n\n`);
+      case "/anth-overrun/v1/messages": // one 8 KB event, ended in the same write, then a whole answer
+        rs.writeHead(200, { "content-type": "text/event-stream" });
+        return void rs.end(`${START}event: ping\ndata: ${JSON.stringify({ type: "ping", pad: "p".repeat(8 * 1024) })}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n`);
       case "/anth-nrn/v1/messages":
       case "/anth-named/v1/messages": {
         // A whole answer after many pings: events that end with LF then CRLF (a blank line to the SDK too), or pings
@@ -274,6 +277,11 @@ describe("model server answers within limits", () => {
   it("ends an event where the Claude client does: after LF then CRLF, and after a name without data", async () => {
     setResponseLimits({ lineBytes: 4 * 1024 });
     for (const path of ["/anth-nrn", "/anth-named"]) expect(await testConnection(target(path, "anthropic"), true), path).toMatchObject({ ok: true });
+  });
+
+  it("stops a line longer than the limit also when it ends in the same piece of the answer", async () => {
+    setResponseLimits({ lineBytes: 4 * 1024 });
+    expect(await testConnection(target("/anth-overrun", "anthropic"), true)).toMatchObject({ ok: false, code: "too_large" });
   });
 
   it("cuts an error answer whatever its type, also one labelled as a stream", async () => {
