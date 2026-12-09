@@ -33,7 +33,7 @@ const launcher = (page) => page.locator(".ea-launcher");
 /** The paused text's focus ring: none when the panel was opened with the mouse, the widget's own from the keyboard. */
 const ring = (page) => page.locator("#ea-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
 
-/** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until its run has ended. */
+/** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until it is answered. */
 async function askAndWait(page, widgetId, question, anonymousId) {
   return page.evaluate(
     async ([widgetId, question, anonymousId]) => {
@@ -42,12 +42,15 @@ async function askAndWait(page, widgetId, question, anonymousId) {
       const { token } = await post("/v1/sessions", { widgetId, anonymousId });
       const conv = await post("/v1/conversations", {}, token);
       const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      // Only an answered run: the callers rewrite it, which an executor still running it could overwrite.
+      let status = "";
       for (let i = 0; i < 100; i++) {
-        const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
-        if (r.status !== "queued" && r.status !== "running") break;
+        ({ status } = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json()));
+        if (status === "completed") return run.id;
+        if (status !== "queued" && status !== "running") break;
         await new Promise((ok) => setTimeout(ok, 100));
       }
-      return run.id;
+      throw new Error(`run ${run.id} did not complete in 10 s: ${status}`);
     },
     [widgetId, question, anonymousId],
   );
@@ -71,6 +74,8 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await row.getByRole("button", { name: "Pause" }).click();
   const dialog = page.getByRole("dialog", { name: `Pause ${name}` });
   await expect(dialog).toContainText("new questions are refused at once");
+  // An answer the model is writing finishes, unless it then needs a tool (the server stops it there).
+  await expect(dialog).toContainText("(an answer already being written finishes, unless it then needs a tool)");
   await expect(dialog.getByRole("radio", { name: /Hide the chat/ })).toBeChecked();
   await dialog.getByRole("button", { name: "Pause" }).click();
   await expect(row.locator(".badge.warn")).toHaveText("Paused");
@@ -154,7 +159,8 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(row).toContainText("Visitors see no chat button.");
   await form.getByRole("button", { name: "Resume" }).click();
   await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
-  await expect(status).toContainText("The chat is running.");
+  // A pause refuses new questions at once; it does not cut every answer off.
+  await expect(status).toContainText("The chat is running. Pause it to refuse new questions at once, for example during an incident.");
   await expect(status.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(row.locator(".badge.warn")).toHaveCount(0);
 
@@ -216,6 +222,25 @@ test("a form opened before another administrator resumed the widget does not pau
   await expect(status.locator(".notice").first()).toContainText("resumed this widget on");
   await expect(status).toContainText("The chat is running.");
   expect(await stored()).toBeNull();
+
+  // Resumed before the save and paused again before the form reads it back: the form shows that pause, as it is.
+  await pause();
+  await page.keyboard.press("Escape");
+  await openPage(page, "widgets");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await status.getByRole("button", { name: "Change what visitors see" }).click();
+  await change.getByRole("radio", { name: /Hide the chat/ }).check();
+  // The save meets the moment it was not paused (409 not_paused); by the next read it is paused again.
+  await page.route(`**/v1/admin/widgets/${widgetId}/pause`, (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "conflict", message: "the widget is not paused: someone resumed it meanwhile", details: { reason: "not_paused" } } }) }),
+  );
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(status.locator(".notice").first()).toHaveText("This widget was resumed and paused again meanwhile, so your change was not saved: this is how it is paused now.");
+  await expect(status.locator(".notice").first()).toBeFocused();
+  await expect(status).toContainText("Paused since");
+  await expect(status).toContainText("Visitors see that the chat is paused, with the widget's notice and links.");
+  await page.unroute(`**/v1/admin/widgets/${widgetId}/pause`);
+  expect((await stored()).mode).toBe("notice");
 });
 
 test("an answer stopped by a pause reads as such in Conversations, not as an error or as stopped by the visitor", async ({ page, request, baseURL }) => {

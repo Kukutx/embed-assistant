@@ -161,7 +161,7 @@ function pauseDialog(w) {
     // Paused already: only what visitors see changes, so what pausing does is not said again.
     const intro = w.paused
       ? null
-      : h("p", { id, text: tx("While the widget is paused, the assistant answers nobody: new questions are refused at once and reach no AI model (an answer already being written finishes). Conversations already with a person go on, and the team can still reply in the Inbox, also with Draft with AI. You can resume at any time.") });
+      : h("p", { id, text: tx("While the widget is paused, the assistant answers nobody: new questions are refused at once and reach no AI model (an answer already being written finishes, unless it then needs a tool). Conversations already with a person go on, and the team can still reply in the Inbox, also with Draft with AI. You can resume at any time.") });
     const dlg = modal(
       w.paused ? tx("Change what visitors see") : tx("Pause {0}", w.name),
       h(
@@ -195,11 +195,14 @@ function pauseBox(w, changed) {
       ? ((await api("GET", `/audit-log?action=widgets.resume&targetId=${encodeURIComponent(now.id)}&limit=1`).catch(() => null))?.items ?? [])
       : [];
     after(now);
-    const note = notice(
+    told(
       last
         ? tx("{0} resumed this widget on {1}, so it is not paused any more: nothing was changed.", last.actor.name ?? last.actor.id ?? "", fmtDate(last.at))
         : tx("Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed."),
     );
+  };
+  const told = (text) => {
+    const note = notice(text);
     note.tabIndex = -1;
     box.prepend(note);
     // The button pressed is gone: the focus goes to what replaced it.
@@ -228,7 +231,11 @@ function pauseBox(w, changed) {
                       after(await api("POST", `/widgets/${now.id}/pause`, { mode, whilePaused: true }));
                     } catch (err) {
                       if (err.status !== 409 || err.details?.reason !== "not_paused") throw err;
-                      await resumedMeanwhile(await api("GET", `/widgets/${now.id}`));
+                      const again = await api("GET", `/widgets/${now.id}`);
+                      if (!again.paused) return await resumedMeanwhile(again);
+                      // Resumed and paused again since: that pause, as it is.
+                      after(again);
+                      told(tx("This widget was resumed and paused again meanwhile, so your change was not saved: this is how it is paused now."));
                     }
                   }),
                 })
@@ -236,7 +243,7 @@ function pauseBox(w, changed) {
             canWrite ? pauseButton(now, after) : null,
           )
         : canWrite
-          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to stop all answers at once, for example during an incident.") }), pauseButton(now, after))
+          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after))
           : "",
     );
   draw(w);
