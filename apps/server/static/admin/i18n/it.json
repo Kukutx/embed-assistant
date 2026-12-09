@@ -346,6 +346,8 @@
 "The address did not return JSON: check that it is the API's address, not a web page.": "L'indirizzo non ha restituito JSON: controlla che sia l'indirizzo dell'API e non una pagina web.",
 "The API could not be reached: check the address.": "Non è stato possibile raggiungere l'API: controlla l'indirizzo.",
 "The API did not answer in time.": "L'API non ha risposto in tempo.",
+"The API did not answer within {0} seconds, the longest a test waits. A sync waits longer.": "L'API non ha risposto entro {0} secondi, il tempo massimo di una prova. L'aggiornamento della fonte attende più a lungo.",
+"The API asked to wait (error {0}): try the test again later. A sync waits and tries again.": "L'API ha chiesto di attendere (errore {0}): ripeti la prova più tardi. L'aggiornamento della fonte attende e riprova.",
 "No list was found at the items path: check it (leave it empty when the response is the list itself).": "Nel percorso degli elementi non c'è nessun elenco: controllalo (lascialo vuoto se la risposta è già l'elenco).",
 "The API could not be read.": "Non è stato possibile leggere l'API.",
 "Its /.well-known/openid-configuration is checked when you save.": "Al salvataggio viene verificato il relativo /.well-known/openid-configuration.",

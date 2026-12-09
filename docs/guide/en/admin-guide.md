@@ -284,7 +284,7 @@ For lists your systems already publish (news, events, services, opening hours). 
 
 1. **Add knowledge**, type **API (JSON)**, **URL** of the API.
 2. Under **API settings**: **Headers (JSON, stored encrypted)** for the key, if the API needs one (never shown again after saving); **Items path** (where the list is in the response; empty if the response is the list); **Title field (required)** and **Content fields (required)**; optional **ID field**, **URL field**, **Publication date field**, **Last update field**; **Date order** (**Day first (31/12/2026)** or **Month first (12/31/2026)**, as the API writes dates with the year last); **Content format**; optional **URL template** and **Document template**; **Pagination**.
-3. Press **Test**: you see how many items the first page has and the first documents as they will be stored, without saving anything.
+3. Press **Test**: you see how many items the first page has and the first documents as they will be stored, without saving anything. A test waits at most 10 seconds and does not try again when the API asks to wait: a sync waits longer, so a slow API can still be added.
 4. **Add**.
 
 If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
@@ -314,7 +314,7 @@ A list your systems publish of what visitors look for, such as the most searched
 
 1. **Add knowledge**, type **Suggested questions (feed)**, **URL** of the list.
 2. Under **Feed settings** the defaults read a `content_feed` feed; for another list, change **Items path**, **Text field** (the phrase visitors see), **Language field**, **Rank field** and the optional **Page field (optional)** and **ID field (optional)**. **Language of items without one**: empty means the installation's language. **Headers (JSON, stored encrypted)** if the list needs an access key.
-3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already).
+3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already). Of a list with many pages, a test reads only the first ones and shows their items.
 4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
 
 At most 100 items are read. An item shows only while the assistant's sources answer it, and only while the feed's **Access tags** include `public`: suggested questions show to everyone who opens the widget. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.

@@ -124,15 +124,134 @@ export function auditAction(method: string, routePath: string): AuditAction | nu
   return { action: `${resource}.${verb}`, targetType: resource, targetParam: last.startsWith(":") ? last.slice(1) : null };
 }
 
-const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key|^current$/i;
+/**
+ * Names of fields that hold a secret. A token only as the name's last word (`token`, `userToken`, `api_token`,
+ * `X-Auth-Token`): `inputTokens`, `firstTokenMs` or `dailyTokenBudget` count or limit tokens and stay readable.
+ * `current` is the password sent to change it.
+ */
+const SECRET_KEY = /secret|token$|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key|^current$/i;
 const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
 
-/** Copy of a request body that is safe to keep: secrets redacted, long values shortened. */
+/**
+ * An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. The scheme has at most 32
+ * characters, so the search stays linear on any text; it may start inside a word (`1https://`, a longer run of
+ * letters before `https://`), and the address is redacted all the same.
+ */
+const ADDRESS = /[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/gi;
+/** A value that is one address as a whole (a `url` field): read to its end, quotes and angle brackets included. */
+const WHOLE_ADDRESS = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+/** A placeholder of a template (`{{field}}` in API sources, `{name}` in actions), not a value. */
+const PLACEHOLDER = /^(?:\{\{[^{}]*\}\}|\{\w+\})$/;
+const PLACEHOLDERS = /\{\{[^{}]*\}\}|\{\w+\}/g;
+const REDACTED = "[redacted]";
+/** How many addresses inside addresses are followed; an address nested deeper keeps only its scheme. */
+const MAX_NESTING = 4;
+
+/** The address as the URL parser reads it, placeholders aside; null when it refuses it. */
+function parseAddress(address: string): URL | null {
+  try {
+    return new URL(address.replace(PLACEHOLDERS, "x"));
+  } catch {
+    return null;
+  }
+}
+
+/** One address without its user-info, query values and fragment (see redactAddresses). */
+function redactAddress(address: string, nesting: number): string {
+  const scheme = address.slice(0, address.indexOf("://") + 3);
+  const hidden = `${scheme}${REDACTED}`;
+  if (!parseAddress(address)) return hidden;
+  const hash = address.indexOf("#");
+  const beforeHash = hash < 0 ? address : address.slice(0, hash);
+  const fragment = hash < 0 ? "" : address.slice(hash + 1) ? `#${REDACTED}` : "#";
+  const q = beforeHash.indexOf("?");
+  const base = q < 0 ? beforeHash : beforeHash.slice(0, q);
+  // Special schemes skip every slash and backslash after "://" (`https:///user:pass@host`): the authority starts
+  // after them and ends at the next one.
+  const rest = base.slice(scheme.length);
+  const start = rest.length - rest.replace(/^[/\\]+/, "").length;
+  const after = rest.slice(start);
+  const end = after.search(/[/\\]/);
+  const authority = end < 0 ? after : after.slice(0, end);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  const query =
+    q < 0
+      ? ""
+      : `?${beforeHash
+          .slice(q + 1)
+          .split("&")
+          .map((p) => {
+            const eq = p.indexOf("=");
+            // A name that holds an address (`?https://user:pass@host/x?y=1` behind a proxy) goes as a whole.
+            if (eq < 0 || p.slice(0, eq).includes("://")) return p && !PLACEHOLDER.test(p) ? REDACTED : p;
+            const v = p.slice(eq + 1);
+            return v && !PLACEHOLDER.test(v) ? `${p.slice(0, eq)}=${REDACTED}` : p;
+          })
+          .join("&")}`;
+  // An address inside the host part or the path (a scheme pasted twice, a list of addresses, a proxy's target)
+  // loses its user-info too.
+  const tail = `${host}${end < 0 ? "" : after.slice(end)}`;
+  if (tail.includes("://") && nesting >= MAX_NESTING) return hidden;
+  const safeTail = tail.includes("://") ? redactNested(tail, nesting + 1) : tail;
+  const safe = `${scheme}${rest.slice(0, start)}${safeTail}${query}${fragment}`;
+  // A scheme the parser reads otherwise (a backslash inside the user-info of `postgres://`): keep only the scheme.
+  const check = parseAddress(safe);
+  return check && !check.username && !check.password ? safe : hidden;
+}
+
+/**
+ * The addresses in a text without the credentials they may carry: the user-info part (`user:password@`) goes, and
+ * so does the value of every query parameter (a parameter without `=` as a whole) and the fragment. Every value,
+ * not only those whose names look secret: keys travel under any name (`key`, `k`, `sig`, `code`, `X-Amz-Signature`),
+ * and who changed which address needs only the names. A template's placeholders stay. An address the URL parser
+ * refuses, placeholders aside, keeps only its scheme: where its parts end is unsure. A value that is one address is
+ * read to its end; in a longer text an address ends at a space, a quote or an angle bracket. Addresses inside an
+ * address's host part or path are redacted the same way; a parameter name holding one goes whole. Secrets in the
+ * path (some webhook URLs) are not recognised.
+ */
+export function redactAddresses(text: string): string {
+  return redactNested(text, 0);
+}
+
+function redactNested(text: string, nesting: number): string {
+  if (!text.includes("://")) return text;
+  if (WHOLE_ADDRESS.test(text)) return redactAddress(text, nesting);
+  return text.replace(ADDRESS, (address) => redactAddress(address, nesting));
+}
+
+/**
+ * The first MAX_STRING characters of a longer value, so redaction never reads more. Never half a character: a
+ * lone surrogate makes the whole entry unstorable (jsonb refuses it), and the change would go unrecorded. An
+ * address cut inside its authority goes from its `://` on: the first characters of a credential (`https://user:12`)
+ * would read as a host.
+ */
+function cutBeforeRedacting(text: string): string {
+  let cut = text.slice(0, MAX_STRING);
+  const lastUnit = cut.charCodeAt(cut.length - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
+  const last = cut.lastIndexOf("://");
+  return last >= 0 && /^[/\\]*[^/\\?#\s]*$/.test(cut.slice(last + 3)) ? cut.slice(0, last) : cut;
+}
+
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
+ * Text Postgres can store: an unpaired surrogate or a NUL becomes U+FFFD. jsonb refuses both, and routes without a
+ * body schema do not refuse them, so an entry holding one would not be written.
+ */
+function storable(text: string): string {
+  return text.replace(LONE_SURROGATE, "\ufffd").replaceAll("\u0000", "\ufffd");
+}
+
+/** Copy of a request body that is safe to keep: secrets redacted, also inside addresses, long values shortened. */
 export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unknown {
   if (value === null || value === undefined) return value ?? null;
-  if (typeof value === "string") return value.length > MAX_STRING ? `${value.slice(0, MAX_STRING)}… (${value.length} chars)` : value;
+  if (typeof value === "string") {
+    if (value.length <= MAX_STRING) return storable(redactAddresses(value));
+    return storable(`${redactAddresses(cutBeforeRedacting(value))}… (${value.length} chars)`);
+  }
   if (typeof value !== "object") return value;
   if (depth >= 6) return "[…]";
   if (Array.isArray(value)) {
@@ -144,7 +263,7 @@ export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unkno
     // Header maps (actions, MCP servers) carry credentials under arbitrary names.
     // A yes or no is never a secret (`localPasswords`, `keepPasswords`).
     const hidden = (SECRET_KEY.test(k) || /^headers$/i.test(parentKey)) && typeof v !== "boolean";
-    out[k] = hidden && v !== null && v !== "" ? "[redacted]" : redactForAudit(v, depth + 1, k);
+    out[storable(k)] = hidden && v !== null && v !== "" ? "[redacted]" : redactForAudit(v, depth + 1, k);
   }
   return out;
 }
@@ -188,6 +307,12 @@ export const toAuditEvent = (r: AuditRow): AuditEvent => ({
 export type AuditInput = Omit<AuditRow, "id" | "at">;
 
 export async function recordAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
+  const row = await insertAudit(sql, e);
+  await emitWebhook(sql, e.tenant_id, "audit.recorded", toAuditEvent(row));
+  return row;
+}
+
+async function insertAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
   const [row] = await sql<AuditRow[]>`
     INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, actor_name, action, method, route, target_type, target_id,
                            status, ip, user_agent, request_id, trace_id, changes)
@@ -195,7 +320,6 @@ export async function recordAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
             ${e.target_type}, ${e.target_id}, ${e.status}, ${e.ip}, ${e.user_agent}, ${e.request_id}, ${e.trace_id},
             ${e.changes === null || e.changes === undefined ? null : sql.json(e.changes as never)})
     RETURNING *`;
-  await emitWebhook(sql, e.tenant_id, "audit.recorded", toAuditEvent(row!));
   return row!;
 }
 
@@ -268,7 +392,7 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
       }
       const targetId = (a.targetParam ? c.req.param(a.targetParam) : null) ?? (await createdId(c.res));
       const ids = activeTraceIds();
-      await recordAudit(s.sql, {
+      const entry: AuditInput = {
         tenant_id: actor.tenantId,
         actor_type: actor.type,
         actor_id: actor.id,
@@ -284,7 +408,18 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
         request_id: c.get("requestId") ?? null,
         trace_id: "trace_id" in ids ? ids.trace_id : null,
         changes,
-      });
+      };
+      let row: AuditRow;
+      try {
+        row = await insertAudit(s.sql, entry);
+      } catch (err) {
+        // Postgres refused the body (a data error): the entry is written without it, so the change is still recorded.
+        // Only the insert is retried; a failure after it would write the entry twice.
+        if (changes === null || !String((err as { code?: unknown }).code ?? "").startsWith("22")) throw err;
+        s.log.error({ err, requestId: c.get("requestId") }, "audit log: request body not storable, recorded without it");
+        row = await insertAudit(s.sql, { ...entry, changes: { unrecordable: true } });
+      }
+      await emitWebhook(s.sql, row.tenant_id, "audit.recorded", toAuditEvent(row));
     } catch (err) {
       // The change itself is already committed; never turn it into an error response.
       s.log.error({ err, requestId: c.get("requestId") }, "audit log write failed");
