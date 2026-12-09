@@ -153,13 +153,15 @@ export class Composer {
       this.notesBtn.setAttribute("aria-expanded", String(open));
     });
     this.sendBtn.addEventListener("click", () => {
-      // Turned off while it had the focus (syncSendButton): nothing to send.
+      // Turned off while it had the focus (syncSendButton): a press does nothing, not even stop a dictation (submit would).
       if (this.sendBtn.getAttribute("aria-disabled") === "true") return;
       if (chat.answering) void chat.stop();
       else this.submit();
     });
     this.sendBtn.addEventListener("focus", () => (this.sendFocused = true));
     this.sendBtn.addEventListener("blur", () => {
+      // The window lost the focus (another window, another tab): the button keeps it within the page.
+      if (!document.hasFocus() && (this.sendBtn.getRootNode() as ShadowRoot).activeElement === this.sendBtn) return;
       this.sendFocused = false;
       this.syncSendButton();
     });

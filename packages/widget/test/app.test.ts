@@ -355,6 +355,77 @@ describe("focus", () => {
     expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
   });
 
+  it("a switch to another window and back keeps Stop's fix: the button stays focusable (W04)", async () => {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ea-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // What a browser does when its window loses the focus: a blur on the focused element, which stays the active one.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    send.dispatchEvent(new FocusEvent("blur"));
+    hasFocus.mockRestore();
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+    // Back in the window, the focus moves on in the page: disabled as before.
+    w.$<HTMLTextAreaElement>(".ea-input")!.focus();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
+  it("a press on the unavailable Send does nothing, not even stop a dictation (W04)", async () => {
+    const stopped = vi.fn();
+    class Recognition {
+      lang = "";
+      interimResults = false;
+      continuous = false;
+      onresult = null;
+      onend = null;
+      onerror = null;
+      start() {}
+      stop() {
+        stopped();
+      }
+      abort() {}
+    }
+    const win = window as unknown as { SpeechRecognition?: unknown };
+    win.SpeechRecognition = Recognition;
+    try {
+      const { w, s } = streaming((path) =>
+        path.endsWith("/config")
+          ? json({ ...config(), features: { feedback: true, sources: true, history: true, voice: true } })
+          : path === "/v1/runs/run_1/cancel"
+            ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({}))
+            : undefined,
+      );
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+      await until(() => s.push);
+      s.push!("message.started", { messageId: "msg_a" });
+      const send = w.$<HTMLButtonElement>(".ea-send")!;
+      await until(() => send.getAttribute("aria-label") === IT.stop);
+      send.focus();
+      send.click();
+      await until(() => send.getAttribute("aria-label") === IT.send);
+      // Dictation started with a click that leaves the focus where it is (Safari does not focus a clicked button).
+      const mic = w.$<HTMLButtonElement>(".ea-mic")!;
+      expect(mic.hidden).toBe(false);
+      mic.click();
+      expect(mic.getAttribute("aria-pressed")).toBe("true");
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      send.click();
+      expect(stopped).not.toHaveBeenCalled();
+      expect(mic.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      delete win.SpeechRecognition;
+    }
+  });
+
   it("an answer that ends while the focus is on Stop leaves the focus there (W04)", async () => {
     const { w, s } = streaming();
     w.handle.open();
