@@ -195,7 +195,7 @@ Comunica poi all'amministratore della console la data di pubblicazione, perché 
 
 ## Pagine con il codice di una versione precedente
 
-Prima della 1.0.45 i nomi erano diversi. Fino almeno alla 1.0.48 quelli vecchi funzionano ancora, quindi una pagina non va cambiata subito; passate ai nomi nuovi alla prossima modifica:
+Prima della 1.0.45 i nomi erano diversi. Fino almeno alla 1.0.48 quelli vecchi funzionano ancora, quindi una pagina non va cambiata subito; passa ai nomi nuovi alla prossima modifica:
 
 | Prima della 1.0.45 | Ora |
 |---|---|
