@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ playbooks
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDuration, fmtNumber, guardUnsaved, h, headRow, modal, parseJson, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDuration, fmtNumber, guardUnsaved, h, headRow, modal, notCalledText, parseJson, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 /** How many non-empty lines the steps have, in words. */
@@ -117,8 +117,9 @@ export function actionTest(x) {
         busySubmit(e, async () => {
           try {
             const r = await api("POST", `/actions/${x.id}/test`, { arguments: parseJson(args.value || "{}", args) });
-            // Not called: its saved headers cannot be read.
-            if (r.code === "secret_unreadable") return out.replaceChildren(h("div", { class: "notice error", role: "alert", text: tx("Headers not readable: enter them again.") }));
+            // Not called: its saved headers cannot be read, or its address or the arguments would send it elsewhere.
+            const notCalled = notCalledText(r.code);
+            if (notCalled) return out.replaceChildren(h("div", { class: "notice error", role: "alert", text: notCalled }));
             out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: `HTTP ${r.status}` }), ` ${fmtDuration(r.durationMs)}`), h("pre", { text: r.output }));
           } catch (err) {
             out.replaceChildren(errorNotice(err, form));
