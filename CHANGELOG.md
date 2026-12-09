@@ -29,6 +29,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **An organization always keeps an enabled owner.** Demoting, disabling or removing its last enabled owner is refused (`409`, `details.reason: "last_owner"`), also with an admin key (which acts as owner) and when two owners demote or remove each other at the same moment: such changes run one at a time per organization, and the second one sees the first. Before, either way could leave an organization with no owner, so nobody could change its owner-only settings from the console.
+- **An in-page index no longer hides the sections it points to.** Pages built on the Designers Italia model (and wikis with a contents box) list their own sections as links at the top. The index was read as text: it won the keyword match over the section a question was about, and its heading («INDICE DELLA PAGINA») became the parent of every later section. A list made only of links, most of them (and at least three) to sections of the same page, is now left out together with its heading; a list with other text, or with links mostly to other pages, stays. The next sync of a website, sitemap or llms.txt source reads every page in full once (the page reader changed), so pages already stored lose their index too.
 
 ### Rolling back to 1.0.43
 

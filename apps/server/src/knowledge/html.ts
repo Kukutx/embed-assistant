@@ -40,6 +40,7 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
   const dates = pageDates(html, meta);
   const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector("[role=main]") ?? root.querySelector("body") ?? root;
   for (const el of main.querySelectorAll(DROP)) el.remove();
+  dropPageIndexes(main, baseUrl);
   const out: string[] = [];
   walk(main, out);
   const text = out
@@ -235,6 +236,61 @@ function walk(node: Node, out: string[]): number {
   out.push(headings === 1 ? kickerAfterHeading(inner.join("")) : inner.join(""));
   if (block) out.push("\n\n");
   return headings;
+}
+
+/** Fewer links to the page's sections than this are a short list, not an index of the page. */
+const PAGE_INDEX_MIN = 3;
+
+/**
+ * An in-page index (a list of links, most of them to sections of the same page, as on Designers
+ * Italia service pages, which add a few actions at the end, or a wiki's contents box) repeats the
+ * section titles. Left in, it outranks the sections it points to, and its own heading becomes the
+ * parent of every later section. It is dropped with its heading: an element just before it that
+ * holds only a heading, or the element around it when nothing but a heading is left there. A list
+ * with text besides its links, or with links mostly to other pages, stays.
+ */
+function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
+  for (const list of main.querySelectorAll("ul,ol")) {
+    if (!isPageIndex(list, baseUrl)) continue;
+    const before = list.previousElementSibling;
+    const holder = list.parentNode;
+    list.remove();
+    if (before && onlyHeading(before)) before.remove();
+    else if (holder && onlyHeading(holder)) holder.remove();
+  }
+}
+
+function isPageIndex(list: HTMLElement, baseUrl: string): boolean {
+  const items = list.childNodes.filter((n) => n.nodeType === NodeType.ELEMENT_NODE && (n as HTMLElement).tagName?.toLowerCase() === "li");
+  const links = list.querySelectorAll("a");
+  const sections = links.filter((a) => samePageSection(a.getAttribute("href"), baseUrl)).length;
+  return items.length >= PAGE_INDEX_MIN && sections >= PAGE_INDEX_MIN && sections * 2 > links.length && !textOutsideLinks(list).trim();
+}
+
+/** `#id`, or this page's own address with `#id`. */
+function samePageSection(href: string | undefined, baseUrl: string): boolean {
+  if (!href) return false;
+  try {
+    const u = new URL(href, baseUrl);
+    const page = new URL(baseUrl);
+    return u.hash.length > 1 && u.origin === page.origin && u.pathname === page.pathname && u.search === page.search;
+  } catch {
+    return false;
+  }
+}
+
+function textOutsideLinks(node: Node): string {
+  if (node.nodeType === NodeType.TEXT_NODE) return decode(node.rawText);
+  if (node.nodeType !== NodeType.ELEMENT_NODE || (node as HTMLElement).tagName?.toLowerCase() === "a") return "";
+  return node.childNodes.map(textOutsideLinks).join("");
+}
+
+const plain = (s: string) => decode(s).replace(/\s+/g, " ").trim();
+
+/** The element's whole text is one heading inside it, below the page's title (h2 to h6). */
+function onlyHeading(el: HTMLElement): boolean {
+  const headings = el.querySelectorAll("h2,h3,h4,h5,h6");
+  return headings.length === 1 && plain(el.text) === plain(headings[0]!.text);
 }
 
 /** A label above a card's heading ("Release notes 20/11/2026") is a few words, not a sentence. */
