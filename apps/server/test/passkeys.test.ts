@@ -8,6 +8,7 @@ import { backgroundIdle } from "../src/lib/background.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { consoleApp, lockWaiters, ORIGIN, type ConsoleApp } from "./fixtures/consoleApp.js";
 import { SoftAuthenticator } from "./fixtures/softAuthenticator.js";
+import { secondFactorService } from "../src/http/routes/secondFactor.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const PW = "a quiet bookshelf in the corner";
@@ -144,6 +145,32 @@ describe.skipIf(!DB)("passkeys (postgres)", () => {
     expect((await post("/auth/passkey", { pending: c.pending, response: u.key.assert(c.options) })).status).toBe(401);
     const fresh = (await post("/auth/passkey/options", { pending: c.pending })).body;
     expect((await post("/auth/passkey", { pending: c.pending, response: u.key.assert(fresh) })).body.next).toBe("done");
+  });
+
+  it("hands a challenge out once when two answers take it at the same moment", async () => {
+    const u = await withPasskey();
+    const c = await challenge(u.email);
+    // Taking the challenge is the first step of every passkey answer (POST /auth/passkey, the setup and My account).
+    const factors = secondFactorService(t.s) as unknown as { takeChallenge(token: string, purpose: "second-factor"): Promise<string | null> };
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    // The waiting sign-in held by another request for a moment, so both takes start before either ends.
+    const holder = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_pending_sign_ins WHERE token_hash = ${sha256(c.pending)} FOR UPDATE`;
+      locked();
+      await released;
+    });
+    await isLocked;
+    const takes = [factors.takeChallenge(c.pending, "second-factor"), factors.takeChallenge(c.pending, "second-factor")];
+    try {
+      await lockWaiters(t.sql, 2);
+    } finally {
+      release();
+      await holder;
+    }
+    expect((await Promise.all(takes)).filter((x) => x !== null)).toEqual([c.options.challenge]);
   });
 
   it("does not accept another person's passkey", async () => {
