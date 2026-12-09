@@ -665,16 +665,24 @@ const opening = new Set();
  * being opened the others do nothing, so quick clicks during a slow read open the dialog asked first. Once it is open,
  * the modal dialog keeps the page from being clicked. The handler gets an AbortSignal and opens nothing once it is
  * aborted: when another dialog opened meanwhile (one that needs no request, such as a confirmation), when the person
- * left the page, or after OPEN_WAIT_MS, when the person is told and the page's buttons work again.
+ * left the page, or after OPEN_WAIT_MS. A dialog given up frees the page's buttons at once and says nothing, except
+ * after OPEN_WAIT_MS, when the person is told.
  */
 export const opener = (handler, gate = { opening: false }) => {
   return async (event) => {
     if (gate.opening) return;
-    gate.opening = true;
+    const attempt = new AbortController();
+    gate.opening = attempt;
     const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
     button?.setAttribute("aria-busy", "true");
-    const attempt = new AbortController();
+    // Only while the gate is this attempt's: another one may hold it once this one is given up.
+    const release = () => {
+      if (gate.opening !== attempt) return;
+      gate.opening = false;
+      button?.removeAttribute("aria-busy");
+    };
     const left = () => attempt.abort("left");
+    attempt.signal.addEventListener("abort", release);
     opening.add(attempt);
     window.addEventListener("hashchange", left);
     let timer;
@@ -685,14 +693,12 @@ export const opener = (handler, gate = { opening: false }) => {
         throw new ApiError(0, { error: { code: "timeout", message: "no answer in time" } });
       }
     } catch (err) {
-      // Not on the page the person went to.
-      if (attempt.signal.reason !== "left") showError(err);
+      if (!attempt.signal.aborted || attempt.signal.reason === "late") showError(err);
     } finally {
       clearTimeout(timer);
       opening.delete(attempt);
       window.removeEventListener("hashchange", left);
-      gate.opening = false;
-      button?.removeAttribute("aria-busy");
+      release();
     }
   };
 };

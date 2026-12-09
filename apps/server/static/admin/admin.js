@@ -86,34 +86,63 @@ async function route() {
   else if (!shown) page.remove();
 }
 
-// A refresh of the same page (a poll, a reload after an action) must not drop text someone typed in
-// the meantime: carry each non-empty text area over to the one in the same place on the new page,
-// with the focus and cursor if it had them.
+// A refresh of the same page (a poll, a reload after an action) must not drop what someone typed or where they were.
+// A control on the new page is the same one when it has the same kind, name and text, in the row of the same name
+// (the n-th of its like, when there are several).
+const rowName = (x) => x.closest("tr")?.cells[0]?.textContent ?? "";
+const identity = (x) =>
+  [x.tagName, x.type, x.name, x.getAttribute("aria-label"), x.placeholder, x.matches("input, textarea, select") ? "" : x.textContent, rowName(x)].join("\n");
+function counterpart(el, old, page) {
+  const alike = (root) => [...root.querySelectorAll(el.tagName)].filter((x) => identity(x) === identity(el));
+  return alike(page)[alike(old).indexOf(el)];
+}
+/** Moves the focus to `x`; false when it cannot take it (switched off, hidden, gone). */
+const take = (x) => {
+  x?.focus({ preventScroll: true });
+  return Boolean(x) && document.activeElement === x;
+};
+
+// Text typed in a text area or text box (the search of Knowledge, which redraws itself while a source syncs) goes
+// to the same field on the new page when that one is empty, with the focus and cursor if it had them.
+const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=tel]";
 function keepDrafts(oldPages, page) {
-  const fresh = [...page.querySelectorAll("textarea")];
   for (const old of oldPages) {
-    [...old.querySelectorAll("textarea")].forEach((area, i) => {
-      const next = fresh[i];
-      if (!area.value || !next || next.value || next.placeholder !== area.placeholder) return;
-      next.value = area.value;
-      if (document.activeElement === area) {
-        next.focus({ preventScroll: true });
-        next.setSelectionRange(area.selectionStart, area.selectionEnd);
-      }
-    });
+    for (const field of old.querySelectorAll(TYPED)) {
+      const next = field.value ? counterpart(field, old, page) : null;
+      if (!next || next.value) continue;
+      next.value = field.value;
+      if (document.activeElement !== field) continue;
+      next.focus({ preventScroll: true });
+      // An e-mail box has no cursor position.
+      if (field.selectionStart !== null) next.setSelectionRange(field.selectionStart, field.selectionEnd);
+    }
   }
 }
 
 // Nor the keyboard focus: a dialog that refreshes its page when it closes (Quick setup, Answers) gives it back to the
-// button that opened it, which would then go with the old page. The control in the same place on the new page takes
-// it: the same kind and text, in the row of the same name.
+// button that opened it, which would then go with the old page. The same control on the new page takes it; when that
+// one is gone or switched off (Disable that became Enable, Sync while the sync runs, a row deleted), the nearest one
+// of the same row, else the page's title.
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
 function keepFocus(oldPages, page) {
   const el = document.activeElement;
   const old = oldPages.find((p) => p !== el && p.contains(el));
-  if (!old) return;
-  const key = (x) => [x.tagName, x.getAttribute("aria-label"), x.textContent, x.closest("tr")?.cells[0]?.textContent].join("\n");
-  const alike = (root) => [...root.querySelectorAll(el.tagName)].filter((x) => key(x) === key(el));
-  alike(page)[alike(old).indexOf(el)]?.focus({ preventScroll: true });
+  if (!old || take(counterpart(el, old, page))) return;
+  const row = el.closest("tr");
+  const rows = (root) => [...root.querySelectorAll("tr")].filter((r) => rowName(r) === rowName(el));
+  const next = row && rows(page)[rows(old).indexOf(row)];
+  if (next) {
+    const at = [...row.querySelectorAll(FOCUSABLE)].indexOf(el);
+    // The same place first, then one before, one after, two before…
+    const nearest = [...next.querySelectorAll(FOCUSABLE)]
+      .map((c, i) => [Math.abs(i - at) * 2 - (i < at ? 1 : 0), c])
+      .sort((a, b) => a[0] - b[0])
+      .map(([, c]) => c);
+    if (nearest.some(take)) return;
+  }
+  const title = page.querySelector("#page-title");
+  title.tabIndex = -1;
+  take(title);
 }
 
 function render(error) {

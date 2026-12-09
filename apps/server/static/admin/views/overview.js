@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails, viewerZone } from "../lib/ui.js";
+import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, opener, present, technicalDetails, viewerZone } from "../lib/ui.js";
 import { fmtDay } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
@@ -643,7 +643,8 @@ async function setupCard(models) {
       : h(
           "div",
           { class: "row", style: "margin:4px 0 12px" },
-          h("button", { class: "btn primary", type: "button", onclick: () => quickStart(), text: tx("Quick setup") }),
+          // One Quick setup at a time, also on a double click during a slow read (see opener).
+          h("button", { class: "btn primary", type: "button", onclick: opener((e, signal) => quickStart(signal)), text: tx("Quick setup") }),
           h("span", { class: "muted small", text: tx("Template, website and embed code in one step.") }),
         ),
     h(

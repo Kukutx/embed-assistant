@@ -1,7 +1,7 @@
 // The console with the keyboard, assistive technology and quick clicks: where the focus goes, what screen readers are
 // told, and which form opens.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openPage, seed, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, openPage, seed, signIn, test, title } from "./helpers.js";
 
 test("the skip link jumps over the menu to the page and is a skip link to axe (region)", async ({ page }) => {
   await signIn(page);
@@ -306,5 +306,159 @@ test("a dialog that refreshes its page when it closes gives the focus back to th
     }
   } finally {
     await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+  }
+});
+
+test("a dialog given up frees the page's buttons at once and says nothing when its read fails", async ({ page }) => {
+  await signIn(page);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const [assistant] = await (await page.request.get("/v1/admin/assistants", { headers })).json();
+  const url = `**/v1/admin/assistants/${assistant.id}`;
+  // The assistant's read waits until released, then answers or fails.
+  let release;
+  let fail = false;
+  await page.route(url, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await new Promise((r) => (release = r));
+    if (fail) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error", message: "boom" } }) });
+    return route.fallback();
+  });
+  allowConsoleError(page, /status of 500/);
+  const row = page.getByRole("row").filter({ has: page.getByText(assistant.name, { exact: true }) });
+  const edit = row.getByRole("button", { name: "Edit" });
+  const history = page.getByRole("dialog", { name: `History of ${assistant.name}` });
+  try {
+    await openPage(page, "assistants");
+    // Edit is given up for History: once History is closed, New opens while Edit's read still waits.
+    await edit.click();
+    await row.getByRole("button", { name: "History" }).click();
+    await expect(history).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(edit).not.toHaveAttribute("aria-busy");
+    await page.getByRole("button", { name: "New assistant" }).click();
+    await expect(page.getByRole("dialog", { name: "New assistant" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    release();
+
+    // Edit is given up for History, then its read fails: no error over History.
+    fail = true;
+    release = undefined;
+    await edit.click();
+    await row.getByRole("button", { name: "History" }).click();
+    await expect(history).toBeVisible();
+    await expect.poll(() => typeof release).toBe("function");
+    release();
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(history).toBeVisible();
+    await page.keyboard.press("Escape");
+  } finally {
+    release?.();
+  }
+});
+
+test("a page drawn again keeps the focus near where it was: a control switched off or changed, a row deleted", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const email = `focus-${Date.now()}@example.com`;
+  const user = await (await page.request.post("/v1/admin/users", { headers, data: { email, name: "Focus toggle e2e", role: "viewer" } })).json();
+  const made = await page.request.post("/v1/admin/sources", { headers, data: { name: "Focus sync e2e", type: "website", url: "https://focus-sync.invalid/" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const source = await made.json();
+  const gone = await (await page.request.post("/v1/admin/sources", { headers, data: { name: "Focus delete e2e", type: "answers" } })).json();
+  try {
+    await signIn(page);
+    // Team: Disable becomes Enable, in the same place of the row.
+    await openPage(page, "team");
+    const person = page.getByRole("row").filter({ hasText: email });
+    await person.getByRole("button", { name: "Disable" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(person.getByRole("button", { name: "Enable" })).toBeFocused();
+
+    // Knowledge: Sync is switched off while the sync runs (the list says so until the end of the test): the focus goes
+    // to the control before it in the row, and stays there while the page redraws itself.
+    const status = async () => (await (await page.request.get(`/v1/admin/sources/${source.id}`, { headers })).json()).status;
+    await expect.poll(status, { timeout: 30_000 }).toBe("failed");
+    await openPage(page, "knowledge");
+    await page.route("**/v1/admin/sources", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const list = (await response.json()).map((s) => (s.id === source.id ? { ...s, status: "running" } : s));
+      await route.fulfill({ response, json: list });
+    });
+    const syncRow = page.getByRole("row").filter({ hasText: "Focus sync e2e" });
+    const sync = syncRow.getByRole("button", { name: "Sync" });
+    const before = await sync.elementHandle();
+    await sync.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(sync).toBeDisabled();
+    await expect(syncRow.getByRole("button", { name: "Edit" })).toBeFocused();
+    await page.waitForTimeout(3500);
+    await expect(syncRow.getByRole("button", { name: "Edit" })).toBeFocused();
+    await page.unroute("**/v1/admin/sources");
+
+    // A row deleted: the page's title takes the focus.
+    await openPage(page, "overview");
+    await openPage(page, "knowledge");
+    await page.getByRole("row").filter({ hasText: "Focus delete e2e" }).getByRole("button", { name: "Delete" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "Focus delete e2e" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Knowledge" })).toBeFocused();
+  } finally {
+    await page.request.delete(`/v1/admin/users/${user.id}`, { headers });
+    await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+    await page.request.delete(`/v1/admin/sources/${gone.id}`, { headers });
+  }
+});
+
+test("a page that redraws itself keeps what was being typed in its search box", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "knowledge");
+  // A source that syncs: Knowledge redraws itself every 3 seconds.
+  await page.route("**/v1/admin/sources", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const [first, ...rest] = await response.json();
+    await route.fulfill({ response, json: [{ ...first, status: "running" }, ...rest] });
+  });
+  await openPage(page, "overview");
+  await openPage(page, "knowledge");
+  const query = page.getByRole("searchbox", { name: "Query" });
+  const before = await query.elementHandle();
+  await query.click();
+  await page.keyboard.type("office ho");
+  await expect.poll(() => before.evaluate((el) => el.isConnected), { timeout: 10_000 }).toBe(false);
+  await page.keyboard.type("urs");
+  await expect(query).toHaveValue("office hours");
+  await expect(query).toBeFocused();
+  await page.unroute("**/v1/admin/sources");
+});
+
+test("Overview's Quick setup opens one dialog on a double click during a slow read", async ({ page }) => {
+  await signIn(page);
+  // No website allowed yet: the Overview offers Quick setup.
+  await page.route("**/v1/admin/widgets", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback()));
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route("**/v1/admin/assistant-templates**", async (route) => {
+    await held;
+    return route.fallback();
+  });
+  try {
+    await openPage(page, "knowledge");
+    await openPage(page, "overview");
+    const quick = page.getByRole("main").getByRole("button", { name: "Quick setup" });
+    await quick.click();
+    await quick.click({ force: true });
+    release();
+    await expect(page.getByRole("dialog", { name: "Quick setup" })).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+  } finally {
+    release();
   }
 });
