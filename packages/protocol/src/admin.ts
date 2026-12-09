@@ -1276,7 +1276,7 @@ export const DataLocation = z.enum(["network", "external"]);
 export type DataLocation = z.infer<typeof DataLocation>;
 
 /**
- * Where a model or search provider processes the data (1.0.44): `eu` in a member state of the European Union,
+ * Where a model or search provider processes the data (1.0.45): `eu` in a member state of the European Union,
  * `non_eu` outside it or possibly outside it (a global endpoint), `unknown` when its address does not say.
  * A default comes from the address (docs/configuration.md); the operator can correct it. Nothing is enforced by it yet.
  */
@@ -1310,7 +1310,7 @@ export const ModelDeploymentInfo = z.object({
   location: DataLocation.optional(),
   /** An outside service the operator trusts with the data of `private` assistants (a setting, not the address). */
   trustedPrivate: z.boolean().optional(),
-  /** Where it processes the data: the operator's setting, else the default for its address (1.0.44). */
+  /** Where it processes the data: the operator's setting, else the default for its address (1.0.45). */
   region: Region.optional(),
 });
 export type ModelDeploymentInfo = z.infer<typeof ModelDeploymentInfo>;
@@ -1342,7 +1342,7 @@ export const SearchModelInfo = z.object({
   trustedPrivate: z.boolean().optional(),
   /** False when it would send the text further than the alias's models do: search goes without it (keywords only, or no reranking). */
   used: z.boolean(),
-  /** Where it processes the text: the server's setting (`EMBEDDINGS_REGION`, `RERANK_REGION`, `region`), else the default for its address (1.0.44). */
+  /** Where it processes the text: the server's setting (`EMBEDDINGS_REGION`, `RERANK_REGION`, `region`), else the default for its address (1.0.45). */
   region: Region.optional(),
 });
 export type SearchModelInfo = z.infer<typeof SearchModelInfo>;
@@ -1477,9 +1477,9 @@ export const ModelConnection = z.object({
   daysLeft: z.number().int().nullable().optional(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. Absent before 1.0.43. */
   outputMarking: z.string().nullable().optional(),
-  /** Where it processes the data: the admin's setting, else the default for its address (`regionAuto`). Absent before 1.0.44. */
+  /** Where it processes the data: the admin's setting, else the default for its address (`regionAuto`). Absent before 1.0.45. */
   region: Region.optional(),
-  /** True when `region` is the default for its address (no setting saved). Absent before 1.0.44. */
+  /** True when `region` is the default for its address (no setting saved). Absent before 1.0.45. */
   regionAuto: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1509,7 +1509,7 @@ const ModelConnectionFields = {
   availableUntil: CalendarDay.nullable(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. */
   outputMarking: OutputMarking.nullable(),
-  /** Where it processes the data, when the default for its address is wrong; null = the default (1.0.44). */
+  /** Where it processes the data, when the default for its address is wrong; null = the default (1.0.45). A change of address or model sets it back to null, unless it sets another value too. */
   region: Region.nullable(),
 };
 export const ModelConnectionInput = z.object({
@@ -1561,7 +1561,7 @@ const ViewerTimeZone = z.string().max(64).optional();
 export const ModelConnectionListQuery = z.object({ tz: ViewerTimeZone });
 export const ModelLocation = z.object({
   location: DataLocation,
-  /** The default region for these details (what `regionAuto` gives once saved). Absent before 1.0.44. */
+  /** The default region for these details (what `regionAuto` gives once saved). Absent before 1.0.45. */
   region: Region.optional(),
 });
 export type ModelLocation = z.infer<typeof ModelLocation>;
@@ -2062,7 +2062,7 @@ export const isSecurityContact = (value: string): boolean =>
 
 /**
  * The vendor's identity and commitments, for the documents a data-protection officer or a tender asks for
- * (1.0.44). Empty by default: documents show what is missing. null = not set.
+ * (1.0.45). Empty by default: documents show what is missing. null = not set.
  */
 export const VendorSettings = z.object({
   /** The company's legal name. */
@@ -2103,12 +2103,12 @@ export type VendorSettingsPatch = z.infer<typeof VendorSettingsPatch>;
 
 export const VendorSettingsView = z.object({
   vendor: VendorSettings,
-  /** False when this caller cannot change them here: a platform operator manages them (PATCH /v1/platform/vendor). */
+  /** False when this caller cannot change them here: the operator manages them (PATCH /v1/platform/vendor), with the platform API on or more than one tenant. */
   editable: z.boolean(),
   /** The hosting country is an EU member state; null without a country. */
   hostingInEu: z.boolean().nullable(),
   updatedAt: Timestamp.nullable(),
-  /** Who saved them last, as the console names people (or "platform operator"). */
+  /** Who saved them last, as the console names people (or "platform operator"); null when a person of another tenant did. */
   updatedBy: z.string().nullable(),
   /** The country codes the server accepts, with whether each is in the EU, for a form to offer. */
   countries: z.array(z.object({ code: z.string(), eu: z.boolean() })),
