@@ -2059,7 +2059,7 @@
 "The sitemap now lists no pages; the source holds {0} documents. The next sync removes every document of this source.": "站点地图现在没有列出任何页面，此来源有 {0} 个文档。下次同步将删除此来源的所有文档。",
 "llms.txt now lists no pages; the source holds {0} documents. The next sync removes every document of this source.": "llms.txt 现在没有列出任何页面，此来源有 {0} 个文档。下次同步将删除此来源的所有文档。",
 "A page could not be read, so the pages linked only from it were not reached: nothing was removed.": "有一个页面无法读取，因此仅由它链接的页面未被访问：未删除任何内容。",
-"{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.": "有 {0} 个页面无法读取，因此仅由它们链接的页面未被访问：未删除任何内容。",
+"{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.": "有 {0} 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。",
 "Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.": "请稍后重新同步；如果仍然出现，请询问网站管理员为何有些页面无法打开。",
 "The start page could not be read: nothing was removed.": "无法读取起始页面：未删除任何内容。",
 "Check the start address (Edit); if the site moved the page, enter its new address.": "请检查起始地址（编辑）；如果网站移动了该页面，请填写新地址。",
