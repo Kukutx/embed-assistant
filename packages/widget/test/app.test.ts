@@ -377,6 +377,25 @@ describe("focus", () => {
     expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
   });
 
+  it("a focus move in the page while another window is active still turns the button off (W04)", async () => {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ea-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // The page moves the focus while the window is in the background: the button no longer has it.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    w.$<HTMLTextAreaElement>(".ea-input")!.focus();
+    hasFocus.mockRestore();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
   it("a press on the unavailable Send does nothing, not even stop a dictation (W04)", async () => {
     const stopped = vi.fn();
     class Recognition {
