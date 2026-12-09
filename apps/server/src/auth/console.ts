@@ -110,8 +110,15 @@ export async function updateUser(sql: Tx, tenantId: string, id: string, p: { nam
       },
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *, ${userExtras(sql, "console_users")}`;
-  // A disabled user or a role change takes effect now: end their sessions.
-  if (r && (p.disabled || p.role)) await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
+  // A disabled user or a role change takes effect now: end their single sign-on login codes not yet redeemed, their
+  // sessions and their sign-ins waiting for a next step (begun under the old role, or before the disable: re-enabling
+  // must not let them finish). The codes first: a redemption at this moment holds its code until its session is
+  // committed, so this waits for it and the session is deleted next.
+  if (r && (p.disabled || p.role)) {
+    await sql`DELETE FROM console_login_codes WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
+  }
   // A set-password link sent before someone became an owner or admin may have come from an admin: it ends.
   if (r && privileged(p.role)) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;
   // A password set through an admin's link (the admin may have used it): not carried into an owner or admin role,
@@ -378,6 +385,7 @@ export async function purgeSessions(sql: Tx): Promise<void> {
   await sql`DELETE FROM console_login_codes WHERE expires_at < now()`;
   await sql`DELETE FROM console_password_links WHERE expires_at < now() OR used_at IS NOT NULL`;
   await sql`DELETE FROM console_pending_sign_ins WHERE expires_at < now()`;
+  await sql`DELETE FROM console_ended_sign_ins WHERE expires_at < now()`;
   // Holds untouched for longer than the longest hold.
   await sql`DELETE FROM console_sign_in_holds WHERE updated_at < now() - make_interval(days => ${HOLD_KEEP_DAYS}) AND (held_until IS NULL OR held_until < now())`;
 }
