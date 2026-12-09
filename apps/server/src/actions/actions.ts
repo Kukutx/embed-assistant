@@ -75,18 +75,28 @@ function siteOf(url: string): string | null {
   }
 }
 
-/**
- * Whether an address takes its scheme, host, port or user part from a `{placeholder}`: the model fills it, so a visitor
- * who steers the model would choose where the action calls. Placeholders in the path and query are fine. Decided as the
- * call reads it: the placeholders filled with two different values must give the same site (`https:///{host}` too).
- */
-export function placeholderInHost(url: string): boolean {
+/** Whether the arguments move the address, as a call fills them: filled with two different values, the sites differ. */
+function argumentsMoveSite(url: string): boolean {
   const names = [...url.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!);
   if (!names.length) return false;
   const site = (v: string) => siteOf(buildActionRequest("POST", url, Object.fromEntries(names.map((n) => [n, v]))).url);
   const one = site("1");
   return one === null || one !== site("2");
 }
+
+/**
+ * Whether the text of an address has a `{` before its path: in the scheme, or in the site, which runs from after
+ * `scheme:` and any slashes or backslashes to the next `/`, `\`, `?` or `#`. This also finds a placeholder that the
+ * URL parser hides once filled (behind a percent-encoded character the host drops, such as `%EF%B8%8{x}`).
+ */
+const placeholderBeforePath = (url: string): boolean => /^[^:/?#\\]*:?[/\\]*[^/\\?#]*/.exec(url)![0].includes("{");
+
+/**
+ * Whether an address takes its scheme, host, port or user part from a `{placeholder}`: the model fills it, so a visitor
+ * who steers the model would choose where the action calls. Placeholders in the path and query are fine. Decided as
+ * text and as the call reads it (`https:///{host}` too).
+ */
+export const placeholderInHost = (url: string): boolean => placeholderBeforePath(url) || argumentsMoveSite(url);
 
 /** Refuses such an address (400 `placeholder_in_host` at `url`). */
 function assertOwnHost(url: string): void {
@@ -203,9 +213,8 @@ export async function callAction(
 ): Promise<ActionOutcome> {
   const started = Date.now();
   // Saved before 1.0.44 with the site in the arguments: the model would choose where it calls.
-  if (placeholderInHost(a.url)) {
-    return { status: 0, isError: true, output: "Not called: the action's address takes its site from the arguments. An administrator must write the site in the address.", durationMs: 0, code: PLACEHOLDER_IN_HOST };
-  }
+  const placeholderRefused: ActionOutcome = { status: 0, isError: true, output: "Not called: the action's address takes its site from the arguments. An administrator must write the site in the address.", durationMs: 0, code: PLACEHOLDER_IN_HOST };
+  if (argumentsMoveSite(a.url)) return placeholderRefused;
   // A secret saved under another SECRET_KEY (logged once where it was read): not called without it.
   const notCalled = (output: string): ActionOutcome => ({ status: 0, isError: true, output, durationMs: 0, code: SECRET_UNREADABLE });
   if (o.signingUnreadable) return notCalled("The widget's identity secret cannot be read (it was saved under another SECRET_KEY): an administrator must rotate it.");
@@ -216,6 +225,8 @@ export async function callAction(
   if (sealed && secretMoves(a.url, url)) {
     return { status: 0, isError: true, output: "Not called: the arguments put the address on another site than the action's own, where its saved headers are not sent.", durationMs: 0, code: SECRET_ORIGIN_CHANGED };
   }
+  // A placeholder the parser hides in the site, after the guard above, which says more for an action with headers.
+  if (placeholderBeforePath(a.url)) return placeholderRefused;
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;

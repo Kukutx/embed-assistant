@@ -275,6 +275,16 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
         expect(await admin("POST", `/actions/${id}/test`, { arguments: { host: "127.0.0.1" } }, 200), saved).toMatchObject({ status: 0, isError: true, code: "placeholder_in_host" });
       }
     }
+    // A placeholder the URL parser hides once filled, behind a percent-encoded character the host drops (U+FE01,
+    // U+E0101): filled twice it gives one site, yet `x: "1.1"` moves the call. Refused at save as text; one saved so
+    // before is not called: with headers the guard on them says so, without headers the check as text.
+    for (const url of [`http://127.0.0%EF%B8%8{x}:${port}/act`, `http://127.0.0%F3%A0%84%8{x}:${port}/act`]) {
+      hostRefused(await admin("POST", "/actions", { ...anywhere, url }, 400));
+      hostRefused(await admin("POST", "/actions", { ...anywhere, url, headers: { "X-Secret": ACT1 } }, 400));
+      await sql`UPDATE actions SET url = ${url} WHERE id IN (${pathOnly.id}, ${act.id})`;
+      expect(await admin("POST", `/actions/${act.id}/test`, { arguments: { x: "1.1" } }, 200), url).toMatchObject({ status: 0, isError: true, code: "secret_origin_changed" });
+      expect(await admin("POST", `/actions/${pathOnly.id}/test`, { arguments: { x: "1.1" } }, 200), url).toMatchObject({ status: 0, isError: true, code: "placeholder_in_host" });
+    }
     expect(hits).toEqual([]);
     await admin("PATCH", `/actions/${pathOnly.id}`, { title: "Rinominata", enabled: false }, 200);
     await admin("PATCH", `/actions/${pathOnly.id}`, { url: `${A}/act` }, 200);
