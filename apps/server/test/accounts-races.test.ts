@@ -281,8 +281,8 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     await t.sql`UPDATE console_users SET password_hash = ${await hasher.hash(password)} WHERE id = ${id}`;
   };
   const sessionsOf = async (id: string) => (await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_sessions WHERE user_id = ${id}`)[0]!.n;
-  /** A password sign-in that checks the password while `change` holds the person's row uncommitted; then it commits. */
-  const signInDuring = async (change: (tx: TransactionSql<{}>) => Promise<unknown>, email: string, password: string) => {
+  /** Starts `request` while `change` holds the person's row uncommitted; the change commits once a statement waits for it. */
+  const whileHeld = async <T>(change: (tx: TransactionSql<{}>) => Promise<unknown>, request: () => Promise<T>): Promise<T> => {
     let release!: () => void;
     const released = new Promise<void>((r) => (release = r));
     let changed!: () => void;
@@ -292,17 +292,20 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
       changed();
       await released;
     });
-    let signIn: ReturnType<typeof t.auth> | undefined;
+    let started: Promise<T> | undefined;
     try {
       await Promise.race([changing, held]);
-      signIn = t.auth("/auth/password", { email, password }, { ip: ip() });
+      started = request();
       await lockWaiters(t.sql, 1);
     } finally {
       release();
-      await Promise.allSettled([held, signIn]);
+      await Promise.allSettled([held, started]);
     }
-    return signIn!;
+    return started!;
   };
+  /** A password sign-in that checks the password while `change` holds the person's row uncommitted; then it commits. */
+  const signInDuring = (change: (tx: TransactionSql<{}>) => Promise<unknown>, email: string, password: string) =>
+    whileHeld(change, () => t.auth("/auth/password", { email, password }, { ip: ip() }));
 
   it("opens no session for a person disabled while the sign-in was finishing", async () => {
     const viewer = await t.user("viewer");
@@ -331,6 +334,73 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect(r.body.error.details.reason).toBe("sign_in_failed");
     const [u] = await t.sql<{ password_hash: string }[]>`SELECT password_hash FROM console_users WHERE id = ${viewer.id}`;
     expect(u!.password_hash === fresh, "the new password was replaced").toBe(true);
+  });
+
+  it("finishes no code sign-in for a person disabled while the code was being checked", async () => {
+    const email = "disabled.race@acme.example";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    const pending = await pendingFor(email, PW_V);
+    // Disabling ends the sessions but not the waiting sign-in: the code step must see the account as it is now.
+    const r = await whileHeld((tx) => updateUser(tx, t.tenantId, v.id, { disabled: true }), () => code(pending, codeOf(v.secret)));
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(410);
+    expect(r.body.error.details.reason).toBe("pending_expired");
+    expect(await sessionsOf(v.id)).toBe(0);
+  });
+
+  it("keeps a password that a reset stored while the person was changing theirs", async () => {
+    const u = await t.user("editor");
+    await withPassword(u.id, PW);
+    const reset = await t.passwords.hash(PW_A);
+    const r = await whileHeld(
+      (tx) => tx`UPDATE console_users SET password_hash = ${reset} WHERE id = ${u.id}`,
+      () => t.call(u.token, "PUT", "/me/password", { current: PW, password: "seven green bottles on the wall" }),
+    );
+    expect(r.status, r.body?.error?.details?.reason).toBe(409);
+    expect(r.body.error.details.reason).toBe("password_changed");
+    const [row] = await t.sql<{ password_hash: string }[]>`SELECT password_hash FROM console_users WHERE id = ${u.id}`;
+    expect(row!.password_hash === reset, "the reset password was replaced").toBe(true);
+  });
+
+  it("keeps the last factor of an editor promoted to admin while removing it", async () => {
+    const email = "promoted.race@acme.example";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    const { token } = await createSession(t.sql, v.id, 1, { ip: null, userAgent: null }, "password", "totp");
+    const r = await whileHeld((tx) => updateUser(tx, t.tenantId, v.id, { role: "admin" }), () => t.call(token, "DELETE", "/me/totp", { current: PW_V }));
+    expect(r.status, r.body?.error?.details?.reason).toBe(409);
+    expect(r.body.error.details.reason).toBe("second_factor_required");
+    const [row] = await t.sql<{ role: string; totp: boolean }[]>`SELECT role, totp_secret_enc IS NOT NULL AS totp FROM console_users WHERE id = ${v.id}`;
+    expect(row).toEqual({ role: "admin", totp: true });
+  });
+
+  it("ends a setup in another tab once the first factor is in", async () => {
+    const admin = await t.user("admin");
+    await withPassword(admin.id, PW);
+    const step = await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() });
+    expect(step.body.next).toBe("setup");
+    const setup = (await t.auth("/auth/setup/totp", { pending: step.body.pending }, { ip: ip() })).body;
+    // Another tab's authenticator is confirmed first; this tab's code must not replace it and its recovery codes.
+    const first = encrypt(t.s.secretsKey, newTotpSecret());
+    const r = await whileHeld(
+      (tx) => tx`UPDATE console_users SET totp_secret_enc = ${first}, totp_confirmed_at = now() WHERE id = ${admin.id}`,
+      () => t.auth("/auth/setup/totp/confirm", { pending: step.body.pending, code: codeOf(setup.secret) }, { ip: ip() }),
+    );
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(410);
+    expect(r.body.error.details.reason).toBe("pending_expired");
+    const [row] = await t.sql<{ kept: boolean; codes: number }[]>`
+      SELECT totp_secret_enc = ${first} AS kept, (SELECT count(*)::int FROM console_recovery_codes c WHERE c.user_id = u.id) AS codes
+      FROM console_users u WHERE id = ${admin.id}`;
+    expect(row).toEqual({ kept: true, codes: 0 });
+  });
+
+  it("ends the other setup sign-ins when an authenticator app is set up", async () => {
+    const admin = await t.user("admin");
+    await withPassword(admin.id, PW);
+    const [a, b] = [await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() }), await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() })];
+    expect([a.body.next, b.body.next]).toEqual(["setup", "setup"]);
+    const setup = (await t.auth("/auth/setup/totp", { pending: a.body.pending }, { ip: ip() })).body;
+    expect((await t.auth("/auth/setup/totp/confirm", { pending: a.body.pending, code: codeOf(setup.secret) }, { ip: ip() })).status).toBe(200);
+    const [left] = await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_pending_sign_ins WHERE user_id = ${admin.id} AND purpose = 'setup'`;
+    expect(left!.n).toBe(0);
   });
 
   it("asks for the second factor a person set up while the sign-in was finishing", async () => {

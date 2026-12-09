@@ -95,7 +95,12 @@ export class SecondFactors {
     const [r] = await tx<PendingRow[]>`
       DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now()
       RETURNING user_id, purpose, postponable, wrong_codes, challenge`;
-    return r ?? null;
+    if (!r) return null;
+    // The account as it is now, under its lock: disabled or with passwords turned off since pendingAccount read it,
+    // or (for a setup) with a factor added meanwhile, it does not go on.
+    const now = await this.signIns.account(r.user_id, tx);
+    if (!now || !qualifies(now) || (purpose === "setup" && secondFactors(now).length)) return null;
+    return r;
   }
 
   /**
@@ -134,6 +139,11 @@ export class SecondFactors {
       throw pendingExpired();
     }
     throw codeWrong();
+  }
+
+  /** Ends the person's other setup sign-ins once a first factor is in (another tab cannot add a second one and new codes). */
+  private async endSetups(tx: Tx, userId: string): Promise<void> {
+    await tx`DELETE FROM console_pending_sign_ins WHERE user_id = ${userId} AND purpose = 'setup'`;
   }
 
   /** Ends every sign-in of the person waiting for its next step. */
@@ -277,6 +287,7 @@ export class SecondFactors {
       const step = await this.s.sql.begin(async (tx) => {
         if (!(await this.takePending(tx, token, "setup"))) throw pendingExpired();
         if (!(await this.confirmTotp(tx, account, code))) throw new WrongCode();
+        await this.endSetups(tx, account.id);
         const recoveryCodes = await replaceRecoveryCodes(tx, this.keys, account.id);
         await this.signIns.audit(tx, account, "auth.second-factor-added", { kind: "totp" }, meta);
         return this.signIns.openSession(tx, account, meta, "totp", { recoveryCodes });
@@ -340,7 +351,11 @@ export class SecondFactors {
     if (broken) throw new ApiError(ErrorCode.BadRequest, `the password does not meet the rules (${broken})`, { reason: "password_rule", rule: broken });
     const phc = await this.s.passwords.hash(password);
     await this.s.sql.begin(async (tx) => {
-      await tx`UPDATE console_users SET password_hash = ${phc}, password_changed_at = now(), updated_at = now() WHERE id = ${account.id}`;
+      // Only over the password the step-up checked: a reset or another change that landed meanwhile stays.
+      const changed = await tx`
+        UPDATE console_users SET password_hash = ${phc}, password_changed_at = now(), updated_at = now()
+        WHERE id = ${account.id} AND password_hash = ${account.password_hash} RETURNING 1`;
+      if (!changed.length) throw conflictBecause("the password was changed meanwhile: sign in again with the new one", "password_changed");
       await this.endOtherSessions(tx, account.id, currentToken);
       // A sign-in started with the old password does not go on.
       await this.endPending(tx, account.id);
@@ -372,15 +387,16 @@ export class SecondFactors {
    * lock in `tx` (two removals at once cannot both pass). `removing`: the factor going.
    */
   private async wouldLeaveNoFactor(tx: Tx, account: AccountRow, removing: "totp" | "passkey"): Promise<boolean> {
-    if (!secondFactorRequired(account)) return false;
-    // The lock first, then the count in a statement of its own: it sees what a removal before it committed.
+    // The lock first, for every role (the order sign-ins take), then the role and the count in a statement of their
+    // own: they see a promotion or a removal that committed before.
     await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
-    const [r] = await tx<{ totp: boolean; passkeys: number }[]>`
-      SELECT totp_secret_enc IS NOT NULL AS totp,
+    const [r] = await tx<{ role: Role; totp: boolean; passkeys: number }[]>`
+      SELECT u.role, totp_secret_enc IS NOT NULL AS totp,
         (SELECT count(*)::int FROM console_passkeys p WHERE p.user_id = u.id AND p.rp_id = ${this.passkeys.rpID}) AS passkeys
       FROM console_users u WHERE u.id = ${account.id}`;
-    const left = (r!.totp ? 1 : 0) + r!.passkeys - 1;
-    return left < 1 && (removing === "totp" ? r!.totp : r!.passkeys > 0);
+    if (!r || !secondFactorRequired(r)) return false;
+    const left = (r.totp ? 1 : 0) + r.passkeys - 1;
+    return left < 1 && (removing === "totp" ? r.totp : r.passkeys > 0);
   }
 
   private lastFactor = () => conflictBecause("owners and admins keep at least one second factor: add another one first", "second_factor_required");
@@ -509,6 +525,7 @@ export class SecondFactors {
     const step = await this.s.sql.begin(async (tx) => {
       if (!(await this.takePending(tx, token, "setup"))) throw pendingExpired();
       if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
+      await this.endSetups(tx, account.id);
       await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
       const recoveryCodes = await replaceRecoveryCodes(tx, this.keys, account.id);
       await this.signIns.audit(tx, account, "auth.second-factor-added", { kind: "passkey", name }, meta);
@@ -542,6 +559,11 @@ export class SecondFactors {
     const credential = c ? await this.passkeys.verifyRegistration(response, c.challenge) : null;
     if (!credential) throw conflictBecause("the passkey could not be checked: start adding it again", "passkey_invalid");
     const out = await this.s.sql.begin(async (tx) => {
+      // The person's row first (as a reset takes it), then the session the challenge came from: a reset or a sign-out
+      // since the challenge was taken ended it, and the passkey is not stored.
+      await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
+      const [live] = await tx`SELECT 1 FROM console_sessions WHERE token_hash = ${sha256(currentToken!)} AND user_id = ${account.id} AND expires_at > now()`;
+      if (!live) throw conflictBecause("sign in to the console to add a passkey", "no_session");
       if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
       await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
       await this.endOtherSessions(tx, account.id, currentToken);
@@ -567,6 +589,8 @@ export class SecondFactors {
     if (counts && (await this.wouldLeaveNoFactor(this.s.sql, account, "passkey"))) throw this.lastFactor();
     await this.stepUp(account, input, "passkey.remove", meta);
     await this.s.sql.begin(async (tx) => {
+      // The person's row first, for every role and passkey: the order a passkey sign-in takes (no deadlock).
+      await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
       if (counts && (await this.wouldLeaveNoFactor(tx, account, "passkey"))) throw this.lastFactor();
       await tx`DELETE FROM console_passkeys WHERE id = ${id} AND user_id = ${account.id}`;
       await this.endOtherSessions(tx, account.id, currentToken);

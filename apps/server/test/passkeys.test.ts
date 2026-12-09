@@ -111,6 +111,17 @@ describe.skipIf(!DB)("passkeys (postgres)", () => {
     expect((await t.sql<{ counter: string }[]>`SELECT counter FROM console_passkeys WHERE user_id = ${u.id}`)[0]!.counter).toBe(String(u.key.counter));
   });
 
+  it("ends the other setup sign-ins when a passkey is set up", async () => {
+    const u = await person("admin");
+    const [a, b] = [await signIn(u.email), await signIn(u.email)];
+    expect([a.next, b.next]).toEqual(["setup", "setup"]);
+    const options = (await post("/auth/setup/passkey/options", { pending: a.pending })).body;
+    const done = await post("/auth/setup/passkey", { pending: a.pending, response: new SoftAuthenticator(RP, ORIGIN).register(options), name: "Laptop" });
+    expect(done.status, JSON.stringify(done.body?.error)).toBe(200);
+    const [left] = await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_pending_sign_ins WHERE user_id = ${u.id} AND purpose = 'setup'`;
+    expect(left!.n).toBe(0);
+  });
+
   it("refuses an answer from another origin or for another relying party", async () => {
     const u = await withPasskey();
     for (const wrong of [{ origin: "https://evil.example" }, { origin: "https://console.example.com.evil.example" }, { rpId: "evil.example" }]) {
@@ -325,6 +336,55 @@ describe.skipIf(!DB)("passkeys (postgres)", () => {
       expect((await post("/auth/passkey", { pending: c.pending, response: key.assert(c.options) })).body.next).toBe("done");
       expect((await t.call(token, "DELETE", `/me/passkeys/${sec.passkeys[0].id}`, { current: PW })).status).toBe(204);
       expect((await signIn(u.email)).next).toBe("done");
+    });
+
+    it("does not store a passkey whose session a reset ended while its answer was being checked", async () => {
+      const u = await person("editor");
+      const token = (await signIn(u.email)).token as string;
+      const options = (await t.call(token, "POST", "/me/passkeys/options", { current: PW })).body;
+      const key = new SoftAuthenticator(RP, ORIGIN);
+      // A reset of the person's factors takes their row, then ends their sessions and passkeys: here it holds the row
+      // while the answer takes its challenge, and ends them once the answer waits for the row.
+      let locked!: () => void;
+      const isLocked = new Promise<void>((r) => (locked = r));
+      let go!: () => void;
+      const going = new Promise<void>((r) => (go = r));
+      const reset = t.sql.begin(async (tx) => {
+        await tx`SELECT 1 FROM console_users WHERE id = ${u.id} FOR NO KEY UPDATE`;
+        locked();
+        await going;
+        await tx`DELETE FROM console_sessions WHERE user_id = ${u.id}`;
+        await tx`DELETE FROM console_passkeys WHERE user_id = ${u.id}`;
+      });
+      await isLocked;
+      const added = t.call(token, "POST", "/me/passkeys", { response: key.register(options), name: "Phone" });
+      try {
+        await lockWaiters(t.sql, 1);
+      } finally {
+        go();
+        await Promise.allSettled([reset, added]);
+      }
+      const r = await added;
+      expect(r.status, r.body?.error?.details?.reason).toBe(409);
+      expect(r.body.error.details.reason).toBe("no_session");
+      const [n] = await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_passkeys WHERE user_id = ${u.id}`;
+      expect(n!.n).toBe(0);
+    });
+
+    it("takes the person's row before removing any passkey, an editor's too", async () => {
+      const u = await person("editor");
+      const token = (await signIn(u.email)).token as string;
+      await addKey(token, "Here");
+      await addKey(token, "There");
+      // A passkey of another host is no factor here, and an editor has no last-factor rule: the row is taken anyway.
+      await t.sql`UPDATE console_passkeys SET rp_id = 'staging.example.com' WHERE user_id = ${u.id} AND name = 'There'`;
+      const keys = await t.sql<{ id: string; name: string }[]>`SELECT id, name FROM console_passkeys WHERE user_id = ${u.id} ORDER BY name`;
+      for (const k of keys) {
+        const [r] = await whileHeld((tx) => tx`SELECT 1 FROM console_users WHERE id = ${u.id} FOR UPDATE`, 1, () => [
+          t.call(token, "DELETE", `/me/passkeys/${k.id}`, { current: PW }) as Promise<{ status: number }>,
+        ]);
+        expect(r!.status, k.name).toBe(204);
+      }
     });
 
     it("ties My account's challenge to the session that asked, for 5 minutes", async () => {
