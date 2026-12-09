@@ -80,6 +80,29 @@ describe("addresses in the audit log", () => {
     expect(redactAddresses("step 1https://user:mkdigit@host.example.org/")).toBe("step 1https://host.example.org/");
     const word = "x".repeat(40);
     expect(redactAddresses(`${word}https://user:mklong@host.example.org/`)).toBe(`${word}https://host.example.org/`);
+    expect(redactAddresses(`see ${word}https://user:mkword@host.example.org/ end`)).toBe(`see ${word}https://host.example.org/ end`);
+  });
+
+  it("redacts an address in another's host part or in a parameter name", () => {
+    // A scheme pasted twice, lists of addresses, and those nested; an address behind a proxy's "?".
+    expect(redactAddresses("https://https://user:mkdbl@b.example.org/x")).toBe("https://https://b.example.org/x");
+    expect(redactAddresses("https://a.example.org,https://user:mkcomma@b.example.org/")).toBe("https://a.example.org,https://b.example.org/");
+    expect(redactAddresses("https://a.example.org;https://user:mksemi@b.example.org/")).toBe("https://a.example.org;https://b.example.org/");
+    expect(redactAddresses("https://https://https://user:mkdeep3@c.example.org/x")).toBe("https://https://https://c.example.org/x");
+    const hops = "/https://h.example.org".repeat(3);
+    expect(redactAddresses(`https://a.example.org${hops},https://user:mkdeep4@x.example.org/`)).toBe(`https://a.example.org${hops},https://x.example.org/`);
+    expect(redactAddresses(`https://a.example.org${hops}/https://h.example.org,https://user:mkdeep5@x.example.org/`)).toBe(
+      `https://a.example.org${hops}/https://[redacted]`,
+    );
+    expect(redactAddresses("https://a.example.org,https://b.example.org/p/https://user:mkmix@c.example.org/")).toBe(
+      "https://a.example.org,https://b.example.org/p/https://c.example.org/",
+    );
+    expect(redactAddresses("https://corsproxy.example.org/?https://user:mkcors@internal.example.org/x?y=1")).toBe("https://corsproxy.example.org/?[redacted]");
+  });
+
+  it("keeps only text Postgres can store, in values and in names", () => {
+    // jsonb refuses an unpaired surrogate and a NUL: each becomes U+FFFD.
+    expect(redactForAudit({ "k\udc00": "a\ud800b", n: "a\u0000b", ok: "😀" })).toEqual({ "k\ufffd": "a\ufffdb", n: "a\ufffdb", ok: "😀" });
   });
 
   it("never cuts a character in half", () => {
@@ -249,12 +272,59 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
     for (const kind of Object.keys(kinds)) expect(stored).not.toContain(`mk${kind}`);
   }, 60_000);
 
+  it("keeps no user-info of a webhook address with its scheme pasted twice", async () => {
+    const hook = await admin("POST", "/webhooks", { url: "https://https://user:mkdbl@b.example.org/x", events: ["handoff.requested"] }, 201);
+    const rows = await sql<{ changes: { url: string } }[]>`SELECT changes FROM audit_log WHERE action = 'webhooks.create' AND target_id = ${hook.webhook!.id}`;
+    expect(rows.map((r) => r.changes.url)).toEqual(["https://https://b.example.org/x"]);
+  });
+
   it("records a change whose body holds a long text of emoji", async () => {
     // Unknown fields are dropped before the route but recorded; cut in half, an emoji left the change unrecorded.
     const hook = await admin("POST", "/webhooks", { url: "https://hooks.example.com/emoji", events: ["handoff.requested"], note: `a${"😀".repeat(300)}` }, 201);
     const rows = await sql<{ changes: { note: string } }[]>`SELECT changes FROM audit_log WHERE action = 'webhooks.create' AND target_id = ${hook.webhook!.id}`;
     expect(rows).toHaveLength(1);
     expect(rows[0]!.changes.note).toBe(`a${"😀".repeat(249)}… (601 chars)`);
+  });
+
+  it("records a change on a route without a body schema whatever text the body holds", async () => {
+    // Such routes ignore the body but the audit log keeps it; jsonb refuses an unpaired surrogate and a NUL.
+    const send = async (method: string, path: string, body: unknown) => {
+      const r = await app.request(`/v1/admin${path}`, {
+        method,
+        headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return r.status;
+    };
+    const rowsOf = (id: string) =>
+      sql<{ action: string; changes: unknown }[]>`SELECT action, changes FROM audit_log WHERE target_id = ${id} AND action <> 'webhooks.create' ORDER BY id`;
+    const hook = (await admin("POST", "/webhooks", { url: "https://hooks.example.com/rotate", events: ["handoff.requested"] }, 201)).webhook!.id;
+    expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { x: "a\ud800b" })).toBe(200);
+    expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { x: "a\u0000b" })).toBe(200);
+    expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { "k\udc00": 1 })).toBe(200);
+    expect(await send("DELETE", `/webhooks/${hook}`, { why: "\u0000" })).toBe(204);
+    expect(await rowsOf(hook)).toEqual([
+      { action: "webhooks.rotate-secret", changes: { x: "a\ufffdb" } },
+      { action: "webhooks.rotate-secret", changes: { x: "a\ufffdb" } },
+      { action: "webhooks.rotate-secret", changes: { "k\ufffd": 1 } },
+      { action: "webhooks.delete", changes: { why: "\ufffd" } },
+    ]);
+
+    // Whatever else Postgres refuses in a body: the entry is written without it.
+    await sql.unsafe(`
+      CREATE FUNCTION refuse_marked_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.changes ? 'refuse' THEN RAISE EXCEPTION 'refused' USING ERRCODE = '22P05'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER refuse_marked_changes BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION refuse_marked_changes();`);
+    try {
+      const other = (await admin("POST", "/webhooks", { url: "https://hooks.example.com/refused", events: ["handoff.requested"] }, 201)).webhook!.id;
+      expect(await send("POST", `/webhooks/${other}/rotate-secret`, { refuse: 1 })).toBe(200);
+      expect(await rowsOf(other)).toEqual([{ action: "webhooks.rotate-secret", changes: { unrecordable: true } }]);
+    } finally {
+      await sql.unsafe("DROP TRIGGER refuse_marked_changes ON audit_log; DROP FUNCTION refuse_marked_changes();");
+    }
   });
 
   it("redacts the platform operator's changes to a tenant", async () => {
