@@ -92,27 +92,28 @@ Total: 2,703 edits in 222 files and one move. On main af54d15 the current rules 
 
 Each alias is removed in 1.0.48 at the earliest, once every known install runs 1.0.45 or later. Every code line of an alias carries the comment `alias until 1.0.48`. The database-name lines carry `before 1.0.45`.
 
-| # | Old name, still read | New name | Keep entry | What installed thing reads it | Tested in |
-|---|---|---|---|---|---|
-| 1 | `--ea-*` tokens on the host element; `--ea-brand` on the page | `--ga-*` | alias-tokens | Sites' stylesheets set them. `withOldTokens` in `setStyle` rewrites each `var(--ga-x, …)` to `var(--ga-x, var(--ea-x, …))`, so the new name wins | widget wireNames; e2e legacy-embed (`--ea-accent`) |
-| 2 | Classes `ea-*` in the shadow root | `ga-*` | none: **no alias** | Never a documented interface, and the widget has no `part` attribute. A class alias would double about 150 classes on every element. The CHANGELOG tells sites to switch | widget wireNames checks the `ga-*` classes |
-| 3 | Host attributes `data-embed-assistant`, `data-ea-*` | `data-m-ai-a`, `data-ga-*` | alias-host-attributes | Sites' CSS selects `[data-embed-assistant]` and `[data-ea-scheme=dark]`…; the host carries both names | widget wireNames; e2e legacy-embed |
-| 4 | `window.EmbedAssistant`, `EmbedAssistantConfig`, the queue; types `EmbedAssistantApi`, `EmbedAssistantConfig` | `window.MAiA`, `MAiAConfig`, `MAiAApi` | alias-page-api | Sites' snippets and code. The two globals are the same object, the new config is read first, both queues run, and the declarations keep the old types as aliases | widget wireNames; e2e legacy-embed (both snippets) |
-| 5 | Event `embed-assistant:loaded` | `m-ai-a:loaded` | alias-loaded-event | Sites wait for it before calling the API; both events fire | widget wireNames; e2e legacy-embed |
-| 6a | Widget storage under `embed-assistant:` | `m-ai-a:` | alias-widget-storage | Visitors' browsers: conversation, handoff, notices, privacy acknowledgement, teaser. Moved once at load, and a value under the new key wins | widget wireNames; e2e legacy-embed (after a reload) |
-| 6b | Console storage `embed-assistant-admin-*` | `m-ai-a-admin-*` | alias-console-storage | Operators' browsers: sign-in, language, theme, brand cache, inbox state. Moved once before the page paints | server wireNames (literal) |
-| 7 | Key prefixes `ea_admin_`, `ea_mcp_`, `ea_cs_` | `ga_…` | alias-key-prefixes | Keys in scripts and MCP clients, and open console sessions. The database stores the hash of the whole key, so only the prefix check needed the alias. Logs mask both shapes | server wireNames; sso.test.ts |
-| 8 | Session token issuer `embed-assistant`, audience `embed-assistant:chat` | `m-ai-a`, `m-ai-a:chat` | alias-session-token | Open chats hold tokens for up to `SESSION_TTL_SECONDS` (12 h). See *Decisions* | server wireNames |
-| 9 | Action headers `ea-signature`, `ea-user-*`, `ea-conversation-id` | `ga-…` | alias-action-headers | Sites' backends check them. Each is sent under both names with the same value; the signed string holds no name | server wireNames |
-| 10 | Cookie `ea_oidc` | `ga_oidc` | alias-state-cookie | A console sign-in started before the upgrade (10 min). The callback reads and clears both | sso.test.ts |
-| 11 | Channels `ea_run_events`, `ea_conversation_events`; lock keys `embed-assistant:<task>`, `embed-assistant:digests` | `ga_…`, `m-ai-a:…` | alias-channels-locks | 1.0.44 instances on the same database during a rolling update: LISTEN and NOTIFY on both channels (the copy on the old channel is marked `n:1` so new instances ignore it), and periodic tasks take both locks | streaming.test.ts; locks.test.ts |
-| 12 | Database `embed_assistant` | `m_ai_a` for new installs | alias-database-name | Existing installs keep their database. See *Decisions* | startup.test.ts |
-| 13 | `EMBED_ASSISTANT_VERSION` | `M_AI_A_VERSION` | added with chore/rename-ga-deploy | Installed `.env` files written by `install.sh` | that branch's guards |
-| 14 | Metrics `ea_*` | `ga_*` | alias-metrics | Dashboards and alerts. See *Decisions* | api.test.ts |
-| 15 | Crawler name `embed-assistant` in robots.txt groups and `<meta name>`; the old name in the User-Agent | `m-ai-a` | alias-crawler-name | Sites' robots.txt, meta tags and firewall rules. See *Decisions* | server wireNames |
-| 16a | `/widget/embed-assistant.d.ts` | `/widget/m-ai-a.d.ts` | alias-types-file | TypeScript sites that download the declarations; same body | smoke.test.ts; widget wireNames |
-| 16b | `ea_widget()` | `ga_widget()` | alias-php-helper | PHP pages that call the copied helper: a one-line wrapper in `m_ai_a.php` | server wireNames (literal); `php -l` |
-| | Tests and doc notes of these aliases | | alias-tests, alias-docs | They name the old names on purpose and go with the aliases | |
+| # | Old name, still read | New name | Keep entry | What installed thing reads it | Tested in | Removed in |
+|---|---|---|---|---|---|---|
+| 1 | `--ea-*` tokens on the host element; `--ea-brand` on the page | `--ga-*` | alias-tokens | Sites' stylesheets set them. `withOldTokens` in `setStyle` rewrites each `var(--ga-x, …)` to `var(--ga-x, var(--ea-x, …))`, so the new name wins | widget wireNames; e2e legacy-embed (`--ea-accent`) | 1.0.48 |
+| 2 | Classes `ea-*` in the shadow root | `ga-*` | none: **no alias** | Never a documented interface, and the widget has no `part` attribute. A class alias would double about 150 classes on every element. The CHANGELOG tells sites to switch | widget wireNames checks the `ga-*` classes | no alias |
+| 3 | Host attributes `data-embed-assistant`, `data-ea-*` | `data-m-ai-a`, `data-ga-*` | alias-host-attributes | Sites' CSS selects `[data-embed-assistant]` and `[data-ea-scheme=dark]`…; the host carries both names | widget wireNames; e2e legacy-embed | 1.0.48 |
+| 4 | `window.EmbedAssistant`, `EmbedAssistantConfig`, the queue; types `EmbedAssistantApi`, `EmbedAssistantConfig` | `window.MAiA`, `MAiAConfig`, `MAiAApi` | alias-page-api | Sites' snippets and code. The two globals are the same object, the new config is read first, both queues run, and the declarations keep the old types as aliases | widget wireNames; e2e legacy-embed (both snippets) | 1.0.48 |
+| 5 | Event `embed-assistant:loaded` | `m-ai-a:loaded` | alias-loaded-event | Sites wait for it before calling the API; both events fire | widget wireNames; e2e legacy-embed | 1.0.48 |
+| 6a | Widget storage under `embed-assistant:` | `m-ai-a:` | alias-widget-storage | Visitors' browsers: conversation, handoff, notices, privacy acknowledgement, teaser. Moved once at load, and a value under the new key wins | widget wireNames; e2e legacy-embed (after a reload) | 1.0.48 |
+| 6b | Console storage `embed-assistant-admin-*` | `m-ai-a-admin-*` | alias-console-storage | Operators' browsers: sign-in, language, theme, brand cache, inbox state. Moved once before the page paints | server wireNames (literal) | 1.0.48 |
+| 7 | Key prefixes `ea_admin_`, `ea_mcp_`, `ea_cs_` | `ga_…` | alias-key-prefixes | Keys in scripts and MCP clients, and open console sessions. The database stores the hash of the whole key, so only the prefix check needed the alias. Logs mask both shapes | server wireNames; sso.test.ts | 1.0.48 |
+| 8 | Session token issuer `embed-assistant`, audience `embed-assistant:chat` | `m-ai-a`, `m-ai-a:chat` | alias-session-token | Open chats hold tokens for up to `SESSION_TTL_SECONDS` (12 h). See *Decisions* | server wireNames | 1.0.48 |
+| 9 | Action headers `ea-signature`, `ea-user-*`, `ea-conversation-id` | `ga-…` | alias-action-headers | Sites' backends check them. Each is sent under both names with the same value; the signed string holds no name | server wireNames | 1.0.48 |
+| 10 | Cookie `ea_oidc` | `ga_oidc` | alias-state-cookie | A console sign-in started before the upgrade (10 min). The callback reads and clears both | sso.test.ts | 1.0.48 |
+| 11 | Channels `ea_run_events`, `ea_conversation_events`; lock keys `embed-assistant:<task>`, `embed-assistant:digests` | `ga_…`, `m-ai-a:…` | alias-channels-locks | 1.0.44 instances on the same database during a rolling update: LISTEN and NOTIFY on both channels (the copy on the old channel is marked `n:1` so new instances ignore it), and periodic tasks take both locks | streaming.test.ts; locks.test.ts | 1.0.48 |
+| 12 | Database `embed_assistant` | `m_ai_a` for new installs | alias-database-name | Existing installs keep their database. See *Decisions* | startup.test.ts | 1.0.48 (the start-up hint; existing installs keep the database) |
+| 13 | `EMBED_ASSISTANT_VERSION` | `M_AI_A_VERSION` | added with chore/rename-ga-deploy | Installed `.env` files written by `install.sh` | that branch's guards | 1.0.48 |
+| 14 | Metrics `ea_*` | `ga_*` | alias-metrics | Dashboards and alerts. See *Decisions* | api.test.ts | 1.0.48 |
+| 15a | Crawler name `embed-assistant` in robots.txt groups and `<meta name>` | `m-ai-a` | alias-crawler-name | Sites' robots.txt and meta tags. See *Decisions* | server wireNames | 1.0.48 |
+| 15b | `embed-assistant-ingest` in the crawler's default User-Agent (`FETCH_USER_AGENT`, `safeFetch.ts`): `m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)` | `m-ai-a-ingest` | alias-crawler-name | Sites' firewall rules that allow or block the crawler by name. See *Decisions* | server wireNames | 1.0.48 |
+| 16a | `/widget/embed-assistant.d.ts` | `/widget/m-ai-a.d.ts` | alias-types-file | TypeScript sites that download the declarations; same body | smoke.test.ts; widget wireNames | 1.0.48 |
+| 16b | `ea_widget()` | `ga_widget()` | alias-php-helper | PHP pages that call the copied helper: a one-line wrapper in `m_ai_a.php` | server wireNames (literal); `php -l` | 1.0.48 |
+| | Tests and doc notes of these aliases | | alias-tests, alias-docs | They name the old names on purpose and go with the aliases | | with the aliases |
 
 The aliases of the deploy files (alias 13, the image, the Helm chart, the secret salt, installed paths) come with chore/rename-ga-deploy. They get rows here when it is merged.
 
@@ -134,6 +135,7 @@ The aliases of the deploy files (alias 13, the image, the Helm chart, the secret
 
 | Old name | Why no alias |
 |---|---|
+| User-Agents of action calls, webhooks, single sign-on and MCP (`embed-assistant-action/1.0`, `-webhooks/1.0`, `-sso/1.0`, `-mcp/<version>`, now `m-ai-a-*`) | They reach systems the operator configures (action backends, webhook receivers, the identity provider, MCP servers), whose allow rules can name the new User-Agents before the upgrade; the CHANGELOG says so. Only the crawler's User-Agent keeps the old name (15b): it reads other people's sites |
 | Span attributes `embed_assistant.*`, tracer, default `service.name`, log `service` | An alias would double every span attribute. Operators can keep the old service with `OTEL_SERVICE_NAME`; the CHANGELOG says so |
 | MCP client and server name, MCP title | Peers find servers by the name in their own configuration; these names are informational |
 | `__embedAssistantMount` | The loader names the chat file it was built with (`assistant.<hash>.js`), so the two always come from one build |
