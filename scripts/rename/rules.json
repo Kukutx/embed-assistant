@@ -108,6 +108,14 @@
       "examples": ["OLD_STATE_COOKIE = \"ea_oidc\""],
       "ref": "alias 10, removed in 1.0.48 at the earliest",
       "why": "A console single sign-on started before the upgrade (cookie ea_oidc, valid 10 minutes) finishes after it: the callback reads and clears the old cookie too. New sign-ins set ga_oidc."
+    },
+    {
+      "id": "alias-channels-locks",
+      "pattern": "OLD_CHANNEL = \"ea_run_events\"|OLD_CONV_CHANNEL = \"ea_conversation_events\"|`embed-assistant:\\$\\{task\\}`|'embed-assistant:digests'",
+      "files": ["apps/server/src/runs/events.ts", "apps/server/src/lib/maintenance.ts", "apps/server/src/insights/topics.ts"],
+      "examples": ["OLD_CHANNEL = \"ea_run_events\"", "`embed-assistant:${task}`", "'embed-assistant:digests'"],
+      "ref": "alias 11, removed in 1.0.48 at the earliest",
+      "why": "During a rolling update instances before 1.0.45 share the database with new ones: run and conversation notices go out and are heard on both channels (a run notice copied to the old channel is marked n:1 so new instances ignore the copy), and periodic tasks take both advisory locks, so no task runs twice."
     }
   ],
   "moves": [
