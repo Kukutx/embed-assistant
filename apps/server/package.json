@@ -1,6 +1,6 @@
 {
   "name": "@m-ai-a/server",
-  "version": "1.0.44",
+  "version": "1.0.45",
   "private": true,
   "description": "m-ai-a API server: sessions, conversations, streaming runs, knowledge, model routing.",
   "license": "Apache-2.0",
