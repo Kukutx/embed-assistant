@@ -782,6 +782,13 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     widget.rewritten = await newWidget(rewritten.id, "Office, rewritten");
     widget.guarded = await newWidget(guarded.id, "Guarded");
     const wx = await admin(appA, "POST", "/mcp-servers", { name: "wx", title: "Weather", url: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`, confirm: false }, 201);
+    // The model is offered a remote tool only once a person approves it as listed (1.0.45).
+    const person = await createUser(sqlA, tenantId, { email: "approver@pause.example", name: "Approver", role: "admin" });
+    const personToken = (await redeemLoginCode(sqlA, await createLoginCode(sqlA, person!.id), 1, { ip: null, userAgent: null }))!.token;
+    const approved = await json(call(appA, "POST", `/v1/admin/mcp-servers/${wx.id}/approve`, personToken, {
+      tools: (wx.tools as { name: string; digest: string }[]).map((t) => ({ name: t.name, digest: t.digest, confirm: true })),
+    }));
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
     const agent = await admin(appA, "POST", "/assistants", { name: "Agent", followUps: false, queryRewrite: false, mcpServerIds: [wx.id] }, 201);
     widget.agent = await newWidget(agent.id, "Agent");
   });
