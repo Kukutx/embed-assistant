@@ -376,6 +376,8 @@ function errorParts(err, form) {
     }
     return { text: [...new Set(fields.map((x) => x.text))].join("\n"), fields, technical: unknown.join("\n") || null };
   }
+  // Approving MCP tools (1.0.45): a person, not an admin key.
+  if (err.code === "forbidden" && d?.reason === "person_only") return { text: tx("Only a person signed in to the console can do this, not an admin key."), fields: [], technical: null };
   if (err.code === "forbidden" && d?.reason === "owner_only") {
     const text = d.action ? (OWNER_ONLY()[d.action] ?? tx("Only an Owner can do this.")) : OWNER_ONLY()["keys.admin"];
     return { text, fields: [], technical: null };

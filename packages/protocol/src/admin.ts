@@ -1910,15 +1910,126 @@ export const ActionTestResult = z.object({
 // MCP servers: remote Model Context Protocol servers whose tools assistants can use
 // ---------------------------------------------------------------------------
 
+/**
+ * The hints of an MCP tool's `annotations` that are kept (1.0.45); other keys are dropped. They come from the
+ * server and are not trusted: shown to people, never acted on.
+ */
+export const McpToolAnnotations = z.object({
+  title: z.string().optional(),
+  readOnlyHint: z.boolean().optional(),
+  destructiveHint: z.boolean().optional(),
+  idempotentHint: z.boolean().optional(),
+  openWorldHint: z.boolean().optional(),
+});
+export type McpToolAnnotations = z.infer<typeof McpToolAnnotations>;
+
+/** Whether a person approved a tool as the server lists it now (1.0.45). */
+export const McpToolApprovalState = z.enum(["approved", "new", "changed"]);
+
 /** A tool advertised by a remote MCP server (cached at the last refresh). */
 export const McpRemoteTool = z.object({
   name: z.string(),
   title: z.string().nullable(),
   description: z.string(),
   inputSchema: z.record(z.string(), z.unknown()),
+  /** The server marks it read-only (`readOnlyHint`). Not trusted (1.0.45): the tool still asks the visitor unless a person approved it to run without asking. */
   readOnly: z.boolean(),
+  /** The server's hints (1.0.45). Left out in a list cached before 1.0.45. */
+  annotations: McpToolAnnotations.optional(),
+  /**
+   * `sha256:<hex>` of the tool's definition: name, title, description, input schema and annotations (1.0.45;
+   * the format is in docs/mcp.md, "Tool digests"). Send it to approve the tool as shown.
+   */
+  digest: z.string().optional(),
+  /**
+   * In answers (1.0.45): `approved` as a person approved it; `new` never approved, and `changed` since its approval:
+   * both are off (the model does not see them) until a person approves them as listed now.
+   */
+  approval: McpToolApprovalState.optional(),
+  /**
+   * In answers, only for a tool in use (approved as listed now, allowed, the server enabled): whether each call asks
+   * the visitor first, that is both the server's `confirm` and the approval's (1.0.45).
+   */
+  confirm: z.boolean().optional(),
+  /**
+   * What the refresh noticed in the server's listing (1.0.45), left out when nothing: `hidden_characters`, invisible
+   * format characters (Unicode category Cf) were removed from its texts; `duplicate_name`, the server listed other
+   * tools with this name and only the first is kept; `schema_unchecked`, its input schema uses JSON Schema features
+   * this server cannot check, so arguments reach the server unchecked.
+   */
+  warnings: z.array(z.enum(["hidden_characters", "duplicate_name", "schema_unchecked"])).optional(),
 });
 export type McpRemoteTool = z.infer<typeof McpRemoteTool>;
+
+/** A tool as a person approved it: what the model sees (1.0.45). */
+export const McpApprovedTool = z.object({
+  name: z.string(),
+  title: z.string().nullable(),
+  description: z.string(),
+  inputSchema: z.record(z.string(), z.unknown()),
+  annotations: McpToolAnnotations,
+  /**
+   * The digest approved. null for a tool recorded at the upgrade to 1.0.45, or approved from a list cached before it:
+   * that one is compared by title, description, input schema and read-only hint.
+   */
+  digest: z.string().nullable(),
+  /** Ask the visitor before each call (when the server asks at all, `confirm`). Off only where a person chose so, such as a tool that only reads. */
+  confirm: z.boolean(),
+  approvedAt: Timestamp,
+  /** Who approved it; null when recorded at the upgrade to 1.0.45. */
+  approvedBy: z.string().nullable(),
+});
+export type McpApprovedTool = z.infer<typeof McpApprovedTool>;
+
+/** One tool of a server, as listed now and as approved (1.0.45). */
+export const McpToolStatus = z.object({
+  name: z.string(),
+  /** `removed`: approved, but the server no longer lists it (the model does not see it). */
+  state: z.enum(["approved", "new", "changed", "removed"]),
+  /** As the server listed it at the last refresh; null when it no longer lists it. */
+  current: McpRemoteTool.nullable(),
+  /** As approved; null until a person approves it. */
+  approved: McpApprovedTool.nullable(),
+  /** What differs between the two (for `changed`). */
+  changes: z.array(z.enum(["title", "description", "inputSchema", "annotations"])),
+  /** In the server's `allowedTools`, or the server has no such list. */
+  allowed: z.boolean(),
+  /** The model can use it now: approved as listed now (not changed), allowed, and the server enabled. */
+  inUse: z.boolean(),
+});
+export type McpToolStatus = z.infer<typeof McpToolStatus>;
+
+export const McpToolReview = z.object({
+  /** The caller may approve: a person signed in to the console with `config:write` (Owner, Admin). */
+  canApprove: z.boolean(),
+  /** Why not: `person_only` for an API key, `permission` for the role. null when the caller may. */
+  approveBlocked: z.enum(["person_only", "permission"]).nullable(),
+  /** The most tools one approval may name: approve more in several requests. */
+  maxPerApproval: z.number().int(),
+  tools: z.array(McpToolStatus),
+});
+export type McpToolReview = z.infer<typeof McpToolReview>;
+
+/** The most tools one approval may name. */
+export const MCP_APPROVE_MAX = 200;
+
+export const McpToolApprovalInput = z.object({
+  tools: z
+    .array(
+      z.object({
+        /** Exact tool name: an approval never covers another tool, one added later included. */
+        name: z.string().min(1).max(128),
+        /** The tool's `digest` as shown: when it changed since, nothing is approved (409, `reason: changed`). */
+        digest: z.string().min(1).max(100),
+        /** Ask the visitor before each call. Default on; off only for a tool a person judged safe to run unasked, such as one that only reads. */
+        confirm: z.boolean().default(true),
+      }),
+    )
+    .min(1)
+    .max(MCP_APPROVE_MAX)
+    .refine((t) => new Set(t.map((x) => x.name)).size === t.length, because("each tool once", "tools_repeated")),
+});
+export type McpToolApprovalInput = z.infer<typeof McpToolApprovalInput>;
 
 export const McpServer = z.object({
   id: Id,
@@ -1931,14 +2042,16 @@ export const McpServer = z.object({
   headerNames: z.array(z.string()),
   /** Saved under another SECRET_KEY, so they cannot be read: enter them again. Left out before 1.0.43. */
   headersUnreadable: z.boolean().optional(),
-  /** Ask the visitor before each call, except tools the server marks read-only. */
+  /** Ask the visitor before calls. Since 1.0.45 each approved tool has its own setting too (`McpApprovedTool.confirm`), and a call asks when both do. */
   confirm: z.boolean(),
   /** Only offer these tools to signed-in users. */
   requireUser: z.boolean(),
-  /** Tool names to expose; null = all. */
+  /** Tool names to expose; null = all. Since 1.0.45 a tool is exposed only once a person approves it, too. */
   allowedTools: z.array(z.string()).nullable(),
   enabled: z.boolean(),
   tools: z.array(McpRemoteTool),
+  /** Tools listed now and allowed that wait for a person's approval, new or changed (1.0.45). */
+  pendingTools: z.number().int().optional(),
   protocolVersion: z.string().nullable(),
   serverName: z.string().nullable(),
   lastError: z.string().nullable(),
