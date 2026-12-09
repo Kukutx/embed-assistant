@@ -322,7 +322,9 @@ test("a late 401 for a request sent before Sign in again keeps the new session",
   await expect(page.locator("dialog[open]")).toHaveCount(0);
 });
 
-test("the screens of a set-password link show the organization's name, not the product's", async ({ page, request }) => {
+// One sign-in for both checks: every password sign-in and code step of the run counts against the same per-address
+// limits (30 in 15 minutes, auth/limits.ts), which the phone project's sign-ins still need at the end.
+test("a set-password link shows the organization's name on each screen, and Sign out leaves no Signed in. in the status line", async ({ page, request }) => {
   const name = "Comune di Prova";
   expect((await admin(request, "PATCH", "/settings", { brand: { name } })).status()).toBe(200);
   try {
@@ -350,23 +352,19 @@ test("the screens of a set-password link show the organization's name, not the p
     await expect(page.getByRole("heading", { name: "Recovery codes" })).toBeVisible();
     await expect(brand).toContainText(name);
     await expect(brand).not.toContainText("m-ai-a");
+
+    // Continue signs in, and says so (screen readers read it)...
+    await page.locator(".recovery-codes input[type=checkbox]").check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(title(page)).toBeVisible();
+    const said = page.locator('[role="status"]', { hasText: "Signed in." });
+    await expect(said).toHaveCount(1);
+    await page.locator("summary.who").click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.locator(".login input[type=email]")).toBeVisible();
+    // ...which is gone from the sign-in page.
+    await expect(said).toHaveCount(0);
   } finally {
     await admin(request, "PATCH", "/settings", { brand: { name: null } });
   }
-});
-
-test("after Sign out, the sign-in page's status line does not say Signed in.", async ({ page, request, baseURL }) => {
-  const p = await withTotp(request, baseURL);
-  await passwordSignIn(page, p.email);
-  await page.locator('input[autocomplete="one-time-code"]').fill(p.fresh());
-  await page.locator(".login form button[type=submit]:visible").click();
-  await expect(title(page)).toBeVisible();
-  // Said once signed in (screen readers read it)...
-  const said = page.locator('[role="status"]', { hasText: "Signed in." });
-  await expect(said).toHaveCount(1);
-  await page.locator("summary.who").click();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator(".login input[type=email]")).toBeVisible();
-  // ...and gone from the sign-in page.
-  await expect(said).toHaveCount(0);
 });
