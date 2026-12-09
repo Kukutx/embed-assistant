@@ -35,9 +35,9 @@ export async function databaseTimeZone(sql: Sql, tz: string): Promise<boolean> {
   return (await databaseZones).has(tz.trim().toLowerCase());
 }
 
-/** Per-conversation outcome flags, with the same "resolved" rule as Insights. */
-const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date) => sql`
-  SELECT cv.id, cv.created_at, cv.handoff_at IS NOT NULL AS handed,
+/** Per-conversation outcome flags, with the same "resolved" rule as Insights (the usage export counts with it too). */
+export const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date) => sql`
+  SELECT cv.id, cv.created_at, cv.assistant_id, cv.widget_id, cv.handoff_at IS NOT NULL AS handed,
     EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
     EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
     coalesce((SELECT r.source_count = 0 AND r.guardrail IS NULL FROM runs r

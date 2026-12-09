@@ -195,7 +195,7 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
 .ga-launcher[hidden]{display:none}
 @media (forced-colors:active){.ga-launcher{border:2px solid ButtonText}}
 @media (prefers-reduced-motion:reduce){.ga-teaser{animation:none}.ga-launcher{transition:none}.ga-launcher:hover{transform:none}}
-@media print{:host,.ga-launcher,.ga-teaser,.ga-panel{display:none!important}}`,
+@media print{:host,.ga-launcher,.ga-teaser{display:none!important}}`,
     );
   };
   setLauncherStyle(options.position ?? "bottom-right");

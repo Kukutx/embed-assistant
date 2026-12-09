@@ -109,6 +109,7 @@ import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
 import { publicSuffixWildcard } from "../../auth/origin.js";
+import { hostingCountry } from "../../lib/vendor.js";
 
 /** Control characters no text file has (tabs and line breaks are fine): a binary file read as text. */
 const BINARY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -830,8 +831,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   // ---------------------------------------------------------- models and usage
-  route(app, { method: "get", path: "/v1/admin/models", tag: A, summary: "Model aliases and deployments", auth: "admin", response: { status: 200, schema: z.array(ModelAliasInfo) } },
-    (c) => c.json(s.models.forTenant(tid(c)).describe()));
+  route(app, {
+      method: "get", path: "/v1/admin/models", tag: A, summary: "Model aliases and deployments",
+      description: "`region` of each model and search model: the operator's setting, else the default for its address (a model on your network is where the installation runs: the vendor's hosting country).",
+      auth: "admin", response: { status: 200, schema: z.array(ModelAliasInfo) },
+    },
+    async (c) => c.json(s.models.forTenant(tid(c)).describe(await hostingCountry(sql))));
 
   route(app, { method: "get", path: "/v1/admin/usage", tag: A, summary: "Usage and quality summary", auth: "admin", query: UsageQuery, response: { status: 200, schema: UsageSummary } },
     async (c, { query }) => {

@@ -1,6 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, opener, present, technicalDetails, viewerZone } from "../lib/ui.js";
+import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, opener, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
+import { csvSeparator } from "./answers.js";
 import { fmtDay, pauseText } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
@@ -9,19 +10,24 @@ export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
   // The browser's IANA zone; the server refuses UTC offsets ("+02:00"), so anything else counts as UTC.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const load = (tz) =>
-    Promise.all([
+  // The zone the page counts days in (the last one loaded): the export uses it too.
+  let shownZone = "UTC";
+  const load = (tz) => {
+    shownZone = tz;
+    return Promise.all([
       api("GET", `/overview?days=${days}&tz=${encodeURIComponent(tz)}`),
       api("GET", `/usage?days=${days}`),
       api("GET", "/models"),
       // Older servers have no capacity report (404): the page works without it. Other errors are shown.
       api("GET", `/capacity?days=${days}&tz=${encodeURIComponent(tz)}`).catch((err) => (err.status === 404 ? null : { error: err })),
     ]);
+  };
   // A zone the server does not know (an alias, a newer one): days in UTC, as before.
   const unknownZone = (err) => err?.status === 400 && (err.details ?? []).some((d) => d.reason === "time_zone");
   const [ov, usage, models, cap] = zone && /^[A-Za-z]/.test(zone) && zone !== "UTC"
     ? await load(zone).catch((err) => (unknownZone(err) ? load("UTC") : Promise.reject(err)))
     : await load("UTC");
+  const exportFrom = { from: ov.current.from, tz: shownZone };
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
   // Widgets with a blocking readiness item open (none listed when it cannot be read).
   const notReady = allowed("config:read") ? await api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []) : [];
@@ -60,7 +66,12 @@ export async function overview(main) {
   const can = (perm) => allowed(perm);
   main.append(
     ...present(
-      h("div", { class: "row", style: "margin-bottom:12px" }, ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/overview?days=${d}`) }))),
+      h(
+        "div",
+        { class: "row", style: "margin-bottom:12px" },
+        ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/overview?days=${d}`) })),
+        exportButton(tx("Download the figures of these {0} days as a spreadsheet (CSV), one row per day: conversations, questions, tokens and estimated cost.", days), () => ({ ...exportFrom, bucket: "day", by: "organisation" })),
+      ),
       setup,
       h(
         "div",
@@ -91,9 +102,24 @@ export async function overview(main) {
       ),
       h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days, notReady)),
       cap?.error ? healthError(cap.error) : cap ? healthSection(cap, days) : null,
-      usageDetails(usage, models, days),
+      usageDetails(usage, models, days, exportFrom),
     ),
   );
+}
+
+/** The usage export (GET /usage/export) as a CSV download, in the separator spreadsheets expect in the console's language. */
+function exportButton(title, query) {
+  return h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Export"),
+    title,
+    onclick: (e) =>
+      busy(e.currentTarget, () => {
+        const q = new URLSearchParams({ format: "csv", ...(csvSeparator() === ";" ? { separator: "semicolon" } : {}), ...query() });
+        return downloadFile(`/usage/export?${q}`, "usage.csv").catch(showError);
+      }),
+  });
 }
 
 /** Conversations per day; hover or focus a day for its resolved and handed-off counts. */
@@ -584,14 +610,31 @@ function healthDetails(cap) {
   );
 }
 
-/** Technical numbers, folded away: tokens, speed and which models answer. */
-function usageDetails(usage, models, days) {
+/** Technical numbers, folded away: tokens, speed and which models answer, and the usage export with its choices. */
+function usageDetails(usage, models, days, exportFrom) {
   const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", text: String(v) }), h("div", { class: "k", text: k }));
+  const bucket = h(
+    "select",
+    { name: "bucket", "aria-label": tx("One row per") },
+    [["hour", tx("One row per hour")], ["day", tx("One row per day")], ["month", tx("One row per month")]].map(([v, t]) => h("option", { value: v, text: t, selected: v === "day" })),
+  );
+  const by = h(
+    "select",
+    { name: "by", "aria-label": tx("Split by") },
+    [["organisation", tx("For the whole organization")], ["assistant", tx("Per assistant")], ["widget", tx("Per widget")], ["connection", tx("Per AI model")]].map(([v, t]) => h("option", { value: v, text: t })),
+  );
   return h(
     "details",
     { class: "card fold" },
     h("summary", {}, h("h2", { text: tx("Usage and performance") })),
     h("p", { class: "muted small", text: tx("Last {0} days", days) }),
+    h(
+      "div",
+      { class: "row toolbar" },
+      bucket,
+      by,
+      exportButton(tx("Download the figures of these {0} days as a spreadsheet (CSV): conversations, questions, tokens and estimated cost.", days), () => ({ ...exportFrom, bucket: bucket.value, by: by.value })),
+    ),
     h(
       "div",
       { class: "grid" },

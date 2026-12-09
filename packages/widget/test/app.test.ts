@@ -311,6 +311,242 @@ describe("focus", () => {
     expect(w.$(".ga-msg")).toBeNull();
     expect(w.root.activeElement).toBe(close);
   });
+
+  /** A question whose answer streams until the test ends it: `push` writes the next event. */
+  function streaming(route?: Route) {
+    const s: { push?: (type: string, data: Json) => void; end?: () => void } = {};
+    const w = mount(undefined, {}, (path, method, body, init) => {
+      if (path !== "/v1/runs/run_1/events") return route?.(path, method, body, init);
+      let seq = 0;
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => {
+          s.push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}\n\n`));
+          s.end = () => c.close();
+        },
+      });
+      return { ok: true, status: 200, headers: new Headers(), body: stream } as unknown as Response;
+    });
+    return { w, s };
+  }
+
+  it("Stop keeps the focus: the button, now Send with nothing to send, stays focusable until the focus moves on (W04)", async () => {
+    // The server stops the run: the stream ends with run.cancelled.
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    s.push!("message.delta", { messageId: "msg_a", text: "L'anagrafe " });
+    const send = w.$<HTMLButtonElement>(".ga-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click(); // Enter or Space on the button
+    await until(() => w.sent.some((r) => r.path === "/v1/runs/run_1/cancel"));
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // A disabled button would drop the focus to the page (browsers do; happy-dom keeps it, so this checks the state).
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+    const runs = w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs").length;
+    send.click(); // nothing to send
+    await tick();
+    expect(w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs")).toHaveLength(runs);
+    // Typing makes it Send again; leaving it with nothing typed disables it as before.
+    w.$<HTMLTextAreaElement>(".ga-input")!.focus();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
+  it("a switch to another window and back keeps Stop's fix: the button stays focusable (W04)", async () => {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ga-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // What a browser does when its window loses the focus: a blur on the focused element, which stays the active one.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    send.dispatchEvent(new FocusEvent("blur"));
+    hasFocus.mockRestore();
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+    // Back in the window, the focus moves on in the page: disabled as before.
+    w.$<HTMLTextAreaElement>(".ga-input")!.focus();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
+  it("a focus move in the page while another window is active still turns the button off (W04)", async () => {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ga-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // The page moves the focus while the window is in the background: the button no longer has it.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    w.$<HTMLTextAreaElement>(".ga-input")!.focus();
+    hasFocus.mockRestore();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
+  it("a press on the unavailable Send does nothing, not even stop a dictation (W04)", async () => {
+    const stopped = vi.fn();
+    class Recognition {
+      lang = "";
+      interimResults = false;
+      continuous = false;
+      onresult = null;
+      onend = null;
+      onerror = null;
+      start() {}
+      stop() {
+        stopped();
+      }
+      abort() {}
+    }
+    const win = window as unknown as { SpeechRecognition?: unknown };
+    win.SpeechRecognition = Recognition;
+    try {
+      const { w, s } = streaming((path) =>
+        path.endsWith("/config")
+          ? json({ ...config(), features: { feedback: true, sources: true, history: true, voice: true } })
+          : path === "/v1/runs/run_1/cancel"
+            ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({}))
+            : undefined,
+      );
+      w.handle.open();
+      await until(() => w.$(".ga-suggestion"));
+      w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+      await until(() => s.push);
+      s.push!("message.started", { messageId: "msg_a" });
+      const send = w.$<HTMLButtonElement>(".ga-send")!;
+      await until(() => send.getAttribute("aria-label") === IT.stop);
+      send.focus();
+      send.click();
+      await until(() => send.getAttribute("aria-label") === IT.send);
+      // Dictation started with a click that leaves the focus where it is (Safari does not focus a clicked button).
+      const mic = w.$<HTMLButtonElement>(".ga-mic")!;
+      expect(mic.hidden).toBe(false);
+      mic.click();
+      expect(mic.getAttribute("aria-pressed")).toBe("true");
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      send.click();
+      expect(stopped).not.toHaveBeenCalled();
+      expect(mic.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      delete win.SpeechRecognition;
+    }
+  });
+
+  it("an answer that ends while the focus is on Stop leaves the focus there (W04)", async () => {
+    const { w, s } = streaming();
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ga-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "Dalle 9.", citations: [], status: "complete", feedback: null, createdAt: OLD };
+    s.push!("message.completed", { message });
+    s.push!("run.completed", { usage: null });
+    s.end!();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+  });
+
+  /** A step that asks the visitor's approval, on screen. */
+  async function approval() {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/tool-results" ? json(undefined, 204) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    s.push!("tool.input_required", { callId: "c1", name: "send_mail", title: "Invia la richiesta", kind: "confirmation", input: { to: "a@example.org" }, timeoutMs: 60000 });
+    await until(() => w.$(".ga-confirm"));
+    const [allow, deny] = w.$$(".ga-confirm .ga-btn") as HTMLButtonElement[];
+    return { w, allow: allow!, deny: deny! };
+  }
+  const decided = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/runs/run_1/tool-results").map((r) => r.body);
+
+  for (const [name, which, approved] of [["Allow", "allow", true], ["Don't allow", "deny", false]] as const) {
+    it(`${name} from the keyboard: the card goes away and the focus moves on to the input box, the page not scrolled`, async () => {
+      const a = await approval();
+      const button = a[which];
+      // An inline chat taller than the window would scroll the page to the box, away from the answer.
+      const focus = vi.spyOn(a.w.$<HTMLTextAreaElement>(".ga-input")!, "focus");
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      button.click();
+      await until(() => !a.w.$(".ga-confirm"));
+      expect(decided(a.w)).toEqual([{ callId: "c1", approved }]);
+      expect(a.w.root.activeElement).toBe(a.w.$(".ga-input"));
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    });
+  }
+
+  it("Allow after a tap: the focus moves to the answer, not to the input box (no phone keyboard over it), the page not scrolled", async () => {
+    const { w, allow } = await approval();
+    const answer = allow.closest<HTMLElement>(".ga-msg-assistant")!;
+    const focus = vi.spyOn(answer, "focus");
+    allow.focus();
+    allow.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    allow.click();
+    await until(() => !w.$(".ga-confirm"));
+    expect(decided(w)).toEqual([{ callId: "c1", approved: true }]);
+    expect(w.root.activeElement).toBe(answer);
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    // Focusable only while it holds the focus.
+    w.$<HTMLTextAreaElement>(".ga-input")!.focus();
+    expect(answer.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("the button holds the close cross while the chat is open, its icon while closed (the loader ships no cross)", async () => {
+    const { CLOSE_ICON } = await import("../src/shared.js");
+    // The icon as the DOM writes it back.
+    const cross = Object.assign(document.createElement("template"), { innerHTML: CLOSE_ICON }).innerHTML;
+    const w = mount(undefined, {}, undefined, { withLauncher: true });
+    const launcher = w.$<HTMLButtonElement>(".ga-launcher")!;
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    expect([launcher.innerHTML, launcher.getAttribute("aria-expanded")]).toEqual([cross, "true"]);
+    w.handle.close();
+    expect(launcher.getAttribute("aria-expanded")).toBe("false");
+    expect(launcher.innerHTML).not.toBe(cross);
+    expect(launcher.querySelector(".ga-look-icon svg")).not.toBeNull();
+  });
+
+  it("Ask a question on Home moves the focus to the input box without scrolling the page", async () => {
+    const w = mount(undefined, {}, (path) => (path.endsWith("/config") ? helpConfig() : undefined));
+    w.handle.open();
+    await until(() => w.$(".ga-ask"));
+    const focus = vi.spyOn(w.$<HTMLTextAreaElement>(".ga-input")!, "focus");
+    w.$<HTMLButtonElement>(".ga-ask")!.click();
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it("a new conversation from the menu moves the focus to the input box without scrolling the page", async () => {
+    const w = mount(undefined);
+    await ask(w);
+    const focus = vi.spyOn(w.$<HTMLTextAreaElement>(".ga-input")!, "focus");
+    w.$<HTMLButtonElement>("[aria-haspopup=menu]")!.click();
+    w.$$("[role=menuitem]")[0]!.click();
+    await until(() => w.$(".ga-welcome"));
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+    expect(focus.mock.calls.length).toBeGreaterThan(0);
+    expect(focus.mock.calls.every(([o]) => (o as FocusOptions | undefined)?.preventScroll === true)).toBe(true);
+  });
 });
 
 describe("views", () => {
@@ -2274,23 +2510,38 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     return w.$<HTMLButtonElement>(".ga-confirm .ga-btn-primary")!;
   };
 
-  it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
+  /** As Chromium does, the removal of the focused button is told as a focusout first, while it is still there. */
+  function focusoutOnRemoval(w: ReturnType<typeof mount>, button: HTMLButtonElement) {
+    const wrap = button.closest<HTMLElement>(".ga-msg")!;
+    const replace = wrap.replaceChildren.bind(wrap);
+    wrap.replaceChildren = (...nodes) => {
+      if (button.isConnected && w.root.activeElement === button) button.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
+      replace(...nodes);
+    };
+  }
+
+  it("a decision on the approval card moves the focus to the input box; the paused screen then takes it", async () => {
     const { live, route } = liveRun();
     const w = mount(undefined, {}, route);
     const allow = await askedToConfirm(w, live);
     allow.focus();
-    // As Chromium does, the removal of the focused button is told as a focusout first, while it is still there.
-    const wrap = allow.closest<HTMLElement>(".ga-msg")!;
-    const replace = wrap.replaceChildren.bind(wrap);
-    wrap.replaceChildren = (...nodes) => {
-      if (allow.isConnected && w.root.activeElement === allow) allow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
-      replace(...nodes);
-    };
+    focusoutOnRemoval(w, allow);
     allow.click();
     await until(() => !w.$(".ga-confirm"));
     await tick();
-    expect(w.root.activeElement).toBeNull();
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
     // The pause stops the answer before the action: nothing was shown, so the paused screen.
+    live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+  });
+
+  it("the pause took away the approval card that had the focus, which fell to the page: the paused screen takes it", async () => {
+    const { live, route } = liveRun();
+    const w = mount(undefined, {}, route);
+    const allow = await askedToConfirm(w, live);
+    allow.focus();
+    focusoutOnRemoval(w, allow);
     live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
     await until(() => w.$("#ga-paused-text"));
     expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
