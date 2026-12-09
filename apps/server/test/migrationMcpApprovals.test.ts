@@ -57,7 +57,7 @@ describe.skipIf(!DB)("migration 047: MCP tools offered at the upgrade stay as th
 
   beforeAll(() => {
     sql = createSql(DB!, 2);
-    dir = mkdtempSync(join(tmpdir(), "ea-migrations-"));
+    dir = mkdtempSync(join(tmpdir(), "ga-migrations-"));
     for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f < ADDED)) copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
   });
 

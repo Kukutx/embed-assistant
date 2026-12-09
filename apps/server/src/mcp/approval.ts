@@ -8,7 +8,7 @@
  * shown, never trusted: each approved tool has its own "ask the visitor" setting.
  */
 import { createHash } from "node:crypto";
-import type { McpApprovedTool, McpRemoteTool, McpToolAnnotations, McpToolStatus } from "@embed-assistant/protocol";
+import type { McpApprovedTool, McpRemoteTool, McpToolAnnotations, McpToolStatus } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { inTransaction } from "../db/store.js";
 import { iso } from "../lib/time.js";
