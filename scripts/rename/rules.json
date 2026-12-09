@@ -116,6 +116,14 @@
       "examples": ["OLD_CHANNEL = \"ea_run_events\"", "`embed-assistant:${task}`", "'embed-assistant:digests'"],
       "ref": "alias 11, removed in 1.0.48 at the earliest",
       "why": "During a rolling update instances before 1.0.45 share the database with new ones: run and conversation notices go out and are heard on both channels (a run notice copied to the old channel is marked n:1 so new instances ignore the copy), and periodic tasks take both advisory locks, so no task runs twice."
+    },
+    {
+      "id": "alias-database-name",
+      "pattern": "\"embed_assistant\"\\]|keep \\(embed_assistant\\)|Installs before 1\\.0\\.45 keep embed_assistant",
+      "files": ["apps/server/src/db/startup.ts", ".env.example"],
+      "examples": ["DEFAULT_DATABASES = [\"m_ai_a\", \"embed_assistant\"]", "Installs before 1.0.45 keep embed_assistant"],
+      "ref": "alias 12, removed in 1.0.48 at the earliest",
+      "why": "Installs before 1.0.45 keep their database embed_assistant (the compose default stays it, POSTGRES_DB=m_ai_a only in .env.example for new installs). When the configured database is missing but one of the default names exists on the same server, start-up says to point DATABASE_URL or POSTGRES_DB at it instead of creating an empty one."
     }
   ],
   "moves": [
