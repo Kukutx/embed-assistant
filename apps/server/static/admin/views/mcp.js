@@ -296,7 +296,8 @@ async function mcpTools(x) {
     const [cls, label, meaning] = TOOL_STATE()[t.state];
     const def = t.state === "new" ? t.current : t.approved;
     const hints = (t.current ?? t.approved)?.annotations ?? {};
-    const ask = h("input", { type: "checkbox", checked: t.approved?.confirm ?? true });
+    // A changed tool starts ticked: what ran without asking may now do more.
+    const ask = h("input", { type: "checkbox", checked: t.state === "changed" || (t.approved?.confirm ?? true) });
     const a = t.approved;
     const actions =
       can && t.current
