@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfigOrExit } from "./config.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
-import { embedStale, ingestGaveUp, ingestJob, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, ingestGaveUp, ingestJob, repairVectorIndexes, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
@@ -32,6 +32,8 @@ const applied = await prepareDatabase(sql, cfg.DATABASE_URL, (warning) => log.wa
 if (applied.length) log.info({ applied }, "migrations applied");
 // Check of the vector extension (warns when filtered vector search may miss results).
 void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
+// A vector index that an earlier build left invalid, or never built, is not used by search: built again, in the background.
+void repairVectorIndexes(sql, { log }).catch((err: unknown) => log.warn({ err }, "the vector indexes could not be checked"));
 await s.bus.listen().catch(exitOnDatabase);
 // AI models connected in the console; reloaded after each change and every few seconds.
 await s.connections.refresh().catch((err: unknown) => log.warn({ err }, "model connections could not be loaded"));

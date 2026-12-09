@@ -187,6 +187,15 @@ export async function upsertDocument(
 const indexBuilds = new Map<number, Promise<void>>();
 /** Advisory lock key (with the dimension as second key): one build per dimension across processes. */
 const VECTOR_INDEX_LOCK = 7243002;
+/**
+ * Second key, with VECTOR_INDEX_LOCK, of the lock that lets one vector index build run on chunks at a
+ * time across processes: two CREATE INDEX CONCURRENTLY on one table deadlock, and Postgres stops one
+ * of them, maybe after it dropped its invalid index. No dimension is 0.
+ */
+const VECTOR_INDEX_TABLE_LOCK = 0;
+/** How often a build waiting for another dimension's build looks again. */
+const TABLE_LOCK_POLL_MS = 500;
+const vectorIndexName = (dim: number) => `chunks_embedding_${dim}`;
 
 /**
  * One partial HNSW index per embedding dimension (models can change without a migration). Built
@@ -197,40 +206,171 @@ export function ensureVectorIndex(sql: Sql, dim: number | null | undefined, opts
   if (!dim || dim > MAX_HNSW_DIM || indexedDims.has(dim)) return Promise.resolve();
   let build = indexBuilds.get(dim);
   if (!build) {
-    build = buildVectorIndex(sql, dim)
+    build = buildVectorIndex(sql, dim, opts.log)
       .then((done) => {
         if (done) indexedDims.add(dim);
       })
-      .catch((err: unknown) => opts.log?.warn({ dim, err: (err as Error).message }, "creating the vector index failed; will try again"))
+      .catch((err: unknown) => {
+        // Maybe before it created the index: the overview reads the dimensions of the passages again.
+        tenantDims.clear();
+        opts.log?.warn({ dim, code: (err as { code?: unknown } | null)?.code, err: (err as Error | null)?.message ?? String(err) }, "creating the vector index failed; will try again");
+      })
       .finally(() => indexBuilds.delete(dim));
     indexBuilds.set(dim, build);
   }
   return opts.wait ? build : Promise.resolve();
 }
 
+/**
+ * Postgres could not get the shared memory that a parallel index build asks for (about
+ * maintenance_work_mem, in /dev/shm). A Docker container has 64 MB there unless it sets shm_size.
+ * Told by the SQLSTATE (disk full or out of memory) and where Postgres raised it (its dynamic shared
+ * memory code, named the same in every language), or, from a server that does not say where, by the
+ * English message: a full data disk is not this.
+ */
+export function isSharedMemoryError(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown; file?: unknown; routine?: unknown } | null | undefined;
+  if (e?.code !== "53100" && e?.code !== "53200") return false;
+  if (e.file === "dsm_impl.c" || (typeof e.routine === "string" && e.routine.startsWith("dsm_impl"))) return true;
+  return typeof e.message === "string" && /shared memory segment/i.test(e.message);
+}
+
+/**
+ * What the database needs, in words for whoever runs it: more shared memory than the build asked
+ * for (the size in the English message), else than maintenance_work_mem, which sets that size.
+ */
+export function sharedMemoryAdvice(err: unknown): string {
+  const message = (err as { message?: unknown } | null | undefined)?.message;
+  const bytes = typeof message === "string" ? /\bto (\d+) bytes\b/.exec(message)?.[1] : undefined;
+  const need = bytes ? `the ${Math.ceil(Number(bytes) / 1024 ** 2)} MB this build asked for` : "its maintenance_work_mem setting";
+  return `To fix it, give the database more shared memory (/dev/shm) than ${need}: shm_size on the database service in Docker Compose, --shm-size with docker run, a memory emptyDir on /dev/shm in Kubernetes`;
+}
+
 /** Returns false when another process is building it (this one tries again later). */
-async function buildVectorIndex(sql: Sql, dim: number): Promise<boolean> {
-  const name = `chunks_embedding_${dim}`;
+async function buildVectorIndex(sql: Sql, dim: number, log?: Logger): Promise<boolean> {
+  const name = vectorIndexName(dim);
   // CONCURRENTLY cannot run in a transaction: a connection of its own, outside one.
   const conn = await sql.reserve();
   try {
+    // The key 1.0.44 takes too: never two builds of one dimension.
     const [lock] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK}::int, ${dim}::int) AS ok`;
     if (!lock?.ok) return false;
     try {
-      const [idx] = await conn<{ valid: boolean }[]>`SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass(${name})`;
-      if (idx?.valid) return true;
-      // An interrupted build leaves an INVALID index that is never used: drop it and build again.
-      if (idx) await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
-      await conn.unsafe(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`,
-      );
-      return true;
+      const valid = async () =>
+        (await conn<{ valid: boolean }[]>`SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass(${name})`)[0]?.valid ?? null;
+      // Built already (by another process, or before a restart): nothing to wait for.
+      if (await valid()) return true;
+      // Then one build on chunks at a time: wait while another dimension's is running. Asked again and
+      // again rather than waited for in one statement, which that build would wait for in turn (a deadlock).
+      while (!(await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK}::int, ${VECTOR_INDEX_TABLE_LOCK}::int) AS ok`)[0]?.ok) {
+        await new Promise((r) => setTimeout(r, TABLE_LOCK_POLL_MS));
+      }
+      try {
+        const before = await valid();
+        if (before) return true;
+        // An interrupted build leaves an INVALID index that is never used: drop it and build again.
+        if (before === false) await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+        const create = () =>
+          conn.unsafe(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`);
+        try {
+          await create();
+        } catch (err) {
+          if (!isSharedMemoryError(err)) throw err;
+          // Once, without parallel workers: one process builds in its own memory, not in /dev/shm. The failed
+          // build left an INVALID index under the name, which IF NOT EXISTS would keep: it goes first.
+          log?.warn(
+            { dim, code: (err as { code?: string }).code, err: (err as Error).message },
+            "the database has too little shared memory (/dev/shm) to build the vector index in parallel: building it again without parallel workers, which is slower. " +
+              sharedMemoryAdvice(err),
+          );
+          await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+          // For this connection only, and back to its default before it returns to the pool.
+          await conn`SET max_parallel_maintenance_workers = 0`;
+          try {
+            await create();
+          } finally {
+            await conn`RESET max_parallel_maintenance_workers`.catch(() => {});
+          }
+        }
+        log?.info({ dim, index: name }, "vector index built");
+        return true;
+      } finally {
+        await conn`SELECT pg_advisory_unlock(${VECTOR_INDEX_LOCK}::int, ${VECTOR_INDEX_TABLE_LOCK}::int)`.catch(() => {});
+      }
     } finally {
       await conn`SELECT pg_advisory_unlock(${VECTOR_INDEX_LOCK}::int, ${dim}::int)`.catch(() => {});
     }
   } finally {
     conn.release();
   }
+}
+
+/**
+ * The dimensions of each tenant's passages, for the overview: reading them takes a scan of the
+ * tenant's passages (no index has the dimension), so they are kept a few minutes. Whether each has
+ * its index is asked every time, so an index built elsewhere ends the alert at once.
+ */
+const tenantDims = new Map<string, { dims: number[]; until: number }>();
+const TENANT_DIMS_MS = 5 * 60_000;
+
+/** The dimensions (that can have an index) of the passages, of one tenant or all. */
+async function passageDims(sql: Sql, tenant?: string): Promise<number[]> {
+  const kept = tenant ? tenantDims.get(tenant) : undefined;
+  if (kept && kept.until > Date.now()) return kept.dims;
+  const dims = (
+    await sql<{ dim: number }[]>`
+      SELECT DISTINCT embedding_dim AS dim FROM chunks
+      WHERE embedding_dim BETWEEN 1 AND ${MAX_HNSW_DIM} ${tenant ? sql`AND tenant_id = ${tenant}` : sql``}`
+  ).map((r) => r.dim);
+  if (tenant) tenantDims.set(tenant, { dims, until: Date.now() + TENANT_DIMS_MS });
+  return dims;
+}
+
+/**
+ * Dimensions whose vector index search cannot use: left INVALID by a failed build (interrupted, or
+ * out of shared memory), or missing although passages have that dimension (a build that failed
+ * before it began). Missing ones only where pgvector has HNSW (0.5 and later): with an older one no
+ * index can be built, and the start warns about the version. One being built now, or waiting for
+ * another's build, is left out (it holds the lock). With `tenantId`, only those of dimensions that
+ * tenant's passages have.
+ */
+export async function invalidVectorIndexes(sql: Sql, opts: { tenantId?: string } = {}): Promise<number[]> {
+  const tenant = opts.tenantId;
+  const dims = await passageDims(sql, tenant);
+  const rows = await sql<{ dim: number }[]>`
+    SELECT x.dim FROM (
+      SELECT substring(c.relname FROM '^chunks_embedding_([0-9]{1,9})$')::int AS dim
+      FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE i.indrelid = to_regclass('chunks') AND NOT i.indisvalid AND c.relname ~ '^chunks_embedding_[0-9]{1,9}$'
+      UNION
+      SELECT d.dim FROM unnest(${dims}::int[]) AS d(dim)
+      WHERE to_regclass('chunks_embedding_' || d.dim) IS NULL AND EXISTS (SELECT 1 FROM pg_am WHERE amname = 'hnsw')
+    ) x
+    WHERE NOT EXISTS (
+      SELECT 1 FROM pg_locks l
+      WHERE l.locktype = 'advisory' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND l.classid = ${VECTOR_INDEX_LOCK}::int::oid AND l.objid = x.dim::oid AND l.objsubid = 2)
+    ${tenant ? sql`AND EXISTS (SELECT 1 FROM chunks c WHERE c.tenant_id = ${tenant} AND c.embedding_dim = x.dim)` : sql``}
+    ORDER BY x.dim`;
+  return rows.map((r) => r.dim);
+}
+
+/**
+ * At start-up: builds the vector indexes that are invalid or missing, so an upgrade repairs them
+ * where nobody looks at the database. In the background like every build (`wait` for tests and
+ * scripts), one dimension after another; each once, and a build that fails again is logged and left
+ * to the next start or the next document saved. Returns the dimensions found.
+ */
+export async function repairVectorIndexes(sql: Sql, opts: { log?: Logger; wait?: boolean } = {}): Promise<number[]> {
+  const dims = (await invalidVectorIndexes(sql)).filter((dim) => dim > 0 && dim <= MAX_HNSW_DIM);
+  for (const dim of dims) {
+    opts.log?.warn({ dim, index: vectorIndexName(dim) }, "the vector index is invalid or missing (an earlier build failed), so search does not use it: building it again");
+  }
+  const run = (async () => {
+    for (const dim of dims) await ensureVectorIndex(sql, dim, { ...opts, wait: true });
+  })();
+  if (opts.wait) await run;
+  return dims;
 }
 
 /**

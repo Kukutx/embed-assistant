@@ -10,6 +10,7 @@ import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { connectionLocation } from "../models/connections.js";
 import { dataLocation, isLocalModelUrl } from "../models/location.js";
+import { invalidVectorIndexes } from "../knowledge/ingest.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
 import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import type { SourceRow } from "../db/store.js";
@@ -137,6 +138,8 @@ export interface AlertInput {
   publicSuffixOrigins?: { widgetId: string; widgetName: string; entry: string }[];
   /** Stored secrets that cannot be read (saved under another SECRET_KEY). */
   unreadableSecrets?: UnreadableSecret[];
+  /** Dimensions of the tenant's passages whose vector index a failed build left invalid (knowledge/ingest.ts). */
+  invalidVectorIndexes?: number[];
 }
 
 /** Secrets whose loss affects visitors now (answers, signed-in users, tools); the others: sync, webhooks, console sign-in. */
@@ -151,6 +154,7 @@ const CODE_ORDER: CapacityAlert["code"][] = [
   "storage_high",
   "model_fallbacks",
   "search_keyword_only",
+  "vector_index_invalid",
   "failed_answers",
   "budget_runs_out_today",
   "source_sync_failed",
@@ -191,6 +195,11 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
       params: { failures: k.failures, lastAt: k.lastAt },
       target: k.target ? { type: "deployment", id: k.target.id, name: k.target.name } : null,
     });
+  }
+  const invalid = i.invalidVectorIndexes ?? [];
+  if (invalid.length) {
+    // Search by meaning still works, without its index: slower, more so as the knowledge grows.
+    out.push({ code: "vector_index_invalid", severity: "warning", params: { count: invalid.length, indexes: invalid.map((d) => `chunks_embedding_${d}`).join(", ") }, target: null });
   }
   if (enough && cur.failed > 0 && (cur.failed / cur.answers) * 100 >= t.failedPercent) {
     const prev = i.previous;
@@ -353,7 +362,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   // Failovers without a phase (before 1.0.42) were answers.
   const isHelper = sql`coalesce(f->>'phase', 'answer') = 'helper'`;
   const dayOf = sql`to_char((created_at AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`;
-  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable, partialRows] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable, partialRows, invalidIndexes] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => sql<RunGroup[]>`
       SELECT cur, day, dep, alias, status, extractive, failed_over, count(*)::int AS n,
         coalesce(sum(inp), 0)::float8 AS inp, coalesce(sum(out), 0)::float8 AS out,
@@ -416,6 +425,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
     () => sql<Pick<SourceRow, "id" | "name" | "type" | "status" | "url" | "config" | "max_pages" | "sync_state">[]>`
       SELECT id, name, type, status, url, config, max_pages, sync_state FROM knowledge_sources
       WHERE tenant_id = ${tenantId} AND status = 'succeeded' AND (sync_state ? 'partial' OR sync_state ? 'refused') ORDER BY name`,
+    () => invalidVectorIndexes(sql, { tenantId }),
   ]);
 
   // Who each deployment is: a console connection, else the server's configuration.
@@ -645,6 +655,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
         .map((p) => ({ ...p, assistants: aliasRows.filter((x) => x.model_alias === p.alias).map((x) => x.name), connected: !!p.deployment && conn.has(p.deployment), ...(p.deployment ? { name: nameOf(p.deployment) } : {}) })),
       publicSuffixOrigins: widgets.flatMap((w) => w.allowed_origins.filter(publicSuffixWildcard).map((entry) => ({ widgetId: w.id, widgetName: w.name, entry }))),
       unreadableSecrets: unreadable,
+      invalidVectorIndexes: invalidIndexes,
     },
     capacityThresholds(d.cfg),
   );

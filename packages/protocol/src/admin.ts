@@ -2481,6 +2481,7 @@ export const CapacityAlertCode = z.enum([
   "source_sync_partial",
   "source_list_refused",
   "search_keyword_only",
+  "vector_index_invalid",
   "private_alias_missing",
   "private_model_dropped",
   "model_order_ignored",
