@@ -194,7 +194,7 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
    that explains itself) never cuts its name inside a word; and such a line keeps a reading width, leaving the room to the others. */
 @media (min-width:601px){
   table:has(td.row) td:first-child{min-width:9rem}
-  td .status-line{max-width:var(--status-line-measure,34ch)}
+  td .status-line{max-width:var(--status-line-measure,52ch)}
 }
 /* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
    row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words. A table still
