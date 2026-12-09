@@ -31,6 +31,7 @@ Indice: [In sintesi](#in-sintesi) · [Dati trattati](#quali-dati-vengono-trattat
 | **Report per argomento** | Gruppi di domande simili con alcuni esempi | Seguono il periodo di conservazione |
 | **Dati del personale** | Nome, e-mail, ruolo e accessi degli utenti della console; il registro delle attività con le modifiche di ciascuno e l'indirizzo IP | Dati dei vostri dipendenti o collaboratori |
 | **Contatori tecnici** | I limiti per visitatore e per indirizzo IP sono conteggiati con un codice non reversibile, non con l'indirizzo in chiaro | Conservati al massimo 2 giorni |
+| **Totali di consumo** | Per widget e per giorno: i token del modello usati e il numero di risposte | Solo numeri: nessun testo, nessun identificativo del visitatore. Restano quando una conversazione viene eliminata, così il limite giornaliero di token e i dati di consumo continuano a contarla |
 | **Log del server** | Registri tecnici del server, che possono contenere indirizzi IP | Conservati secondo le scelte di chi gestisce il server |
 
 Non vengono raccolti: cookie, dati di navigazione su altri siti, profili a fini pubblicitari. Gli indirizzi IP non vengono salvati insieme alle conversazioni.
@@ -97,6 +98,7 @@ Per sapere quale fornitore risponde: pagina **Modelli di IA** della console, tab
 | Conversazioni, messaggi, allegati | Il numero di giorni che scegliete, contati dall'ultimo messaggio. Campo vuoto: conservati finché non vengono eliminati (oppure secondo il valore predefinito del server, se l'assistenza tecnica lo ha impostato) | **Impostazioni → Elimina le conversazioni dopo (giorni)** (lo cambia il **Proprietario**) |
 | Memoria a lungo termine | Lo stesso periodo, contato dall'ultimo utilizzo dell'informazione | Come sopra |
 | Ricerche e report per argomento | Lo stesso periodo | Come sopra |
+| Totali di consumo | Lo stesso periodo, a giorni interi | Come sopra |
 | Allegati caricati ma mai inviati | 24 ore | Fisso |
 | Frammenti di una risposta conservati mentre viene scritta | 1 ora dopo la fine della risposta | Fisso |
 | Registro delle attività | 400 giorni, salvo diversa impostazione | Configurazione del server |

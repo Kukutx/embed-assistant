@@ -23,6 +23,13 @@ written to local disk besides logs and backups.
 | Knowledge | Documents, passages and their vectors | Only what your sources contain |
 | Console users and audit log | Name, e-mail, role, sign-ins; admin changes with IP, user agent and a redacted request body | Staff data |
 | Rate-limit counters | Counters keyed by an HMAC (keyed from `SECRET_KEY`) of the subject id or IP address | No plain IP addresses; the keyed hashes are kept at most 2 days |
+| Usage ledger | Per tenant, widget and UTC day: model tokens in and out and the number of answers | None: no text, no conversation or message id, no subject id |
+
+**The usage ledger survives deleting a conversation.** Deleting a conversation (the visitor in the widget, the
+console, an erasure request or the retention period) deletes its messages, answers and events, but not the day's
+totals it added to the usage ledger: a widget's daily token budget and the usage figures count tokens that were
+spent, and a visitor deleting their conversations must not get the budget back. The ledger holds only those numbers
+per widget and day, so nothing in it relates to a visitor or says what was asked.
 
 **Masking.** With *Mask personal data* on (per assistant, under *Behavior*; off by default), e-mail addresses
 (also with accented letters or other alphabets), Italian tax codes (*codice
@@ -206,6 +213,7 @@ they are separate, and the backup storage.
 | Streamed pieces of an answer's text | 1 hour after the answer ended (the message keeps the full text; only how many pieces there were stays, for the run inspector). The answer's other events follow the conversation |
 | Long-term memory | The same period, counted from the fact's last use |
 | Searches and topic reports | The same period |
+| Usage ledger | The same period, in whole UTC days (a day goes once it ended before the period); `0` keeps it. Kept when a conversation or a widget is deleted, deleted with its tenant |
 | Attachments uploaded but never sent | 24 hours |
 | Audit log | `AUDIT_RETENTION_DAYS` (default 400) |
 | Rate-limit counters | 2 days |

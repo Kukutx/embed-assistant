@@ -2,6 +2,22 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.45 (Unreleased)
+
+### Before you upgrade
+
+- **Migration 052** adds the usage ledger: the table `usage_ledger` (tokens in and out and the number of answers, per tenant, widget and UTC day), filled from every run already stored, and two triggers on `runs` that keep it up to date. While it fills the table, new questions and finishing answers wait (writes to `runs` are held until the migration commits): about a second per million stored runs.
+
+### Fixes
+
+- **A widget's daily token budget counts answers whose conversation was deleted.** The budget summed the tokens of the answers still stored, so a visitor who deleted each conversation after its answer (or as soon as the answer appeared, while follow-up questions were still being asked) gave the tokens back, and the budget never ran out. Tokens are now counted in the usage ledger, in the same statement that stores each answer's tokens (every way an answer ends: completed, after a failover, failed, stopped), and also for an answer whose conversation is deleted while it is written. The ledger holds numbers only (no text, no conversation, no visitor), so deleting a conversation still deletes everything about it. Answers in the quotes-only mode use no tokens and count as answers.
+- **Usage totals no longer drop when conversations are deleted.** `GET /v1/admin/usage` (the console's **Usage and performance**) takes answers and tokens from the ledger, over whole UTC days with today the last (before: `days` × 24 hours back; `from` says where it starts); failures, feedback and time to the first words are those of the answers still stored. Each widget's budget in the health report (today's use, the 7-day average and the forecast) and the 30-day tokens of `GET /v1/platform/tenants` read the ledger too. The per-model figures and the estimated cost in the health report still count the answers stored.
+- **What the ledger keeps.** Its days follow the tenant's retention period (whole UTC days before it are deleted, like conversations); it stays when a widget is deleted (its tenant's totals keep that use) and goes with its tenant.
+
+### Rolling back to 1.0.44
+
+1.0.44 ignores the ledger: its budget and usage totals count the answers stored again, so deleted conversations stop counting there. The triggers stay and keep the ledger up to date under 1.0.44 too, so coming back to 1.0.45 needs nothing.
+
 ## 1.0.44
 
 ### Before you upgrade

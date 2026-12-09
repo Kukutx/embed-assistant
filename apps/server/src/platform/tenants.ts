@@ -32,12 +32,12 @@ export const toTenant = (r: TenantRow): Tenant => ({
   usage: { conversations: Number(r.conversations ?? 0), inputTokens: Number(r.input_tokens ?? 0), outputTokens: Number(r.output_tokens ?? 0) },
 });
 
-/** Tenant columns plus 30-day usage. */
+/** Tenant columns plus 30-day usage: conversations still stored; tokens of the last 30 UTC days from the usage ledger (deleted conversations included). */
 const WITH_USAGE = (sql: Sql) => sql`
   t.*,
   (SELECT count(*) FROM conversations c WHERE c.tenant_id = t.id AND c.created_at >= now() - interval '30 days') AS conversations,
-  (SELECT coalesce(sum(r.input_tokens), 0) FROM runs r WHERE r.tenant_id = t.id AND r.created_at >= now() - interval '30 days') AS input_tokens,
-  (SELECT coalesce(sum(r.output_tokens), 0) FROM runs r WHERE r.tenant_id = t.id AND r.created_at >= now() - interval '30 days') AS output_tokens`;
+  (SELECT coalesce(sum(u.input_tokens), 0) FROM usage_ledger u WHERE u.tenant_id = t.id AND u.day > (now() AT TIME ZONE 'UTC')::date - 30) AS input_tokens,
+  (SELECT coalesce(sum(u.output_tokens), 0) FROM usage_ledger u WHERE u.tenant_id = t.id AND u.day > (now() AT TIME ZONE 'UTC')::date - 30) AS output_tokens`;
 
 export async function listTenants(
   sql: Sql,

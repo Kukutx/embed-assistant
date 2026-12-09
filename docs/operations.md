@@ -246,7 +246,9 @@ like the rest of the overview.
 - **Daily token budget**, per widget, counted per UTC day as it is enforced:
   today's use, when it runs out at today's pace (measured over at least an
   hour), the average of the last 7 complete days against the budget and,
-  when use is growing, in how many days the trend reaches it.
+  when use is growing, in how many days the trend reaches it. Budgets are
+  counted in the usage ledger (since 1.0.45), so answers whose conversation
+  was deleted still count; the other figures here count the answers stored.
 - **Storage**: attachment bytes against `UPLOAD_STORAGE_PER_TENANT` when set,
   knowledge sources, documents and passages.
 - **Estimated cost**, only when at least one model connected in the console
@@ -530,7 +532,7 @@ operators manage them over the platform API:
 | Call | |
 | --- | --- |
 | `POST /v1/platform/tenants` `{ name, externalId?, metadata?, adminKeyName? }` | Create a tenant; returns its first admin key once. |
-| `GET /v1/platform/tenants?limit=&cursor=&status=&externalId=&q=` | List with 30-day usage (conversations, tokens). |
+| `GET /v1/platform/tenants?limit=&cursor=&status=&externalId=&q=` | List with 30-day usage: conversations stored, and tokens of the last 30 UTC days from the usage ledger (deleted conversations included). |
 | `GET /v1/platform/tenants/{id}` | One tenant. |
 | `PATCH /v1/platform/tenants/{id}` `{ name?, externalId?, metadata?, status? }` | Rename, relabel, `suspended` or `active`. |
 | `POST /v1/platform/tenants/{id}/keys` `{ name }` | Recovery admin key for a tenant locked out of its console. |
