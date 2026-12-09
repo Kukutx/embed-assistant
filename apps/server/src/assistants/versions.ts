@@ -1,5 +1,5 @@
 /** Assistant version history: every saved configuration, with what changed and who changed it. */
-import { AssistantConfig, type AssistantVersion } from "@embed-assistant/protocol";
+import { AssistantConfig, type AssistantVersion } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { styleOf, type AssistantRow } from "../db/store.js";
 import { iso } from "../lib/time.js";

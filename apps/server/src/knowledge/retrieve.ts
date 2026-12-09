@@ -16,6 +16,11 @@ export interface RetrieveParams {
   /** What the search models (embeddings, reranker) get instead of `query`: masked when the assistant masks personal data. */
   modelQuery?: string;
   limit?: number;
+  /**
+   * Chunks this answer already gave the model: left out before ranking and the per-document limit,
+   * so a follow-up search can reach a document's other sections instead of the same two again.
+   */
+  exclude?: string[];
 }
 
 interface Candidate {
@@ -36,6 +41,8 @@ interface Candidate {
 
 const RRF_K = 60;
 const PER_SOURCE_LIMIT = 24;
+/** The chunks to leave out; an empty or missing id would make `<> ALL` leave out every row. */
+const excluded = (p: { exclude?: string[] | undefined }) => (p.exclude ?? []).filter((id) => typeof id === "string" && id !== "");
 /**
  * Enough of the question's distinct words are found: more than a third, so one word of a
  * three-word question is not enough (counted in whole numbers, without rounding).
@@ -162,7 +169,8 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
     SELECT c.id, d.id AS document_id, d.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
     FROM documents d
     CROSS JOIN LATERAL (
-      SELECT c.id, c.heading, c.content FROM chunks c WHERE c.document_id = d.id AND c.access && ${p.access} ORDER BY c.ord LIMIT 1) c
+      SELECT c.id, c.heading, c.content FROM chunks c
+      WHERE c.document_id = d.id AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[]) ORDER BY c.ord LIMIT 1) c
     WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
       AND d.published_at IS NOT NULL AND d.published_at < ${before}
     ORDER BY d.published_at DESC, d.id
@@ -293,7 +301,7 @@ export async function retrieve(
         SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
-          AND c.access && ${p.access} AND c.tsv @@ q
+          AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
     : Promise.resolve([]);
@@ -329,7 +337,7 @@ export async function retrieve(
               c.embedding::vector(${dim}) <=> ${literal}::vector(${dim}) AS distance
             FROM chunks c JOIN documents d ON d.id = c.document_id
             WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
-              AND c.access && ${p.access}
+              AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[])
               AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
@@ -454,6 +462,7 @@ export async function retrieve(
   const similarity = new Map(vector.map((c) => [c.id, 1 - Number(c.distance)]));
   const passage = (c: Candidate, index: number): SourcePassage => ({
     index,
+    chunkId: c.id,
     documentId: c.document_id,
     title: c.title,
     url: c.url,

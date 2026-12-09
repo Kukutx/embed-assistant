@@ -26,7 +26,7 @@ const check = async (page) => {
 };
 
 test("account screens fit a phone and pass the accessibility check", async ({ page, request }) => {
-  await page.addInitScript(() => localStorage.setItem("embed-assistant-admin-lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("m-ai-a-admin-lang", "en"));
   await page.goto("/admin/");
   // Before anyone has a password (a new installation) the admin key comes first and the password is folded.
   const keyFirst = (await (await request.get("/auth/methods")).json()).keyFirst;

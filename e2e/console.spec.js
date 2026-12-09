@@ -3,7 +3,7 @@ import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, o
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
   const form = await adminKeyForm(page);
-  await form.locator("input").fill("ea_admin_wrong");
+  await form.locator("input").fill("ga_admin_wrong");
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
   await form.locator('button[type="submit"]').click();
@@ -45,7 +45,7 @@ test("asks before deleting, in the console's own dialog", async ({ page }) => {
   const created = await page.evaluate(async () => {
     const r = await fetch("/v1/admin/webhooks", {
       method: "POST",
-      headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, "content-type": "application/json" },
       body: JSON.stringify({ url: "https://hooks.example.com/e2e", events: ["conversation.created"] }),
     });
     return r.ok;
@@ -86,7 +86,7 @@ const adminApi = (page, method, path, body) =>
     async ([m, p, b]) => {
       const r = await fetch(`/v1/admin${p}`, {
         method: m,
-        headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, ...(b ? { "content-type": "application/json" } : {}) },
+        headers: { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, ...(b ? { "content-type": "application/json" } : {}) },
         body: b ? JSON.stringify(b) : undefined,
       });
       return r.status === 204 ? null : r.json();
@@ -741,7 +741,7 @@ test("names the floor for answers without an AI model on its own in the version 
   } finally {
     // Back to the server's floor, which the widget tests rely on.
     await page.evaluate(async () => {
-      const headers = { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" };
+      const headers = { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, "content-type": "application/json" };
       const [a] = await (await fetch("/v1/admin/assistants", { headers })).json();
       await fetch(`/v1/admin/assistants/${a.id}`, { method: "PATCH", headers, body: JSON.stringify({ style: { ...a.style, quotesMinRelevance: null } }) });
     });

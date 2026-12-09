@@ -1,5 +1,5 @@
 {
-  "name": "@embed-assistant/server",
+  "name": "@m-ai-a/server",
   "version": "1.0.44",
   "private": true,
   "description": "m-ai-a API server: sessions, conversations, streaming runs, knowledge, model routing.",
@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
-    "@embed-assistant/protocol": "workspace:*",
+    "@m-ai-a/protocol": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/context-async-hooks": "3.1.1",

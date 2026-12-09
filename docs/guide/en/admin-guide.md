@@ -531,7 +531,7 @@ Press **Save**. Expired data is deleted for good by an hourly job.
 
 Makes the console look like your organization's own tool. Everyone who signs in sees it, whatever their role; only **Owner** and **Admin** can change it.
 
-- **Name**: replaces "embed-assistant" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
+- **Name**: replaces "m-ai-a" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
 - **Subtitle**: the line under the name. Empty shows "Admin console" in each person's language.
 - **Logo or icon**: **Choose an image…** (PNG, JPEG or WebP, up to 200 KB; SVG is not accepted). It appears next to the name and as the browser tab icon. A square image works best; other shapes are fitted on a white tile. **Remove logo** brings back the built-in icon. Widgets can show the same logo on their button and header (**Widgets → Edit → Icon of the button and the header → Organization logo**).
 - **Accent color**: buttons, links and highlights. The text color on buttons and a lighter shade for the dark theme are worked out automatically. If the color is too light to read on white, a warning says so: choose a darker shade. **Default** brings back the standard blue.

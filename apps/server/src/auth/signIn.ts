@@ -13,12 +13,12 @@
  *   from elsewhere. Over 100 attempts in an hour for one e-mail, every address may try once a minute (a
  *   slow-down, never a lock). Holds live in console_sign_in_holds, keyed by HMACs of the e-mail and the
  *   address; the row with address '*' counts the e-mail's attempts in the current hour.
- * - A sign-in ends in the same `ea_cs_` session as single sign-on; its `auth.login` audit entry is
+ * - A sign-in ends in the same `ga_cs_` session as single sign-on; its `auth.login` audit entry is
  *   written in the session's transaction, so there is no session without its entry.
  */
 import { createHmac } from "node:crypto";
 import type { Context } from "hono";
-import { ErrorCode, type SignInStep } from "@embed-assistant/protocol";
+import { ErrorCode, type SignInStep } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import type { AppEnv, Services } from "../http/env.js";
 import { recordAudit } from "../lib/audit.js";

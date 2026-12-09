@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AnswerStyle, isTimeZone, WidgetInput } from "@embed-assistant/protocol";
+import { AnswerStyle, isTimeZone, WidgetInput } from "@m-ai-a/protocol";
 import { styleOf } from "../src/db/store.js";
 import { validTimeZone } from "../src/insights/overview.js";
 import { extractPage, normalizeDate } from "../src/knowledge/html.js";

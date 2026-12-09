@@ -1,5 +1,5 @@
 apiVersion: v2
-name: embed-assistant
+name: m-ai-a
 description: Embeddable, model-agnostic AI assistant (server, admin console and widget)
 type: application
 version: 1.0.44

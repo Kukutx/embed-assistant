@@ -46,7 +46,7 @@ const withPassword = async (request, baseURL, user, password = PW) => {
 };
 /** The sign-in page in English, with the e-mail and password typed. */
 const passwordSignIn = async (page, email, password = PW) => {
-  await page.addInitScript(() => localStorage.getItem("embed-assistant-admin-lang") || localStorage.setItem("embed-assistant-admin-lang", "en"));
+  await page.addInitScript(() => localStorage.getItem("m-ai-a-admin-lang") || localStorage.setItem("m-ai-a-admin-lang", "en"));
   await page.goto("/admin/");
   await page.locator(".login input[type=email]").first().fill(email);
   await page.locator('.login input[autocomplete="current-password"]').fill(password);
@@ -156,7 +156,7 @@ test("forgot password: the link in the e-mail sets a new one", async ({ page, re
   allowConsoleError(page, /status of 401 .*\/auth\/password/);
   const u = await invite(request, "editor");
   await withPassword(request, baseURL, u);
-  await page.addInitScript(() => localStorage.setItem("embed-assistant-admin-lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("m-ai-a-admin-lang", "en"));
   await page.goto("/admin/");
   await page.getByRole("button", { name: "Forgot password?" }).or(page.getByRole("link", { name: "Forgot password?" })).click();
   await page.locator('.login input[type="email"]').last().fill(u.email);
@@ -260,7 +260,7 @@ test("with single sign-on set up and an owner signed in with it, passwords are o
     // The sign-in page offers single sign-on; a password does not sign in.
     const r = await request.post("/auth/password", { headers: { origin: baseURL }, data: { email: u.email, password: PW } });
     expect(r.status()).toBe(401);
-    await page.addInitScript(() => localStorage.setItem("embed-assistant-admin-lang", "en"));
+    await page.addInitScript(() => localStorage.setItem("m-ai-a-admin-lang", "en"));
     await page.goto("/admin/");
     await expect(page.locator(".login .loading")).toHaveCount(0);
     await expect(page.locator('.login input[autocomplete="current-password"]')).toHaveCount(0);

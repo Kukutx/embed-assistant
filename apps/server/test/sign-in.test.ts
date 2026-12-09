@@ -198,7 +198,7 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const u = await account();
       const read = async () => {
         const text = await (await t.app.request("/metrics")).text();
-        return [...text.matchAll(/^ea_console_password_sign_ins_total\{outcome="([^"]+)"\} (\d+)$/gm)].map((m) => [m[1], Number(m[2])] as const);
+        return [...text.matchAll(/^ga_console_password_sign_ins_total\{outcome="([^"]+)"\} (\d+)$/gm)].map((m) => [m[1], Number(m[2])] as const);
       };
       const delta = async (email: string) => {
         const before = Object.fromEntries(await read());
@@ -225,7 +225,7 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const u = await account("editor");
       const r = await signIn(u.email.toUpperCase(), PW);
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ea_cs_/), user: { id: u.id, password: true, secondFactors: [] } });
+      expect(r.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ga_cs_/), user: { id: u.id, password: true, secondFactors: [] } });
       expect((await t.call(r.body.token, "GET", "/me")).status).toBe(200);
       const [s] = await t.sql<{ method: string; factor: string | null }[]>`SELECT method, factor FROM console_sessions WHERE token_hash = ${sha256(r.body.token)}`;
       expect(s).toEqual({ method: "password", factor: null });

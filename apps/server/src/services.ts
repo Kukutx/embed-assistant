@@ -7,7 +7,7 @@ import { createSql, type Sql } from "./db/pool.js";
 import { onUnreadableValue } from "./db/store.js";
 import { setDefaultLanguage } from "./i18n/messages.js";
 import type { Services } from "./http/env.js";
-import { deriveKey, keyring } from "./lib/crypto.js";
+import { deriveKey, keyring, previousKeys } from "./lib/crypto.js";
 import { createLogger, type Logger } from "./lib/log.js";
 import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
@@ -100,7 +100,8 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sessions: new SessionSigner(
       deriveKey(cfg.SECRET_KEY, "session-token"),
       cfg.SESSION_TTL_SECONDS,
-      cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")),
+      // Former SECRET_KEY values, and each one's key of the old salt (tokens of servers before 1.0.45).
+      previousKeys(keyring(deriveKey(cfg.SECRET_KEY, "session-token"), cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")))),
     ),
     secretsKey,
     passwords: overrides.passwords ?? new PasswordHasher(),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSse } from "../src/client.js";
-import * as protocol from "@embed-assistant/protocol";
+import * as protocol from "@m-ai-a/protocol";
 import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_FILE_TYPES, ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE } from "../src/shared.js";
 
 describe("attachment limits", () => {

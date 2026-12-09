@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ApiSourceConfig } from "@embed-assistant/protocol";
+import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { itemKey, readApiPages, syncApi, type ApiPage, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
 
 const cfg = (c: unknown): ApiReadConfig => ApiSourceConfig.parse(c);

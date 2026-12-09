@@ -3,7 +3,7 @@
  *
  * Browser flow: /auth/oidc/start -> identity provider -> /auth/oidc/callback,
  * which redirects to the console with a one-time code; the console exchanges
- * it at POST /auth/session for a bearer session token (`ea_cs_...`) that it
+ * it at POST /auth/session for a bearer session token (`ga_cs_...`) that it
  * sends to the admin API like an API key. The admin API never uses cookies,
  * so it needs no CSRF protection; the only cookie is the short-lived, signed
  * sign-in state scoped to /auth/oidc.
@@ -12,7 +12,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
-import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@embed-assistant/protocol";
+import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@m-ai-a/protocol";
 import {
   createLoginCode,
   createUser,
@@ -47,7 +47,7 @@ import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, t
 import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
 import { brandEtag, DEFAULT_BRAND, logoHeaders, logoImage, readBrand, signInLogoUrl, signInTenant } from "../../lib/brand.js";
-import { deriveKey } from "../../lib/crypto.js";
+import { deriveKey, oldSaltKey } from "../../lib/crypto.js";
 import { badRequest, conflictBecause, forbidden, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { defaultLanguage } from "../../i18n/messages.js";
@@ -57,7 +57,9 @@ import { matchesEtag } from "../middleware.js";
 import { manageable } from "./accounts.js";
 import { signIns } from "./signIn.js";
 
-const STATE_COOKIE = "ea_oidc";
+const STATE_COOKIE = "ga_oidc";
+/** A sign-in started before 1.0.45 carries the old cookie name: read and cleared too, until 1.0.48. */
+const OLD_STATE_COOKIE = "ea_oidc"; // alias until 1.0.48
 const STATE_PATH = "/auth/oidc";
 
 interface PendingLogin extends AuthRequest {
@@ -66,7 +68,10 @@ interface PendingLogin extends AuthRequest {
 
 export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql, cfg } = s;
-  const stateKey = new Uint8Array(deriveKey(cfg.SECRET_KEY, "oidc-state"));
+  const stateKeys = deriveKey(cfg.SECRET_KEY, "oidc-state");
+  const stateKey = new Uint8Array(stateKeys);
+  // A sign-in started on a server before 1.0.45 signed its state with the old HKDF salt: alias until 1.0.48.
+  const oldStateKey = new Uint8Array(oldSaltKey(stateKeys)!);
   const redirectUri = ssoRedirectUri(cfg.PUBLIC_BASE_URL);
   const secure = cfg.PUBLIC_BASE_URL.startsWith("https://");
   const allowPrivate = cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS;
@@ -180,13 +185,15 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   });
 
   app.get("/auth/oidc/callback", async (c) => {
-    const raw = getCookie(c, STATE_COOKIE);
+    const raw = getCookie(c, STATE_COOKIE) ?? getCookie(c, OLD_STATE_COOKIE);
     deleteCookie(c, STATE_COOKIE, { path: STATE_PATH, secure });
+    if (getCookie(c, OLD_STATE_COOKIE) !== undefined) deleteCookie(c, OLD_STATE_COOKIE, { path: STATE_PATH, secure });
     const fail = (message: string) => c.redirect(consoleUrl({ error: message }), 302);
     let pending: PendingLogin;
     try {
       if (!raw) return fail("the sign-in took too long or was started in another browser; try again");
-      pending = (await jwtVerify(raw, stateKey, { algorithms: ["HS256"] })).payload as unknown as PendingLogin;
+      const verify = (key: Uint8Array) => jwtVerify(raw, key, { algorithms: ["HS256"] });
+      pending = (await verify(stateKey).catch(() => verify(oldStateKey))).payload as unknown as PendingLogin; // old salt: alias until 1.0.48
     } catch {
       return fail("the sign-in expired; try again");
     }

@@ -1,12 +1,12 @@
 /**
  * Console sign-in with the console's own accounts: e-mail and password, set-password links, forgot
- * password. Single sign-on stays in routes/auth.ts; both end in the same bearer session (`ea_cs_`).
+ * password. Single sign-on stays in routes/auth.ts; both end in the same bearer session (`ga_cs_`).
  *
  * The POST routes here accept JSON only (a cross-site HTML form cannot post a sign-in) and, when an
  * Origin header is sent, only PUBLIC_BASE_URL's origin; answers are not cached. There is no CORS on /auth.
  */
 import type { Hono } from "hono";
-import { AuthMethods, ErrorCode, ForgotPassword, PasswordLinkCheck, PasswordLinkInfo, PasswordLinkUse, PasswordSignIn, SignInStep } from "@embed-assistant/protocol";
+import { AuthMethods, ErrorCode, ForgotPassword, PasswordLinkCheck, PasswordLinkInfo, PasswordLinkUse, PasswordSignIn, SignInStep } from "@m-ai-a/protocol";
 import { enabledSsoTenants } from "../../auth/console.js";
 import { PER_IP, LINK_SECONDS, FORGOT_PER_ACCOUNT } from "../../auth/limits.js";
 import { findLink, issueLink, linkUrl, useLink } from "../../auth/links.js";

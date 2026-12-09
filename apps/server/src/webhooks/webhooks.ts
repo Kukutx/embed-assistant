@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { Logger } from "pino";
-import type { Webhook, WebhookEventType, WebhookInput } from "@embed-assistant/protocol";
+import type { Webhook, WebhookEventType, WebhookInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -116,7 +116,7 @@ export async function deliverWebhook(deps: { sql: Sql; key: Buffer; log: Logger;
     timeoutMs: 15_000,
     maxBytes: 64 * 1024,
     accept: "*/*",
-    userAgent: "embed-assistant-webhooks/1.0",
+    userAgent: "m-ai-a-webhooks/1.0",
     headers: {
       "content-type": "application/json",
       "webhook-id": p.eventId,

@@ -22,7 +22,7 @@ import { localizedDefault, messages, preferredLanguage } from "../src/i18n/messa
 import { isMetadataAddress, isPrivateAddress, safeFetch } from "../src/knowledge/safeFetch.js";
 import { jsonTooDeep, retryAfterMs } from "../src/knowledge/connectors/jsonApi.js";
 import { createLogger } from "../src/lib/log.js";
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@m-ai-a/protocol";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = (signal = new AbortController().signal): ChatRequest => ({ system: "", messages: [], question: "", sources: [], maxOutputTokens: 10, signal });

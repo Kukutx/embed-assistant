@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # How the server is doing: version and health, containers, memory, disk, the latest backups and model end dates.
 #
-#   sudo /opt/embed-assistant/status.sh            names no tenant, connection or model (what the Operations workflow runs)
-#   sudo /opt/embed-assistant/status.sh --names    on the server: also which connections near their end date
+#   sudo /opt/m-ai-a/status.sh            names no tenant, connection or model (what the Operations workflow runs)
+#   sudo /opt/m-ai-a/status.sh --names    on the server: also which connections near their end date
 #
 # Read-only. Exits 1 when the server does not answer its health check, so it also works in monitoring.
 set -uo pipefail
@@ -25,7 +25,10 @@ echo "== disk"
 df -h . | awk 'NR==2 { print $4 " free of " $2 " (" $5 " used)" }'
 echo "== backups"
 ls -t backups/*.dump 2>/dev/null | head -3 | while read -r f; do echo "$(basename "$f")  $(du -h "$f" | cut -f1)"; done
-[ -f /var/log/embed-assistant-backup.log ] && tail -1 /var/log/embed-assistant-backup.log
+# The log of installs before 1.0.45 until the first backup since (until 1.0.48).
+for log in /var/log/m-ai-a-backup.log /var/log/embed-assistant-backup.log; do  # alias until 1.0.48
+  if [ -f "$log" ]; then tail -1 "$log"; break; fi
+done
 echo "== model end dates"
 # Connected models near or past their "available until" day, from MODEL_EXPIRY_WARNING_DAYS before it (60 unless
 # .env sets it). Days count from today on this machine (its time zone), as the console counts from the viewer's.
@@ -46,7 +49,8 @@ external=$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | tail -1 | tr -d "\"' 
 case "$external" in *@db:*|*@db/*) external="" ;; esac
 if [ -n "$external" ]; then
   echo "not read (the server uses the database in DATABASE_URL: see Needs attention on the console's overview)"
-elif ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
+# The database the compose file gave the db container (POSTGRES_DB).
+elif db=$(docker compose exec -T db printenv POSTGRES_DB 2>/dev/null | tr -d '\r'); ends=$(docker compose exec -T db psql -U postgres -d "${db:-postgres}" -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
     SELECT $cols, m.available_until, m.available_until - DATE '$today'
     FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
     WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= DATE '$today' + $warn

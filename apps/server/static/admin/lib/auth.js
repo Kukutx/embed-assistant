@@ -39,7 +39,7 @@ const WRONG_KEY = () => tx("This key is wrong or has been revoked. Check it, or 
 
 /** The admin key field and its checks, shared by the sign-in page and "Sign in again". */
 function keyForm({ submitLabel, onKey, submitClass = "btn" }) {
-  const input = h("input", { type: "password", name: "adminKey", placeholder: "ea_admin_…", autocomplete: "off", "aria-label": tx("Admin key") });
+  const input = h("input", { type: "password", name: "adminKey", placeholder: "ga_admin_…", autocomplete: "off", "aria-label": tx("Admin key") });
   const msg = h("div");
   const fail = (content) => {
     msg.replaceChildren(content);
@@ -166,7 +166,7 @@ function toSignInPage(error) {
 export async function signOut() {
   if (!(await mayLeave())) return;
   const key = getKey();
-  if (key?.startsWith("ea_cs_")) await api("POST", "/logout").catch(() => {});
+  if (key?.startsWith("ga_cs_") || key?.startsWith("ea_cs_")) await api("POST", "/logout").catch(() => {}); // alias until 1.0.48
   toSignInPage();
 }
 

@@ -3,7 +3,7 @@
 import { LANG, LANGS, setLang, tx } from "./i18n.js";
 import { contactHref, currentBrand, PRODUCT_NAME, useBrand } from "./brand.js";
 
-export const KEY = "embed-assistant-admin-key";
+export const KEY = "m-ai-a-admin-key";
 export const app = document.getElementById("app");
 
 // ------------------------------------------------------------------ helpers
@@ -772,7 +772,7 @@ export function setBrand(b, slot) {
 }
 
 // Light, dark, or the system's choice; theme.js applies the saved one before the page paints.
-const THEME_KEY = "embed-assistant-admin-theme";
+const THEME_KEY = "m-ai-a-admin-theme";
 export const THEMES = () => ({ auto: tx("Follow the system"), light: tx("Light"), dark: tx("Dark") });
 export function themeSelect() {
   let saved = "auto";

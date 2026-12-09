@@ -452,7 +452,7 @@ describe("small fixes", () => {
   });
 
   it("serves a folder given with a trailing slash", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ea-static-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-static-"));
     writeFileSync(join(dir, "loader.js"), "void 0;");
     // A trailing backslash is a separator only on Windows; elsewhere it is part of the name.
     for (const root of [dir, `${dir}/`, ...(process.platform === "win32" ? [`${dir}${"\\"}`] : [])]) {
