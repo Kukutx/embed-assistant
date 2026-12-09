@@ -688,7 +688,7 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
   const runMetrics = async () => {
     const text = await (await appA.request("/metrics")).text();
     const out: Record<string, number> = {};
-    for (const [, labels, n] of text.matchAll(/^ea_runs_total\{([^}]*)\} (\d+)/gm)) {
+    for (const [, labels, n] of text.matchAll(/^ga_runs_total\{([^}]*)\} (\d+)/gm)) {
       const status = /status="(\w+)"/.exec(labels!)![1]!;
       out[status] = (out[status] ?? 0) + Number(n);
     }

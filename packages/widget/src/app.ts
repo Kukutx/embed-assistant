@@ -494,8 +494,8 @@ class App {
    */
   private focusView() {
     const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>("#ea-paused-text") ??
-        this.body.querySelector<HTMLElement>(".ea-search-input") ??
+      ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
+        this.body.querySelector<HTMLElement>(".ga-search-input") ??
         this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
         this.closeBtn)
       : this.composer.input;
@@ -1113,7 +1113,7 @@ class App {
     // page got when what had it in the panel was removed (e.g. the approval card after a decision).
     const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
     if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
-      this.body.querySelector<HTMLElement>(".ea-signin-text")?.focus({ preventScroll: true });
+      this.body.querySelector<HTMLElement>(".ga-signin-text")?.focus({ preventScroll: true });
     if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }
 

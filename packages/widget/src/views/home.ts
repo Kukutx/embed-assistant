@@ -81,8 +81,8 @@ export function noticeCard(env: Env): HTMLElement | null {
   const theme = env.cfg?.theme;
   if (!theme?.notice) return null;
   const url = webUrl(theme.noticeUrl);
-  const body = h("span", { class: "ea-notice-text", text: theme.notice });
-  const notice = url ? link(env.t, url, "card", { class: "ea-notice" }, body) : h("div", { class: "ea-notice", role: "note" }, body);
+  const body = h("span", { class: "ga-notice-text", text: theme.notice });
+  const notice = url ? link(env.t, url, "card", { class: "ga-notice" }, body) : h("div", { class: "ga-notice", role: "note" }, body);
   notice.insertAdjacentHTML("afterbegin", I.info);
   // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
   return url ? h("div", { role: "note" }, notice) : notice;

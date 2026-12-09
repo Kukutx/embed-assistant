@@ -110,7 +110,7 @@ L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha 
 | Causa probabile | Come verificarlo | Che cosa fare |
 | --- | --- | --- |
 | Il widget è sospeso con **Nascondi la chat** | In **Widget** la sua riga mostra **Sospeso** (anche in **Panoramica → Da controllare**) | Premi **Riprendi** quando il problema che ha portato alla sospensione è risolto; le pagine mostrano di nuovo il pulsante entro un minuto ([sospendere la chat](guida-amministratori.md#sospendere-la-chat)) |
-| L'indirizzo del sito non è tra i **Siti autorizzati**, o è scritto in modo diverso (`http` invece di `https`, con o senza `www`, con un percorso) | Premi F12 nel browser, scheda **Console**: «[embed-assistant] widget unavailable on this site: config 403» | Aggiungi l'indirizzo esatto in **Widget → Modifica → Siti autorizzati**, attendi un minuto e ricarica la pagina |
+| L'indirizzo del sito non è tra i **Siti autorizzati**, o è scritto in modo diverso (`http` invece di `https`, con o senza `www`, con un percorso) | Premi F12 nel browser, scheda **Console**: «[m-ai-a] widget unavailable on this site: config 403» | Aggiungi l'indirizzo esatto in **Widget → Modifica → Siti autorizzati**, attendi un minuto e ricarica la pagina |
 | Identificativo del widget sbagliato nel codice, oppure widget eliminato | Lo stesso messaggio con 404 | Copia di nuovo il codice da **Widget → Incorpora** |
 | Il codice non è presente in quella pagina | Visualizza il sorgente della pagina e cerca `loader.js` | Chiedi al gruppo web di inserirlo nel modello comune |
 | La Content Security Policy del sito lo blocca | Messaggi nella console che citano «Content Security Policy» | Gruppo web: vedi [integrazione nel sito](integrazione-sito.md#content-security-policy) |

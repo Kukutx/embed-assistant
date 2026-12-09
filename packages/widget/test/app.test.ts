@@ -1371,13 +1371,13 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     const { follows, route } = unasked();
     const w = mount(undefined, {}, pausedTo(route));
     w.handle.open();
-    await until(() => w.$("#ea-paused-text") && follows.length === 1);
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
     // The team still answers in the Inbox while the widget is paused: their conversation goes on.
     follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
-    await until(() => w.$$(".ea-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
   it("paused, with a conversation a person already handles: the chat, not the paused screen (1.0.45)", async () => {
@@ -1392,11 +1392,11 @@ describe("a person taking over a conversation nobody asked a person for", () => 
       ),
     );
     w.handle.open();
-    await until(() => w.$(".ea-msg-user"));
+    await until(() => w.$(".ga-msg-user"));
     await tick();
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
-    expect(w.$(".ea-subtitle")!.textContent).toBe(joined);
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.$(".ga-subtitle")!.textContent).toBe(joined);
     // Opened again a day later, nothing new meanwhile (the request kept in the browser has expired): still theirs.
     w.handle.close();
     const now = Date.now.bind(Date);
@@ -1405,8 +1405,8 @@ describe("a person taking over a conversation nobody asked a person for", () => 
       w.handle.open();
       await tick();
       await tick();
-      expect(w.$("#ea-paused-text")).toBeNull();
-      expect(w.$(".ea-footer")!.hidden).toBe(false);
+      expect(w.$("#ga-paused-text")).toBeNull();
+      expect(w.$(".ga-footer")!.hidden).toBe(false);
     } finally {
       later.mockRestore();
     }
@@ -2034,18 +2034,18 @@ describe("a paused widget (1.0.45)", () => {
   it("opens on the paused screen: the text, the widget's notice and links, nothing to ask, nothing asked", async () => {
     const w = mount(undefined, {}, pausedConfig({ paused: "notice" }, { notice: "Servizio sospeso per manutenzione fino alle 18." }));
     w.handle.open();
-    await until(() => w.$(".ea-paused"));
-    expect(w.$("#ea-paused-text")!.textContent).toBe(IT.paused);
-    expect(w.$(".ea-paused .ea-notice-text")!.textContent).toBe("Servizio sospeso per manutenzione fino alle 18.");
-    expect(w.$$(".ea-paused .ea-link-card b").map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
-    expect(w.$(".ea-paused .ea-section-title")!.textContent).toBe(IT.servicesTitle);
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$(".ga-paused"));
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
+    expect(w.$(".ga-paused .ga-notice-text")!.textContent).toBe("Servizio sospeso per manutenzione fino alle 18.");
+    expect(w.$$(".ga-paused .ga-link-card b").map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    expect(w.$(".ga-paused .ga-section-title")!.textContent).toBe(IT.servicesTitle);
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
     expect(w.$("[data-role=back]")!.hidden).toBe(true);
-    expect(w.$(".ea-suggestion")).toBeNull();
+    expect(w.$(".ga-suggestion")).toBeNull();
     // A question from the page asks nothing either.
     w.handle.ask("Orari dell'anagrafe");
     await tick(100);
-    expect(w.$(".ea-paused")).not.toBeNull();
+    expect(w.$(".ga-paused")).not.toBeNull();
     expect(apiCalls(w)).toEqual([]);
     expect(w.events.some(([e]) => e === "error")).toBe(false);
   });
@@ -2053,59 +2053,59 @@ describe("a paused widget (1.0.45)", () => {
   it("without a notice or links: only the text, in the middle; the same with the chat hidden (opened from the page)", async () => {
     const w = mount(undefined, {}, pausedConfig({ paused: "hide" }, { links: [] }));
     w.handle.open();
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.$(".ea-paused")).toBeNull();
-    expect(w.$(".ea-body > .ea-signin")).not.toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$(".ga-paused")).toBeNull();
+    expect(w.$(".ga-body > .ga-signin")).not.toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
   });
 
   it("a desktop open focuses the paused text, before the notice's links, also when the settings are already read", async () => {
     const w = mount(undefined, {}, pausedConfig({ paused: "notice" }));
     w.handle.open();
-    await until(() => w.$(".ea-paused .ea-link-card"));
+    await until(() => w.$(".ga-paused .ga-link-card"));
     await tick();
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
     // Opened again: the settings are there at once, so the screen is drawn before the focus moves.
     w.handle.close();
     w.handle.open();
     await tick(50);
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
     // Said at the opening by the panel itself: nothing announced on top.
-    expect(w.$(".ea-sr[aria-live=polite]")!.textContent).toBe("");
+    expect(w.$(".ga-sr[aria-live=polite]")!.textContent).toBe("");
   });
 
   it("refused while the visitor types: the focus moves from the input to the paused text, which is announced", async () => {
     const w = mount(undefined, {}, (path, method) => pausedConfig({ paused: null })(path, method) ?? refusedAsk(path, method));
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    await until(() => w.$(".ga-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.focus();
     input.value = "Orari?";
     input.dispatchEvent(new Event("input"));
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
-    await until(() => w.$(".ea-sr[aria-live=polite]")!.textContent === IT.paused);
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+    await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.paused);
   });
 
   it("a question the server refuses shows the paused screen and keeps the question; resumed, the next open shows the chat", async () => {
     const state = { paused: null as string | null, refuse: true };
     const w = mount(undefined, {}, (path, method) => pausedConfig(state)(path, method) ?? (state.refuse ? refusedAsk(path, method) : undefined));
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.$("#ea-paused-text")!.textContent).toBe(IT.paused);
-    expect(w.$(".ea-msg")).toBeNull();
-    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
+    expect(w.$(".ga-msg")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
     expect(w.events.some(([e]) => e === "error")).toBe(false);
     // Closed and opened again within the minute the settings are cached for: still the paused screen, nothing read.
     const reads = w.sent.filter((r) => r.path.endsWith("/config")).length;
     w.handle.close();
     w.handle.open();
     await tick(100);
-    expect(w.$("#ea-paused-text")).not.toBeNull();
+    expect(w.$("#ga-paused-text")).not.toBeNull();
     expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads);
     // Resumed: a minute later the settings are read again at the next open, and the chat is back with the question.
     w.handle.close();
@@ -2113,13 +2113,13 @@ describe("a paused widget (1.0.45)", () => {
     const now = Date.now.bind(Date);
     const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 61_000);
     w.handle.open();
-    await until(() => !w.$("#ea-paused-text"));
+    await until(() => !w.$("#ga-paused-text"));
     later.mockRestore();
     expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads + 1);
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
-    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
   });
 
   it("resumed: a desktop open a minute later shows the chat with the focus in the input box, not left on the page", async () => {
@@ -2131,9 +2131,9 @@ describe("a paused widget (1.0.45)", () => {
       return own && slow ? new Promise<Response>((r) => setTimeout(() => r(own as Response), 80)) : own;
     });
     w.handle.open();
-    await until(() => w.$(".ea-paused .ea-link-card"));
+    await until(() => w.$(".ga-paused .ga-link-card"));
     await tick();
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
     w.handle.close();
     state.paused = null;
     slow = true;
@@ -2142,12 +2142,12 @@ describe("a paused widget (1.0.45)", () => {
     w.handle.open();
     await tick(30);
     // Opened on the paused screen kept from before, its text focused, until the settings arrive.
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
-    await until(() => !w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+    await until(() => !w.$("#ga-paused-text"));
     later.mockRestore();
     await tick();
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
-    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
   });
 
   /** The answer's events: text, a step asked for, then stopped by the pause. */
@@ -2167,50 +2167,50 @@ describe("a paused widget (1.0.45)", () => {
       return undefined;
     });
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-paused-under"));
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-paused-under"));
     // What the paused screen says, under the answer: not an error, nothing above the input box.
-    const under = w.$(".ea-msg-assistant .ea-paused-under")!;
-    expect(under.querySelector(".ea-signin-text")!.textContent).toBe(IT.paused);
-    expect(under.querySelector(".ea-notice-text")!.textContent).toBe("Uffici chiusi fino alle 18.");
-    expect([...under.querySelectorAll(".ea-link-card b")].map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
-    expect(w.$(".ea-banner")).toBeNull();
+    const under = w.$(".ga-msg-assistant .ga-paused-under")!;
+    expect(under.querySelector(".ga-signin-text")!.textContent).toBe(IT.paused);
+    expect(under.querySelector(".ga-notice-text")!.textContent).toBe("Uffici chiusi fino alle 18.");
+    expect([...under.querySelectorAll(".ga-link-card b")].map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    expect(w.$(".ga-banner")).toBeNull();
     expect(w.$("[role=alert]")).toBeNull();
-    await until(() => w.$(".ea-sr[aria-live=polite]")!.textContent === IT.paused);
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$$(".ea-msg-user").map((m) => m.querySelector(".ea-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
-    const answer = w.$(".ea-msg-assistant")!;
-    expect(answer.querySelector(".ea-content")!.textContent).toBe("Controllo l'ordine.");
-    expect(answer.querySelector(".ea-note")!.textContent).toBe(IT.stopped);
+    await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.paused);
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$$(".ga-msg-user").map((m) => m.querySelector(".ga-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
+    const answer = w.$(".ga-msg-assistant")!;
+    expect(answer.querySelector(".ga-content")!.textContent).toBe("Controllo l'ordine.");
+    expect(answer.querySelector(".ga-note")!.textContent).toBe(IT.stopped);
     // The action it asked to confirm was not done: a cross, no spinner, and nothing left to approve.
-    const step = answer.querySelector(".ea-tool")!;
+    const step = answer.querySelector(".ga-tool")!;
     expect(step.textContent).toBe("Annullo l'ordine");
-    expect(step.querySelector(".ea-spin")).toBeNull();
+    expect(step.querySelector(".ga-spin")).toBeNull();
     expect(step.querySelector("path")!.getAttribute("d")).toBe(/ d="([^"]+)"/.exec(I.x)![1]);
-    expect(answer.querySelector(".ea-confirm")).toBeNull();
-    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("");
+    expect(answer.querySelector(".ga-confirm")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("");
     expect(w.events.some(([e]) => e === "error")).toBe(false);
     // Asked again: refused, the paused screen with the question in the box.
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Ci siete?";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$("#ea-paused-text"));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$("#ga-paused-text"));
     expect(input.value).toBe("Ci siete?");
   });
 
   it("a stopped answer keeps the pause in mind: opened again within the minute, the paused screen, nothing asked", async () => {
     const w = mount(undefined, {}, (path) => (path === "/v1/runs/run_1/events" ? sse(STOPPED_BY_PAUSE) : undefined));
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-paused-under"));
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-paused-under"));
     const reads = w.sent.filter((r) => r.path.endsWith("/config")).length;
     w.handle.close();
     w.handle.open();
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
     expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads);
   });
 
@@ -2224,22 +2224,22 @@ describe("a paused widget (1.0.45)", () => {
       return sse([["message.started", { messageId: "msg_b" }], ["message.delta", { messageId: "msg_b", text: "Sì, siamo qui." }], ["message.completed", { message: answer }], ["run.completed", { usage: null }]]);
     });
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-paused-under"));
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-paused-under"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Ci siete?";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$$(".ea-msg-assistant .ea-actions").length === 1);
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$$(".ga-msg-assistant .ga-actions").length === 1);
     await tick();
-    expect(w.$(".ea-paused-under")).toBeNull();
+    expect(w.$(".ga-paused-under")).toBeNull();
     w.handle.close();
     w.handle.open();
     await tick(100);
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
-    expect(w.$$(".ea-msg-assistant .ea-content").map((c) => c.textContent)).toEqual(["Controllo l'ordine.", "Sì, siamo qui."]);
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.$$(".ga-msg-assistant .ga-content").map((c) => c.textContent)).toEqual(["Controllo l'ordine.", "Sì, siamo qui."]);
   });
 
   /** The answer's events, sent by the test with `push` once the stream is open. */
@@ -2265,13 +2265,13 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
   /** Asks; the answer asks the visitor to confirm an action, with no text: returns the Allow button. */
   const askedToConfirm = async (w: ReturnType<typeof mount>, live: { push?: (type: string, data: Json) => void }) => {
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => live.push);
     live.push!("message.started", { messageId: "msg_a" });
     live.push!("tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 });
-    await until(() => w.$(".ea-confirm .ea-btn-primary"));
-    return w.$<HTMLButtonElement>(".ea-confirm .ea-btn-primary")!;
+    await until(() => w.$(".ga-confirm .ga-btn-primary"));
+    return w.$<HTMLButtonElement>(".ga-confirm .ga-btn-primary")!;
   };
 
   it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
@@ -2280,20 +2280,20 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     const allow = await askedToConfirm(w, live);
     allow.focus();
     // As Chromium does, the removal of the focused button is told as a focusout first, while it is still there.
-    const wrap = allow.closest<HTMLElement>(".ea-msg")!;
+    const wrap = allow.closest<HTMLElement>(".ga-msg")!;
     const replace = wrap.replaceChildren.bind(wrap);
     wrap.replaceChildren = (...nodes) => {
       if (allow.isConnected && w.root.activeElement === allow) allow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
       replace(...nodes);
     };
     allow.click();
-    await until(() => !w.$(".ea-confirm"));
+    await until(() => !w.$(".ga-confirm"));
     await tick();
     expect(w.root.activeElement).toBeNull();
     // The pause stops the answer before the action: nothing was shown, so the paused screen.
     live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
   });
 
   it("the paused screen leaves the focus where the visitor put it on the page", async () => {
@@ -2306,7 +2306,7 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     page.focus();
     await tick();
     live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
-    await until(() => w.$("#ea-paused-text"));
+    await until(() => w.$("#ga-paused-text"));
     await tick();
     expect(document.activeElement).toBe(page);
     page.remove();
@@ -2316,21 +2316,21 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     const { live, route } = liveRun();
     const w = mount(undefined, {}, route);
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => live.push);
     live.push!("message.started", { messageId: "msg_a" });
     live.push!("message.delta", { messageId: "msg_a", text: "Controllo l'ordine." });
-    await until(() => w.$(".ea-msg-assistant .ea-content")?.textContent === "Controllo l'ordine.");
+    await until(() => w.$(".ga-msg-assistant .ga-content")?.textContent === "Controllo l'ordine.");
     w.handle.close();
     live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
-    await until(() => w.$(".ea-msg-assistant .ea-paused-under"));
+    await until(() => w.$(".ga-msg-assistant .ga-paused-under"));
     await tick(100);
-    expect(w.$(".ea-sr[aria-live=polite]")!.textContent).not.toBe(IT.paused);
+    expect(w.$(".ga-sr[aria-live=polite]")!.textContent).not.toBe(IT.paused);
   });
 
   it("a request for a person goes on: the chat, not the paused screen, and the hidden button shows again for it", async () => {
-    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
     const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };
     const w = mount(
       undefined,
@@ -2346,12 +2346,12 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
       { withLauncher: true },
     );
     // As the loader leaves it for a widget paused with the chat hidden.
-    w.$(".ea-launcher")!.hidden = true;
-    await until(() => !w.$(".ea-launcher")!.hidden);
+    w.$(".ga-launcher")!.hidden = true;
+    await until(() => !w.$(".ga-launcher")!.hidden);
     w.handle.open();
-    await until(() => w.$(".ea-msg-assistant"));
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    await until(() => w.$(".ga-msg-assistant"));
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
   it("settings still cached as running: the help center refused says the assistant is paused", async () => {
@@ -2359,8 +2359,8 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
       path.endsWith("/config") ? helpConfig() : path === "/v1/help/collections" ? json({ error: { code: "widget_paused", message: "paused" } }, 403) : undefined,
     );
     w.handle.showHelp();
-    await until(() => w.$(".ea-banner"));
-    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
+    await until(() => w.$(".ga-banner"));
+    expect(w.$(".ga-banner-text")!.textContent).toBe(IT.paused);
   });
 
   it("settings still cached as running: asking for a person with no conversation yet shows the paused screen", async () => {
@@ -2372,15 +2372,15 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
           : undefined,
     );
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
-    await until(() => w.$("#ea-paused-text"));
-    expect(w.$(".ea-banner")).toBeNull();
-    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$(".ga-banner")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
   });
 
   it("waiting for a person: a refused question is a banner, the conversation stays", async () => {
-    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
     const mine = { id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD };
     const w = mount(undefined, {}, (path, method) => {
       const own = pausedConfig({ paused: "notice" })(path, method) ?? refusedAsk(path, method);
@@ -2391,15 +2391,15 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
       return undefined;
     });
     w.handle.open();
-    await until(() => w.$(".ea-msg-user"));
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    await until(() => w.$(".ga-msg-user"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Ci siete?";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$(".ea-banner"));
-    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
-    expect(w.$("#ea-paused-text")).toBeNull();
-    expect(w.$$(".ea-msg-user").map((m) => m.textContent)).toEqual([expect.stringContaining("Orari?")]);
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-banner"));
+    expect(w.$(".ga-banner-text")!.textContent).toBe(IT.paused);
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$$(".ga-msg-user").map((m) => m.textContent)).toEqual([expect.stringContaining("Orari?")]);
     expect(input.value).toBe("Ci siete?");
   });
 });

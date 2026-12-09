@@ -110,7 +110,7 @@ The Overview alert "The knowledge source … could not be updated" means the sam
 | Likely cause | How to check | What to do |
 | --- | --- | --- |
 | The widget is paused with **Hide the chat** | **Widgets** shows **Paused** in its row (also **Overview → Needs attention**) | Press **Resume** when the problem that led to the pause is solved; pages show the button again within a minute ([pause the chat](admin-guide.md#pause-the-chat)) |
-| The site's address is not in **Allowed websites**, or is written differently (`http` instead of `https`, with or without `www`, with a path) | Press F12 in the browser, tab **Console**: "[embed-assistant] widget unavailable on this site: config 403" | Add the exact address in **Widgets → Edit → Allowed websites**, wait a minute, reload the page |
+| The site's address is not in **Allowed websites**, or is written differently (`http` instead of `https`, with or without `www`, with a path) | Press F12 in the browser, tab **Console**: "[m-ai-a] widget unavailable on this site: config 403" | Add the exact address in **Widgets → Edit → Allowed websites**, wait a minute, reload the page |
 | Wrong widget id in the code, or the widget was deleted | Same message with 404 | Copy the code again from **Widgets → Embed** |
 | The code is not on that page | View the page source and search for `loader.js` | Ask the web team to add it to the common template |
 | The site's Content Security Policy blocks it | Console messages that mention "Content Security Policy" | Web team: see [website integration](website-integration.md#content-security-policy) |

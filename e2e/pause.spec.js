@@ -29,9 +29,9 @@ async function visitor(browser, widgetId) {
   return { page, close: () => context.close() };
 }
 
-const launcher = (page) => page.locator(".ea-launcher");
+const launcher = (page) => page.locator(".ga-launcher");
 /** The paused text's focus ring: none when the panel was opened with the mouse, the widget's own from the keyboard. */
-const ring = (page) => page.locator("#ea-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
+const ring = (page) => page.locator("#ga-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
 
 /** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until it is answered. */
 async function askAndWait(page, widgetId, question, anonymousId) {
@@ -86,20 +86,20 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   // The chat already open: the next question gets the paused screen, the question stays in the box.
   await input.fill("When is the office open?");
   await input.press("Enter");
-  await expect(early.page.locator("#ea-paused-text")).toHaveText(pausedText);
-  await expect(early.page.locator(".ea-footer")).toBeHidden();
+  await expect(early.page.locator("#ga-paused-text")).toHaveText(pausedText);
+  await expect(early.page.locator(".ga-footer")).toBeHidden();
   await early.close();
 
   // A page loaded now: no button.
   const hidden = await visitor(browser, widgetId);
-  await expect(hidden.page.locator("[data-embed-assistant]")).toBeAttached();
-  await hidden.page.waitForFunction(() => window.EmbedAssistant?.version);
+  await expect(hidden.page.locator("[data-m-ai-a]")).toBeAttached();
+  await hidden.page.waitForFunction(() => window.MAiA?.version);
   await hidden.page.waitForTimeout(500);
   await expect(launcher(hidden.page)).toBeHidden();
   // Opened from the page's own link: the paused screen, with the notice and the link.
-  await hidden.page.evaluate(() => window.EmbedAssistant.open());
-  await expect(hidden.page.locator("#ea-paused-text")).toHaveText(pausedText);
-  await expect(hidden.page.locator(".ea-paused")).toContainText("closed for maintenance until 18:00");
+  await hidden.page.evaluate(() => window.MAiA.open());
+  await expect(hidden.page.locator("#ga-paused-text")).toHaveText(pausedText);
+  await expect(hidden.page.locator(".ga-paused")).toContainText("closed for maintenance until 18:00");
   await expect(hidden.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
   await hidden.close();
 
@@ -128,17 +128,17 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   const notice = await visitor(browser, widgetId);
   await expect(launcher(notice.page)).toBeVisible();
   await launcher(notice.page).click();
-  await expect(notice.page.locator("#ea-paused-text")).toHaveText(pausedText);
+  await expect(notice.page.locator("#ga-paused-text")).toHaveText(pausedText);
   await expect(notice.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
-  await expect(notice.page.locator(".ea-footer")).toBeHidden();
+  await expect(notice.page.locator(".ga-footer")).toBeHidden();
   await expectAccessible(notice.page);
   // The text takes the focus at a desktop open: no ring after a click, the widget's ring from the keyboard.
-  await expect(notice.page.locator("#ea-paused-text")).toBeFocused();
+  await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
   expect(await ring(notice.page)).toBe("none");
-  await notice.page.evaluate(() => window.EmbedAssistant.close());
+  await notice.page.evaluate(() => window.MAiA.close());
   await launcher(notice.page).focus();
   await notice.page.keyboard.press("Enter");
-  await expect(notice.page.locator("#ea-paused-text")).toBeFocused();
+  await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
   expect(await ring(notice.page)).toBe("solid");
   await notice.close();
 
@@ -169,7 +169,7 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   const ask = back.page.getByRole("textbox").last();
   await ask.fill("How do I add the assistant to my website?");
   await ask.press("Enter");
-  await expect(back.page.locator(".ea-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
+  await expect(back.page.locator(".ga-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
   await back.close();
 });
 

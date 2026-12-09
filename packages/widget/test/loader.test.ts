@@ -423,14 +423,14 @@ describe("loader, texts in more than one language (1.0.43)", () => {
 });
 
 describe("loader, a paused widget (1.0.45)", () => {
-  const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ea-launcher")!;
-  const teaser = () => host().shadowRoot!.querySelector(".ea-teaser");
+  const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ga-launcher")!;
+  const teaser = () => host().shadowRoot!.querySelector(".ga-teaser");
   const withTeaser = (paused: unknown) => ({ ...config, theme: { ...(config.theme as object), teaser: "Domande?", teaserDelay: 0 }, paused });
 
   it("with the chat hidden: no button and no hint, but ready, and the page can still open the chat", async () => {
     sessionStorage.clear();
     const ready = vi.fn();
-    (g.EmbedAssistant as unknown) = [["on", "ready", ready]];
+    (g.MAiA as unknown) = [["on", "ready", ready]];
     config = withTeaser({ mode: "hide" });
     const app = fakeApp();
     await load({ "data-widget-id": "wgt_1" });
@@ -458,7 +458,7 @@ describe("loader, a paused widget (1.0.45)", () => {
   });
 
   it("with the chat hidden and a request for a person still open: the chat UI loads to follow the replies", async () => {
-    const items = new Map([["embed-assistant:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
+    const items = new Map([["m-ai-a:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
     config = { ...config, paused: { mode: "hide" } };
     const app = fakeApp();

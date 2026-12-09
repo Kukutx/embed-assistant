@@ -5,7 +5,7 @@
  */
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { HelpArticle, HelpArticleList, HelpCollectionList, type HelpArticleSummary } from "@embed-assistant/protocol";
+import { HelpArticle, HelpArticleList, HelpCollectionList, type HelpArticleSummary } from "@m-ai-a/protocol";
 import { getAssistant, widgetPausedNow } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound, widgetPaused } from "../../lib/errors.js";
