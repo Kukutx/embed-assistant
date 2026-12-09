@@ -369,19 +369,20 @@ test("a page drawn again keeps the focus near where it was: a control switched o
   const gone = await (await page.request.post("/v1/admin/sources", { headers, data: { name: "Focus delete e2e", type: "answers" } })).json();
   try {
     await signIn(page);
-    // Team: Disable becomes Enable, and the set-password link before it goes (a disabled person gets none), so
-    // Remove is now where Disable was: the focus goes to Enable, which took its place.
+    // Team: Disable (asked first) and Enable draw the page again and give the focus to the person's row, both ways;
+    // after Enable not to the set-password link that came back where Enable was, which a second Enter would send.
     await openPage(page, "team");
     const person = page.getByRole("row").filter({ hasText: email });
     await expect(person.getByRole("button", { name: /^(Send set-password link|Copy link)$/ })).toBeVisible();
     await person.getByRole("button", { name: "Disable" }).focus();
     await page.keyboard.press("Enter");
-    await expect(person.getByRole("button", { name: "Enable" })).toBeFocused();
-    // And back: the set-password link comes back before it, so Enable's place is now the link's; the focus stays on
-    // the toggle (Disable), not on the link, which a second Enter would send at once.
+    await page.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
+    await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
+    await expect(person).toBeFocused();
+    await person.getByRole("button", { name: "Enable" }).focus();
     await page.keyboard.press("Enter");
     await expect(person.getByRole("button", { name: /^(Send set-password link|Copy link)$/ })).toBeVisible();
-    await expect(person.getByRole("button", { name: "Disable" })).toBeFocused();
+    await expect(person).toBeFocused();
 
     // Knowledge: Sync is switched off while the sync runs (the list says so until the end of the test): the focus goes
     // to the control before it in the row, and stays there while the page redraws itself.
@@ -503,6 +504,7 @@ test("a draft kept through a redraw stays unsaved: the next redraw keeps it and 
     // Two actions on a row, each drawing the page again: the Invite form keeps what was typed both times.
     const person = shown.getByRole("row").filter({ hasText: email });
     await person.getByRole("button", { name: "Disable" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
     await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
     await person.getByRole("button", { name: "Enable" }).click();
     await expect(person.getByRole("button", { name: "Disable" })).toBeVisible();
@@ -538,6 +540,7 @@ test("a read-only field is never taken for a draft:an Admin's single sign-on sho
     await withTestDatabase((sql) => sql`UPDATE sso_configs SET allowed_domains = '{}'`);
     const person = shown.getByRole("row").filter({ hasText: email });
     await person.getByRole("button", { name: "Disable" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
     await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
     await expect(sso.locator('input[name="allowedDomains"]')).toHaveValue("");
     await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
