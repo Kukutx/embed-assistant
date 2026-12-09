@@ -128,7 +128,8 @@ export interface FetchedDocument {
 }
 
 /** User-Agent of requests that do not name their own (reading knowledge sources). */
-export const DEFAULT_USER_AGENT = "m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a)";
+// The old name in the comment keeps site firewall rules written for it matching, until 1.0.48.
+export const DEFAULT_USER_AGENT = "m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)";
 let userAgent = DEFAULT_USER_AGENT;
 
 /** Set from FETCH_USER_AGENT at start-up; null restores the built-in one. */

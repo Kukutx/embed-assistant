@@ -132,6 +132,14 @@
       "examples": ["\"$1ea_\""],
       "ref": "alias 14, removed in 1.0.48 at the earliest",
       "why": "Prometheus dashboards and alerts made before the rename query ea_runs_total, ea_active_runs and the other ea_ metrics: /metrics serves every metric under both names (one line, about 2 KB more per scrape) until operators switch."
+    },
+    {
+      "id": "alias-crawler-name",
+      "pattern": "OLD_CRAWLER_AGENT = \"embed-assistant\"|\\|embed-assistant\\)\\$|formerly embed-assistant-ingest",
+      "files": ["apps/server/src/knowledge/crawl.ts", "apps/server/src/knowledge/html.ts", "apps/server/src/knowledge/safeFetch.ts"],
+      "examples": ["OLD_CRAWLER_AGENT = \"embed-assistant\"", "formerly embed-assistant-ingest"],
+      "ref": "alias 15, removed in 1.0.48 at the earliest",
+      "why": "Sites wrote robots.txt groups (User-agent: embed-assistant), meta tags (<meta name=\"embed-assistant\">) and firewall rules for the old crawler name: the crawler still follows those rules, and its default User-Agent names the old product in its comment, so rules that allow or block it keep matching."
     }
   ],
   "moves": [
