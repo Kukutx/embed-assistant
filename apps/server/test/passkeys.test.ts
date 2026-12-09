@@ -75,10 +75,15 @@ describe.skipIf(!DB)("passkeys (postgres)", () => {
   async function whileHeld<T>(lock: (tx: any) => Promise<unknown>, n: number, requests: () => Promise<T>[]): Promise<T[]> {
     let release!: () => void;
     const released = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const isHeld = new Promise<void>((r) => (held = r));
     const holder = t.sql.begin(async (tx) => {
       await lock(tx);
+      held();
       await released;
     });
+    // The requests start once the rows are held: a quick one cannot pass them before the lock and wait for nothing.
+    await Promise.race([isHeld, holder]);
     const started = requests();
     try {
       await lockWaiters(t.sql, n);
