@@ -384,8 +384,11 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   deps = { ...deps, models: deps.models.forTenant(r.tenant_id) };
   // Only the attempt that holds the job ends the report, and only while it runs: of two attempts at once (one left
   // behind at JOB_MAX_RUN_MS), each would otherwise complete it and send the digest, or the one that fails would set
-  // back a report the other completed or is still running.
-  const ours = () => sql`status = 'running' AND EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)})`;
+  // back a report the other completed or is still running. The job is read under a share lock: a claim by the next
+  // attempt that is not committed yet is waited for, then seen (a plain read would see the job as it was). The report
+  // must still be running too: when the write that completes it commits but its answer is lost (a dropped
+  // connection), the failure write that follows still holds the job and must not set the report back.
+  const ours = () => sql`status = 'running' AND EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)} FOR SHARE)`;
   try {
     const collected = await collectQuestions(sql, r, deps.models);
     const plan = analysisPlan(deps.models, collected.questions, collected.aliases);
@@ -439,14 +442,15 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
       }
     }
     const summary = { ...(await summaryOf(sql, r)), ...(plan.leftOut ? { leftOutQuestions: plan.leftOut } : {}) };
-    const [done] = await sql<ReportRow[]>`
-      UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
-        topics = ${sql.json(topics as never)}, summary = ${sql.json(summary as never)}, completed_at = now(), error = NULL
-      WHERE id = ${r.id} AND ${ours()} RETURNING *`;
-    // Sent with the write that completed the report, so once.
-    if (r.trigger === "schedule" && done) {
-      await emitWebhook(sql, r.tenant_id, "insights.digest", digestPayload(done, deps.publicBaseUrl));
-    }
+    // The digest is queued in the transaction of the write that completed the report: once, and not lost when queuing
+    // fails (the report is then left to the next attempt).
+    await sql.begin(async (tx) => {
+      const [done] = await tx<ReportRow[]>`
+        UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
+          topics = ${tx.json(topics as never)}, summary = ${tx.json(summary as never)}, completed_at = now(), error = NULL
+        WHERE id = ${r.id} AND ${ours()} RETURNING *`;
+      if (r.trigger === "schedule" && done) await emitWebhook(tx, r.tenant_id, "insights.digest", digestPayload(done, deps.publicBaseUrl));
+    });
   } catch (err) {
     const message = (err as Error).message?.slice(0, 500) ?? "analysis failed";
     // Final failure is recorded by the job queue's retry policy; keep the report readable meanwhile.
