@@ -12,6 +12,8 @@ Where assistants get their answers from. Every source has a type:
 | `manual` | Files uploaded in the console and documents pushed with `PUT /v1/admin/sources/{id}/documents` |
 | `answers` | Verified answers written by the team |
 
+Do not put a secret in the address of a `website`, `sitemap` or `url` source (a token in the query, a private path): its page addresses are shown to visitors as citations, and every console role sees it. Keys belong in the headers of an `api` source, which go only to its origin.
+
 `website`, `sitemap`, `url` and `api` sources are read in the background when they are created, on demand (`POST /v1/admin/sources/{id}/sync`) and, with `syncIntervalHours`, on a schedule. What is no longer there is removed, but a sync that failed too often to be sure keeps what it had.
 
 ## Search

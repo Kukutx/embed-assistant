@@ -36,6 +36,7 @@ import {
 } from "../../models/connections.js";
 import { deleteModelOrder, listModelOrders, saveModelOrder } from "../../models/order.js";
 import { param, route } from "../define.js";
+import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import type { AppEnv, Services } from "../env.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
@@ -54,10 +55,11 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console",
-      description: "`tz`: the viewer's time zone (IANA), in which `daysLeft` and `availability` count the days to `availableUntil`; absent or unknown: UTC.",
+      description: `\`tz\`: the viewer's time zone (IANA), in which \`daysLeft\` and \`availability\` count the days to \`availableUntil\`; absent or unknown: UTC. ${WHOLE_ADDRESS_NOTE}`,
       auth: "admin", query: ModelConnectionListQuery, response: { status: 200, schema: z.array(ModelConnection) },
     },
-    async (c, { query }) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz))));
+    async (c, { query }) =>
+      c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/output-markings", tag: A, summary: "Ways a model's answers can be marked as AI-generated",

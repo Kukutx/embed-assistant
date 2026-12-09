@@ -231,7 +231,7 @@ The list shows **Source**, **Access** (its access tags), **Status** (**ready**, 
 
 1. **Add knowledge**.
 2. **Name** (for example "Help pages") and **Type**: **Website (follow links)**.
-3. **URL**: the start page of the section to cover, for example `https://www.example.com/help/`. Only pages under that folder are read.
+3. **URL**: the start page of the section to cover, for example `https://www.example.com/help/`. Only pages under that folder are read. Never put a key or token in it: the addresses of its pages are shown to visitors as sources.
 4. **Access tags**: leave `public` for content anyone may read.
 5. **Max pages** (200 by default) and **Keep in sync**: **Only when I click Sync**, **Every 6 hours**, **Daily** or **Weekly**. **Daily**, selected already, suits most sites.
 6. **Add**. Reading runs in the background; the page refreshes by itself until the status is **up to date**.
@@ -477,7 +477,7 @@ An **Owner** does this (also changing the provider or removing it).
 2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
 3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
 
-The address of a webhook, action, MCP server or knowledge source may hold a key (a Slack or Teams webhook address is one). People who cannot change it see only its site, such as `https://hooks.example.com`: Analysts, Agents and Viewers everywhere, Editors for webhooks, actions, MCP servers and API or feed sources.
+The address of a webhook, action, MCP server, AI model server, or API or feed source may hold a key (a Slack or Teams webhook address is one). People who cannot change it (Editors, Analysts, Agents and Viewers) see only its site, such as `https://hooks.example.com`. Website, page and sitemap sources show their whole address to everyone, since their pages are cited to visitors.
 
 **Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
 

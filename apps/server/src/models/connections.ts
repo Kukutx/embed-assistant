@@ -27,6 +27,7 @@ import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginC
 import { PRIVATE_ALIAS } from "./registry.js";
 import { availabilityOf, dayOf } from "./expiry.js";
 import { cappedFetch, errorText, readText } from "./limits.js";
+import { shownAddress } from "../lib/addresses.js";
 
 export const SYNC_MS = 15_000;
 const ANTHROPIC_URL = "https://api.anthropic.com";
@@ -77,13 +78,13 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
 
 /**
  * `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS; `timeZone`: the viewer's,
- * in which the days to `availableUntil` are counted.
+ * in which the days to `availableUntil` are counted; without `whole`, only the base URL's origin (roles without config:write).
  */
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC"): ModelConnection => ({
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC", whole = true): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
-  baseUrl: r.base_url,
+  baseUrl: r.base_url === null ? null : shownAddress(r.base_url, whole),
   model: r.model,
   hasApiKey: r.api_key_enc !== null,
   apiKeyHint: r.api_key_hint,

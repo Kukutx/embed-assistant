@@ -231,7 +231,7 @@ L'elenco mostra **Fonte**, **Accesso** (i tag di accesso), **Stato** (**pronta**
 
 1. Premi **Aggiungi una fonte**.
 2. **Nome** (ad esempio «Pagine dei servizi») e **Tipo**: **Sito web (segue i link)**.
-3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.com/servizi/`. Vengono lette solo le pagine contenute in quella cartella.
+3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.com/servizi/`. Vengono lette solo le pagine contenute in quella cartella. Non inserire mai una chiave o un token: gli indirizzi delle sue pagine vengono mostrati ai visitatori come fonti.
 4. **Tag di accesso**: lascia `public` per i contenuti che chiunque può leggere.
 5. **Numero massimo di pagine** (200 per impostazione predefinita) e **Aggiornamento automatico**: **Solo manualmente**, **Ogni 6 ore**, **Ogni giorno** oppure **Ogni settimana**. **Ogni giorno**, già selezionato, va bene per la maggior parte dei siti.
 6. Premi **Aggiungi**. La lettura avviene in background; la pagina si aggiorna da sola finché lo stato non diventa **aggiornata**.
@@ -477,7 +477,7 @@ Se ne occupa il **Proprietario** (anche per cambiare il provider o rimuoverlo).
 2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
 3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
 
-L'indirizzo di un webhook, di un'azione, di un server MCP o di una fonte di conoscenza può contenere una chiave (l'indirizzo di un webhook di Slack o Teams lo è). Chi non può modificarlo ne vede solo il sito, per esempio `https://hooks.example.com`: Analisti, Operatori e Visualizzatori ovunque, Redattori per webhook, azioni, server MCP e fonti API o feed.
+L'indirizzo di un webhook, di un'azione, di un server MCP, di un server di modelli di IA o di una fonte API o feed può contenere una chiave (l'indirizzo di un webhook di Slack o Teams lo è). Chi non può modificarlo (Redattori, Analisti, Operatori e Visualizzatori) ne vede solo il sito, per esempio `https://hooks.example.com`. Le fonti sito web, pagina e sitemap mostrano a tutti l'indirizzo intero, perché le loro pagine vengono citate ai visitatori.
 
 **Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche.
 

@@ -139,8 +139,8 @@ function assertApiSourceWrite(c: Context<AppEnv>): void {
   if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
 }
 
-/** Whether the caller sees a source's whole address: who may change that source (its address may carry a key). */
-const wholeAddress = (c: Context<AppEnv>, type: SourceRow["type"]) => seesWholeAddress(c.get("actor").role, readsWithHeaders(type) ? "config:write" : "knowledge:write");
+/** Whether the caller sees a source's whole address: an api or suggestions source's may carry a key (seesWholeAddress). */
+const wholeAddress = (c: Context<AppEnv>, type: SourceRow["type"]) => !readsWithHeaders(type) || seesWholeAddress(c.get("actor").role);
 
 /** A feed read less often would lose its items between two good reads; read only by hand (null) it is allowed. */
 function assertFeedInterval(hours: number | null | undefined): void {

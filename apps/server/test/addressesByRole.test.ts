@@ -1,6 +1,7 @@
 /**
- * Addresses that may carry a credential (a Slack webhook URL is one; an API may take its key in the query) are shown
- * whole only to roles that may change them; the others see the origin, in every list and detail API. Needs TEST_DATABASE_URL.
+ * Addresses that may carry a credential (a Slack webhook URL is one; an API or model server may take its key in the
+ * path or query) are shown whole only to roles with config:write; the others see the origin, in every list and detail
+ * API. Crawled sources show their whole address to every role: their pages are cited to visitors. Needs TEST_DATABASE_URL.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -24,8 +25,9 @@ const HOOK = "https://hooks.example.com/services/T0001/B0002/hooksecretpart";
 const ACTION = "https://api.example.com/orders/{orderId}?api_key=actionsecretpart";
 const MCP = "https://mcp.example.com/mcp/mcpsecretpart";
 const API = "https://data.example.com/v1/news?token=apisecretpart";
-const SITE = "https://www.example.com/news/sitesecretpart";
-const SECRETS = /hooksecretpart|actionsecretpart|mcpsecretpart|apisecretpart|sitesecretpart/;
+const SITE = "https://www.example.com/news/";
+const MODEL = "https://gateway.example.com/v1/modelsecretpart";
+const SECRETS = /hooksecretpart|actionsecretpart|mcpsecretpart|apisecretpart|modelsecretpart/;
 
 describe("originOnly", () => {
   it("keeps scheme, host and port, and nothing for what is not an address", () => {
@@ -85,6 +87,7 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
     ids.mcp = (await createMcpServer(sql, s.secretsKey, tenantId, { name: "remoto", title: "Remoto", url: MCP, headers: {}, confirm: true, requireUser: false, allowedTools: null, enabled: true })).id;
     ids.api = (await admin("POST", "/sources", { name: "Notizie", type: "api", url: API, config: { itemsPath: "data", fields: { title: "t", body: "b" } } }, 201)).id;
     ids.site = (await admin("POST", "/sources", { name: "Sito", type: "url", url: SITE }, 201)).id;
+    ids.model = (await admin("POST", "/model-connections", { name: "Gateway", provider: "openai-compatible", baseUrl: MODEL, model: "m1", enabled: false }, 201)).id;
   });
 
   afterAll(async () => {
@@ -93,6 +96,7 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
     await sql.end({ timeout: 5 });
   });
 
+  const ROLES = ["owner", "admin", "editor", "analyst", "agent", "viewer"];
   /** What each role is shown of each address: whole (the roles that may change it) or its origin. */
   const cases = [
     { what: "webhooks", whole: ["owner", "admin"], read: async (r: string) => (await as(r)("GET", "/webhooks")).body.find((w: { id: string }) => w.id === ids.hook).url, url: HOOK },
@@ -102,14 +106,15 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
     { what: "MCP servers (one)", whole: ["owner", "admin"], read: async (r: string) => (await as(r)("GET", `/mcp-servers/${ids.mcp}`)).body.url, url: MCP },
     { what: "api sources (list)", whole: ["owner", "admin"], read: async (r: string) => (await as(r)("GET", "/sources")).body.find((x: { id: string }) => x.id === ids.api).url, url: API },
     { what: "api sources (one)", whole: ["owner", "admin"], read: async (r: string) => (await as(r)("GET", `/sources/${ids.api}`)).body.url, url: API },
-    // Editors maintain the other sources: they see and edit their whole address.
-    { what: "website sources (list)", whole: ["owner", "admin", "editor"], read: async (r: string) => (await as(r)("GET", "/sources")).body.find((x: { id: string }) => x.id === ids.site).url, url: SITE },
-    { what: "website sources (one)", whole: ["owner", "admin", "editor"], read: async (r: string) => (await as(r)("GET", `/sources/${ids.site}`)).body.url, url: SITE },
+    { what: "AI model connections", whole: ["owner", "admin"], read: async (r: string) => (await as(r)("GET", "/model-connections")).body.find((x: { id: string }) => x.id === ids.model).baseUrl, url: MODEL },
+    // Crawled sources: their pages are cited to visitors, so the address is whole for every role.
+    { what: "website sources (list)", whole: ROLES, read: async (r: string) => (await as(r)("GET", "/sources")).body.find((x: { id: string }) => x.id === ids.site).url, url: SITE },
+    { what: "website sources (one)", whole: ROLES, read: async (r: string) => (await as(r)("GET", `/sources/${ids.site}`)).body.url, url: SITE },
   ];
 
   for (const c of cases) {
     it(`${c.what}: whole for ${c.whole.join(", ")}, the origin for the other roles`, async () => {
-      for (const role of ["owner", "admin", "editor", "analyst", "agent", "viewer"]) {
+      for (const role of ROLES) {
         expect(await c.read(role), `${c.what} as ${role}`).toBe(c.whole.includes(role) ? c.url : originOnly(c.url));
       }
     });
@@ -117,7 +122,7 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
 
   it("no list or detail a read-only role opens holds the rest of an address", async () => {
     for (const role of ["analyst", "agent", "viewer"]) {
-      for (const path of ["/webhooks", "/actions", `/actions/${ids.action}`, "/mcp-servers", `/mcp-servers/${ids.mcp}`, "/sources", `/sources/${ids.api}`, `/sources/${ids.site}`]) {
+      for (const path of ["/webhooks", "/actions", `/actions/${ids.action}`, "/mcp-servers", `/mcp-servers/${ids.mcp}`, "/model-connections", "/sources", `/sources/${ids.api}`, `/sources/${ids.site}`]) {
         const r = await as(role)("GET", path);
         expect(r.status, `${role} ${path}`).toBe(200);
         expect(r.text, `${role} ${path}`).not.toMatch(SECRETS);
@@ -125,7 +130,7 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
     }
   });
 
-  it("an editor syncing an api source gets its origin back, and an MCP key lists origins", async () => {
+  it("an editor syncing an api source gets its origin back, and an MCP key lists the origin of an api source", async () => {
     const synced = await as("editor")("POST", `/sources/${ids.api}/sync`);
     expect(synced.status).toBe(202);
     expect(synced.body.url).toBe(originOnly(API));
@@ -137,6 +142,7 @@ describe.skipIf(!DB)("addresses by role (postgres)", () => {
     const text = await r.text();
     expect(text).toContain("Notizie");
     expect(text).toContain(originOnly(API));
+    expect(text).toContain(SITE);
     expect(text).not.toMatch(SECRETS);
   });
 });

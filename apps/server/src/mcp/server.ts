@@ -12,7 +12,7 @@
  */
 import type { Context, Hono } from "hono";
 import { hashAdminKey, isApiKey } from "../auth/adminKey.js";
-import { findAdminKey, getAssistant, listAssistants, listSources, type AssistantRow, type KeyRow } from "../db/store.js";
+import { findAdminKey, getAssistant, listAssistants, listSources, readsWithHeaders, type AssistantRow, type KeyRow } from "../db/store.js";
 import type { AppEnv, Services } from "../http/env.js";
 import { bearer } from "../http/middleware.js";
 import { ApiError } from "../lib/errors.js";
@@ -207,8 +207,8 @@ const TOOLS: ServerTool[] = [
         id: x.id,
         name: x.name,
         type: x.type,
-        // Where it is read, not the whole address: it may carry a key, and these keys only read knowledge.
-        url: x.url ? originOnly(x.url) : null,
+        // An api or suggestions source's address may carry a key: only where it is read (crawled pages are cited anyway).
+        url: x.url && readsWithHeaders(x.type) ? originOnly(x.url) : x.url,
         documents: Number(x.document_count ?? 0),
         lastSyncedAt: x.last_ingested_at?.toISOString() ?? null,
       }));

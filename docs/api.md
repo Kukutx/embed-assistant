@@ -178,7 +178,7 @@ Rules:
 | `/v1/admin/audit-log` (`?action=&targetId=&actorId=&from=&to=&cursor=`) | Audit log of changes (read-only) |
 | `/v1/admin/evals` (+ `/cases`, `/runs`), `/v1/admin/eval-runs/{id}` (+ `/cancel`) | Evaluation suites, runs and per-case results ([quality.md](quality.md)) |
 
-The `url` of webhooks, actions, MCP servers and sources is the whole address only for roles that may change it (`config:write`; for sources read without stored headers, `knowledge:write`): it may hold a credential, such as a Slack or Teams webhook URL. The other roles get its origin (1.0.44, [access.md](access.md#roles)).
+The address of webhooks, actions, MCP servers, `api` and suggestions sources (`url`) and of AI model connections (`baseUrl`) is whole only for roles with `config:write`: it may hold a credential, such as a Slack or Teams webhook URL. The other roles get its origin. Crawled sources show their whole address to every role, since their pages are cited to visitors (1.0.44, [access.md](access.md#roles)).
 
 ### Audit log
 
