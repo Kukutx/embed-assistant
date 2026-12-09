@@ -129,9 +129,14 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     /** Your own wording for any of the widget's texts, by key (e.g. for a language it does not ship). */
     strings?: Record<string, string>;
   }
+  /** The old names, aliases until 1.0.48. */
+  type EmbedAssistantApi = MAiAApi;
+  type EmbedAssistantConfig = MAiAConfig;
   interface Window {
     MAiA?: MAiAApi;
     MAiAConfig?: MAiAConfig;
+    EmbedAssistant?: MAiAApi;
+    EmbedAssistantConfig?: MAiAConfig;
   }
 }
 `,
@@ -198,7 +203,10 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
-const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
+// Loader 20.0 / 8.3 KB (2026-12-09, 1.0.44; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
+// rename): the old names the widget still reads until 1.0.48 (scripts/rename/INVENTORY.md, aliases 1 to 6). Lower it
+// again when they go.
+const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;

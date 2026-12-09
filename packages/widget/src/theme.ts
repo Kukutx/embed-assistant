@@ -17,7 +17,7 @@
  */
 import { contrastText, readableOn, toHex } from "./color.js";
 import { PRESETS } from "./presets-full.js";
-import { cssBlock, setStyle, stateTokens, type ThemeState } from "./theme-base.js";
+import { cssBlock, setHostAttr, setStyle, stateTokens, type ThemeState } from "./theme-base.js";
 
 export { hostAccent, resolveTheme, setStyle, type SavedTheme, type ThemeState } from "./theme-base.js";
 
@@ -78,7 +78,7 @@ export function applyTheme(root: ShadowRoot, state: ThemeState): Variants {
   setStyle(root, "theme", themeCss(state));
   const host = root.host as HTMLElement;
   const variants = resolveVariants(state);
-  host.setAttribute("data-ga-scheme", state.dark ? "dark" : "light");
-  for (const [k, v] of Object.entries(variants)) host.setAttribute(`data-ga-${k}`, String(v));
+  setHostAttr(host, "scheme", state.dark ? "dark" : "light");
+  for (const [k, v] of Object.entries(variants)) setHostAttr(host, k, String(v));
   return variants;
 }

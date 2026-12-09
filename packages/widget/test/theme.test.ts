@@ -7,12 +7,13 @@ import { renderLauncher, resolveLook, safeImageUrl, shortLabel } from "../src/sh
 import { STYLES } from "../src/styles.js";
 import { applyBaseTheme, hostAccent, resolveTheme, setStyle, setStyleNonce, stateTokens, type ThemeState } from "../src/theme-base.js";
 import { applyTheme, resolveVariants, themeCss } from "../src/theme.js";
+import { withoutOldTokens } from "./old-tokens.js";
 
 const state = (s: Partial<ThemeState>): ThemeState => ({ preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN, ...s });
 const shadow = () => document.createElement("div").attachShadow({ mode: "open" });
 /** The CSS of the root's stylesheets, by name, in cascade order. */
 const sheets = (root: ShadowRoot) =>
-  root.adoptedStyleSheets.map((s) => [(s as CSSStyleSheet & { gaName?: string }).gaName, [...s.cssRules].map((r) => r.cssText).join("")]);
+  root.adoptedStyleSheets.map((s) => [(s as CSSStyleSheet & { gaName?: string }).gaName, [...s.cssRules].map((r) => withoutOldTokens(r.cssText)).join("")]);
 /** Reads a token from the CSS text of a :host block. */
 const token = (css: string, name: string, block = ":host{") => new RegExp(`${name}:([^;}]+)`).exec(css.slice(css.indexOf(block)))?.[1];
 const HOST_BLOCKS = /:host(\(\[data-ga-scheme="?dark"?\]\))?\s*\{([^}]*)\}/g;

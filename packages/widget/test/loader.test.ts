@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppHandle, MAiAApi, MountContext } from "../src/shared.js";
 import { STRINGS } from "../src/i18n/index.js";
 import { languageFile } from "./language-files.js";
+import { withoutOldTokens } from "./old-tokens.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
 g.__VERSION__ = "test";
@@ -28,7 +29,7 @@ const host = () => document.querySelector<HTMLElement>("[data-m-ai-a]")!;
 const baseTheme = () =>
   [...host().shadowRoot!.adoptedStyleSheets]
     .filter((s) => (s as CSSStyleSheet & { gaName?: string }).gaName === "base-theme")
-    .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+    .flatMap((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)))
     .join("");
 /** Mounts a fake chat UI, so the options the loader hands to it can be checked. */
 function fakeApp(): { ctx: () => MountContext } {
@@ -114,7 +115,7 @@ describe("loader on hostile pages", () => {
   it("defends the host element's own style and hides everything in print", async () => {
     await load({ "data-widget-id": "wgt_1" });
     expect(host().style.getPropertyPriority("all")).toBe("important");
-    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets].map((s) => [...s.cssRules].map((r) => r.cssText).join("")).join("");
+    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets].map((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)).join("")).join("");
     expect(launcherCss).toMatch(/@media print/);
   });
 });
@@ -180,7 +181,7 @@ describe("loader options", () => {
     await load({ "data-widget-id": "wgt_1" });
     const launcherCss = [...host().shadowRoot!.adoptedStyleSheets]
       .filter((s) => (s as CSSStyleSheet & { gaName?: string }).gaName === "launcher")
-      .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+      .flatMap((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)))
       .join("");
     expect(launcherCss).toMatch(/\.ga-launcher \{[^}]*z-index: ?var\(--ga-z-index, ?2147483000\)/);
     expect(launcherCss).toMatch(/\.ga-teaser \{[^}]*z-index: ?var\(--ga-z-index, ?2147483000\)/);

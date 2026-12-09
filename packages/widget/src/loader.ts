@@ -29,16 +29,38 @@ import { applyBaseTheme, intIn, resolveTheme, setStyle, setStyleNonce, type Save
 
 const FONT = `var(--ga-font,${SYSTEM_FONT})`;
 
+/**
+ * Alias until 1.0.48: what the widget kept in this browser under its old name (conversation, handoff, notices,
+ * privacy acknowledgement, teaser...) moves to the new one, once, before anything reads it. A value under the new
+ * name wins; the old key is deleted.
+ */
+function movePrefix(from: string, to: string): void {
+  for (const kind of ["localStorage", "sessionStorage"] as const)
+    try {
+      const s = window[kind];
+      const old: string[] = [];
+      for (let i = 0; i < s.length; i++) if (s.key(i)?.startsWith(from)) old.push(s.key(i)!);
+      for (const k of old) {
+        const now = to + k.slice(from.length);
+        if (s.getItem(now) === null) s.setItem(now, s.getItem(k)!);
+        s.removeItem(k);
+      }
+    } catch {
+      /* storage blocked or full */
+    }
+}
+
 (() => {
   const w = window as unknown as Record<string, unknown>;
   const own = (o: unknown, k: string): unknown => (o && Object.prototype.hasOwnProperty.call(o, k) ? (o as Record<string, unknown>)[k] : undefined);
   // Page objects count only as plain objects: <a id="MAiAConfig" name="apiBase" href="…"> (DOM clobbering)
   // makes window.MAiAConfig an element, which must not configure anything.
   const plain = (x: unknown): x is object => !!x && Object.getPrototypeOf(x) === Object.prototype;
-  const existing = w.MAiA;
+  // The page API is window.MAiA; under its old name it is the same object (an alias until 1.0.48).
+  const names = ["MAiA", "EmbedAssistant"];
   try {
     // Loaded twice. An element with id="MAiA" or a frame named so is not an installed API.
-    if (typeof own(existing, "open") === "function" && typeof own(existing, "version") === "string") {
+    if (names.some((n) => typeof own(w[n], "open") === "function" && typeof own(w[n], "version") === "string")) {
       // One widget per page: a second tag for another widget is ignored, and the site's developer is told.
       const tag = (document.currentScript ?? [...document.querySelectorAll("script[data-widget-id]")].pop()) as HTMLScriptElement | undefined;
       const id = tag?.dataset?.widgetId;
@@ -49,7 +71,7 @@ const FONT = `var(--ga-font,${SYSTEM_FONT})`;
     /* a cross-origin frame named MAiA */
   }
   // Calls queued before the loader ran: window.MAiA = [["open"], ["on", "ready", fn]].
-  const queue: unknown[] = Array.isArray(existing) ? existing : [];
+  const queue: unknown[] = names.flatMap((n) => (Array.isArray(w[n]) ? w[n] : []));
 
   // Only a real script element: <img name="currentScript" src="https://evil/…"> must not choose where code is loaded from.
   const isScript = (s: unknown): s is HTMLScriptElement => s instanceof HTMLScriptElement;
@@ -57,8 +79,10 @@ const FONT = `var(--ga-font,${SYSTEM_FONT})`;
   const found = isScript(current) ? current : document.querySelector("script[src*='/widget/loader.js']");
   const script = isScript(found) ? found : null;
   const ds = script?.dataset;
-  const globalCfg = plain(w.MAiAConfig) ? w.MAiAConfig : undefined;
-  if (w.MAiAConfig !== undefined && !globalCfg) console.warn("[m-ai-a] window.MAiAConfig ignored: not a plain object");
+  // MAiAConfig, else the same under its old name (an alias until 1.0.48).
+  const cfgName = w.MAiAConfig === undefined ? "EmbedAssistantConfig" : "MAiAConfig";
+  const globalCfg = plain(w[cfgName]) ? w[cfgName] : undefined;
+  if (w[cfgName] !== undefined && !globalCfg) console.warn(`[m-ai-a] window.${cfgName} ignored: not a plain object`);
   const text = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
   /** An option from MAiAConfig (wins) or the script's data-* attribute; only plain values. */
   const pick = (key: string): string | undefined => text(own(globalCfg, key)) ?? text(own(ds, key));
@@ -114,6 +138,7 @@ const FONT = `var(--ga-font,${SYSTEM_FONT})`;
     // The chat UI uses only its string values.
     strings: plain(strings) ? (strings as Record<string, string>) : undefined,
   };
+  movePrefix("embed-assistant:", "m-ai-a:");
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
   /** A value the chat UI keeps for this widget (client.ts), in the storage it uses. */
   const stored = (name: string) => {
@@ -127,6 +152,7 @@ const FONT = `var(--ga-font,${SYSTEM_FONT})`;
   // ---------------------------------------------------------------- host + launcher
   const host = document.createElement("div");
   host.setAttribute("data-m-ai-a", widgetId);
+  host.setAttribute("data-embed-assistant", widgetId); // the old name, an alias until 1.0.48: sites' CSS selects it
   // !important beats page rules such as [data-m-ai-a]{letter-spacing:2px!important}. `all` leaves
   // custom properties alone, so the documented token overrides ([data-m-ai-a]{--ga-…}) still apply.
   host.style.cssText = "all:initial!important";
@@ -344,10 +370,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       app?.destroy();
       host.remove();
       delete window.MAiA;
+      delete window.EmbedAssistant;
     },
     push: (...commands) => commands.forEach(run),
   };
-  window.MAiA = api;
+  window.MAiA = window.EmbedAssistant = api;
   queue.forEach(run);
 
   // ---------------------------------------------------------------- teaser
@@ -438,4 +465,5 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
   else document.addEventListener("DOMContentLoaded", boot, { once: true });
 
   window.dispatchEvent(new CustomEvent("m-ai-a:loaded"));
+  window.dispatchEvent(new CustomEvent("embed-assistant:loaded")); // the old name, an alias until 1.0.48
 })();

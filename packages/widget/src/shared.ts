@@ -5,6 +5,7 @@ declare global {
   const __APP_FILE__: string;
   interface Window {
     MAiA?: MAiAApi;
+    EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
     __mAiAMount?: (ctx: MountContext) => AppHandle;
   }
 }
