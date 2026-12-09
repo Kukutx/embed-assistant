@@ -15,7 +15,8 @@
  * - Turning them back on clears the passwords people had, unless the owner keeps them: a password unused since
  *   single sign-on took over may be old or known to others.
  * - Locks: the organization's row first (FOR NO KEY UPDATE, so audit entries and other rows that only reference it are
- *   not held up), then its single sign-on row; what a password started is ended before the organization row changes.
+ *   not held up), then its single sign-on row, then its people's rows (in id order) before what a password started is
+ *   ended, as each person's own changes and sign-ins take their row first; then the organization row changes.
  */
 import type { Services } from "../http/env.js";
 import type { Sql } from "../db/pool.js";
@@ -39,13 +40,18 @@ export const lastSsoOwnerRefusal = () =>
 /** Issuers compare without a final "/" (the saved issuer has none; a provider may send one). */
 const trimIssuer = (issuer: string) => issuer.replace(/\/+$/, "");
 
-/** Whether an enabled owner of the organization is linked to this issuer (has signed in with it), other than `except`. */
+/**
+ * Whether an enabled owner of the organization is linked to this issuer (has signed in with it), other than `except`,
+ * and can still sign in with it: their e-mail domain is among single sign-on's e-mail domains, when it has any (as
+ * domainsExcludeOwners counts them).
+ */
 export async function ownerLinked(tx: Tx, tenantId: string, issuer: string, except: string | null = null): Promise<boolean> {
   const wanted = trimIssuer(issuer);
   const rows = await tx`
-    SELECT 1 FROM console_users
-    WHERE tenant_id = ${tenantId} AND role = 'owner' AND NOT disabled AND rtrim(oidc_issuer, '/') = ${wanted} AND oidc_subject IS NOT NULL
-      AND id IS DISTINCT FROM ${except} LIMIT 1`;
+    SELECT 1 FROM console_users u LEFT JOIN sso_configs s ON s.tenant_id = u.tenant_id
+    WHERE u.tenant_id = ${tenantId} AND u.role = 'owner' AND NOT u.disabled AND rtrim(u.oidc_issuer, '/') = ${wanted} AND u.oidc_subject IS NOT NULL
+      AND (s.allowed_domains IS NULL OR cardinality(s.allowed_domains) = 0 OR lower(split_part(u.email, '@', 2)) = ANY (s.allowed_domains))
+      AND u.id IS DISTINCT FROM ${except} LIMIT 1`;
   return rows.length === 1;
 }
 
@@ -61,11 +67,15 @@ export async function ssoReady(tx: Tx, tenantId: string): Promise<boolean> {
 
 /**
  * Ends what a password started in the organization: set-password links, sign-ins waiting for their next step and
- * password sessions (in the order a link's use takes them). Sessions are also refused while passwords are off (a
- * sign-in finishing at this moment cannot slip past); deleting them keeps them from coming back when passwords are
- * turned on again.
+ * password sessions (in the order a link's use takes them). Sessions are also refused while passwords are off; deleting
+ * them keeps them from coming back when passwords are turned on again.
+ *
+ * The people's rows first, in id order: each person's password change, factor change and sign-in takes their row before
+ * their sessions and waiting sign-ins, so they run before or after this, never in a deadlock, and a sign-in finishing
+ * at this moment (its row taken, its session not committed yet) has its session ended too.
  */
 export async function endPasswordWork(tx: Tx, tenantId: string): Promise<void> {
+  await tx`SELECT 1 FROM console_users WHERE tenant_id = ${tenantId} ORDER BY id FOR NO KEY UPDATE`;
   await tx`DELETE FROM console_password_links WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
   await tx`DELETE FROM console_pending_sign_ins WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
   await tx`DELETE FROM console_sessions WHERE method = 'password' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
@@ -73,14 +83,17 @@ export async function endPasswordWork(tx: Tx, tenantId: string): Promise<void> {
 
 /**
  * After an enabled owner finished a single sign-on with the organization's current configuration (`issuer` as the
- * provider sent it): records it, and turns the organization's passwords off once per set-up. Run it in a transaction.
- * True when it turned them off.
+ * provider sent it; `revision`: the configuration's `updated_at` as the sign-in read it): records it, and turns the
+ * organization's passwords off once per set-up. Run it in a transaction. True when it turned them off.
+ * A configuration saved since the sign-in read it (another owner's new client secret, say) is not counted: it waits
+ * for an owner's sign-in with it.
  */
-export async function ownerSignedIn(tx: Tx, tenantId: string, issuer: string): Promise<boolean> {
+export async function ownerSignedIn(tx: Tx, tenantId: string, issuer: string, revision: Date): Promise<boolean> {
   const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
-  const [sso] = await tx<{ enabled: boolean; issuer: string; passwords_off_at: Date | null }[]>`
-    SELECT enabled, issuer, passwords_off_at FROM sso_configs WHERE tenant_id = ${tenantId} FOR NO KEY UPDATE`;
+  const [sso] = await tx<{ enabled: boolean; issuer: string; passwords_off_at: Date | null; updated_at: Date }[]>`
+    SELECT enabled, issuer, passwords_off_at, updated_at FROM sso_configs WHERE tenant_id = ${tenantId} FOR NO KEY UPDATE`;
   if (!t || !sso?.enabled || sso.issuer !== trimIssuer(issuer)) return false;
+  if (sso.updated_at.getTime() !== revision.getTime()) return false;
   // Checked again under the locks: the owner may have been disabled since the sign-in.
   if (!(await ownerLinked(tx, tenantId, sso.issuer))) return false;
   await tx`UPDATE sso_configs SET owner_signed_in_at = now() WHERE tenant_id = ${tenantId}`;

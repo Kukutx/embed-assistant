@@ -99,12 +99,13 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   };
 
   /**
-   * An enabled owner finished a single sign-on: recorded, and the organization's passwords turned off once per set-up
-   * (in its own transaction, after the one that linked them). A failure is logged: the next owner sign-in tries again.
+   * An enabled owner finished a single sign-on with the configuration saved at `revision`: recorded, and the
+   * organization's passwords turned off once per set-up (in its own transaction, after the one that linked them). A
+   * failure is logged: the next owner sign-in tries again.
    */
-  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string) => {
+  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string, revision: Date) => {
     try {
-      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer))) {
+      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer, revision))) {
         await passwordsTurnedOff(s, tenantId, c.req.routePath, {
           ip: c.get("clientAddress") ?? null,
           userAgent: c.req.header("user-agent") ?? null,
@@ -220,7 +221,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         return fail(result.reason);
       }
       await audit(c, sso.tenant_id, "auth.login", { id: result.user.id, name: result.user.email });
-      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer);
+      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer, sso.updated_at);
       return c.redirect(consoleUrl({ code: await createLoginCode(sql, result.user.id) }), 302);
     } catch (err) {
       if (!(err instanceof OidcError)) s.log.error({ err }, "single sign-on failed");

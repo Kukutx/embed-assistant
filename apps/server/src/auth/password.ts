@@ -182,6 +182,9 @@ export class PasswordHasher {
       this.raw = this.wasm.raw;
       this.queue = new HashQueue(1, 10);
     }
+    // The fixed hash for unknown e-mails, made now (the hasher is made when the server starts): otherwise the first
+    // unknown e-mail would take two hashes and answer more slowly than a known one. A failure is retried at that use.
+    this.fixedHash().catch(() => undefined);
   }
 
   private compute(password: string, salt: Buffer, p: Argon2Params, tagLength: number, counted = true): Promise<Buffer> {
@@ -212,10 +215,12 @@ export class PasswordHasher {
     return !p || p.memory !== this.params.memory || p.passes !== this.params.passes || p.parallelism !== this.params.parallelism;
   }
 
-  /** One hash against a fixed value, so a sign-in for an unknown e-mail takes as long as one for a known one. */
-  async dummy(password: string): Promise<void> {
-    // Made once, with today's parameters (not counted: it is not part of a request's work). A failed attempt (a full
-    // queue) is not kept: the next call makes it again, so unknown e-mails do not keep answering otherwise than known ones.
+  /**
+   * The fixed value unknown e-mails are checked against: made once, with today's parameters (not counted: it is not
+   * part of a request's work). A failed attempt (a full queue) is not kept: the next call makes it again, so unknown
+   * e-mails do not keep answering otherwise than known ones.
+   */
+  private fixedHash(): Promise<string> {
     this.dummyHash ??= (async () => {
       const salt = nodeCrypto.randomBytes(SALT_BYTES);
       return encodePhc(this.params, salt, await this.compute(nodeCrypto.randomBytes(24).toString("base64url"), salt, this.params, TAG_BYTES, false));
@@ -223,7 +228,12 @@ export class PasswordHasher {
       this.dummyHash = null;
       throw err;
     });
-    await this.verify(await this.dummyHash, password || " ");
+    return this.dummyHash;
+  }
+
+  /** One hash against a fixed value, so a sign-in for an unknown e-mail takes as long as one for a known one. */
+  async dummy(password: string): Promise<void> {
+    await this.verify(await this.fixedHash(), password || " ");
   }
 
   async close(): Promise<void> {

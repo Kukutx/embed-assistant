@@ -10,6 +10,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/console.js";
 import { issueLink } from "../src/auth/links.js";
+import { ownerSignedIn } from "../src/auth/localPasswords.js";
 import { clearOidcCaches } from "../src/auth/oidc.js";
 import { createTenant } from "../src/db/store.js";
 import { recordAudit } from "../src/lib/audit.js";
@@ -493,6 +494,44 @@ describe.skipIf(!DB)("local passwords and single sign-on (postgres)", () => {
       expect((await t.admin("PATCH", `/users/${a.id}`, { disabled: true })).status).toBe(200);
       expect((await t.admin("PATCH", `/users/${c.id}`, { disabled: true })).body.error.details).toMatchObject({ reason: "last_sso_owner" });
       void session;
+    });
+
+    it("counts only owners whose e-mail domain single sign-on still admits", async () => {
+      const { owner: a } = await ready();
+      // Another owner linked to the same provider, from a domain the e-mail domains then leave out.
+      const b = await t.user("owner", "bea@elsewhere.example");
+      await ssoSession(asPerson(b, "bea"));
+      expect((await setupSso({ allowedDomains: ["acme.example"] })).status).toBe(200);
+      for (const [what, r] of [
+        ["demote", await t.admin("PATCH", `/users/${a.id}`, { role: "admin" })],
+        ["disable", await t.admin("PATCH", `/users/${a.id}`, { disabled: true })],
+        ["remove", await t.admin("DELETE", `/users/${a.id}`)],
+      ] as const) {
+        expect(r.status, what).toBe(409);
+        expect(r.body.error.details, what).toMatchObject({ reason: "last_sso_owner" });
+      }
+      // Admitted again: either may go.
+      expect((await setupSso({ allowedDomains: ["acme.example", "elsewhere.example"] })).status).toBe(200);
+      expect((await t.admin("PATCH", `/users/${a.id}`, { role: "admin" })).status).toBe(200);
+    });
+  });
+
+  describe("a single sign-on finished with settings saved over meanwhile", () => {
+    it("does not count it: the new settings wait for an owner's sign-in with them", async () => {
+      const owner = await linked("owner");
+      expect((await setupSso()).status).toBe(200);
+      const [used] = await t.sql<{ updated_at: Date }[]>`SELECT updated_at FROM sso_configs WHERE tenant_id = ${t.tenantId}`;
+      // Another owner saves a wrong client secret while this sign-in talks to the provider.
+      expect((await setupSso({ clientSecret: "typo" })).status).toBe(200);
+      expect(await t.sql.begin((tx) => ownerSignedIn(tx, t.tenantId, issuer, used!.updated_at))).toBe(false);
+      expect(await passwordsOn()).toBe(true);
+      expect((await t.admin("GET", "/sso")).body).toMatchObject({ ownerLinked: false });
+      expect((await t.admin("PATCH", "/settings", { localPasswords: false })).body.error.details).toMatchObject({ reason: "sso_owner_required" });
+      // With the settings it used, it counts.
+      const [now] = await t.sql<{ updated_at: Date }[]>`SELECT updated_at FROM sso_configs WHERE tenant_id = ${t.tenantId}`;
+      expect(await t.sql.begin((tx) => ownerSignedIn(tx, t.tenantId, issuer, now!.updated_at))).toBe(true);
+      expect(await passwordsOn()).toBe(false);
+      void owner;
     });
   });
 });

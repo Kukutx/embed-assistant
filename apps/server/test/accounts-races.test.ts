@@ -385,7 +385,7 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
       () => t.auth("/auth/setup/totp/confirm", { pending: step.body.pending, code: codeOf(setup.secret) }, { ip: ip() }),
     );
     expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(410);
-    expect(r.body.error.details.reason).toBe("pending_expired");
+    expect(r.body.error.details.reason).toBe("factor_added");
     const [row] = await t.sql<{ kept: boolean; codes: number }[]>`
       SELECT totp_secret_enc = ${first} AS kept, (SELECT count(*)::int FROM console_recovery_codes c WHERE c.user_id = u.id) AS codes
       FROM console_users u WHERE id = ${admin.id}`;
@@ -401,6 +401,50 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect((await t.auth("/auth/setup/totp/confirm", { pending: a.body.pending, code: codeOf(setup.secret) }, { ip: ip() })).status).toBe(200);
     const [left] = await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_pending_sign_ins WHERE user_id = ${admin.id} AND purpose = 'setup'`;
     expect(left!.n).toBe(0);
+  });
+
+  it("tells a setup ended by a factor set up in another tab from one that expired", async () => {
+    const admin = await t.user("admin");
+    await withPassword(admin.id, PW);
+    const start = async () => {
+      const r = await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() });
+      expect(r.body.next).toBe("setup");
+      return r.body.pending as string;
+    };
+    const ended = (r: { status: number; body: any }) => [r.status, r.body?.error?.details?.reason];
+    // Expired: said as such.
+    const late = await start();
+    await t.sql`UPDATE console_pending_sign_ins SET expires_at = now() - interval '1 second' WHERE token_hash = ${sha256(late)}`;
+    expect(ended(await t.auth("/auth/setup/totp", { pending: late }, { ip: ip() }))).toEqual([410, "pending_expired"]);
+    // Another tab sets up the authenticator app first: every step of this one says why it ended.
+    const [a, b] = [await start(), await start()];
+    const setupB = (await t.auth("/auth/setup/totp", { pending: b }, { ip: ip() })).body;
+    const setupA = (await t.auth("/auth/setup/totp", { pending: a }, { ip: ip() })).body;
+    expect((await t.auth("/auth/setup/totp/confirm", { pending: a, code: codeOf(setupA.secret) }, { ip: ip() })).status).toBe(200);
+    expect(ended(await t.auth("/auth/setup/totp/confirm", { pending: b, code: codeOf(setupB.secret) }, { ip: ip() }))).toEqual([410, "factor_added"]);
+    expect(ended(await t.auth("/auth/setup/totp", { pending: b }, { ip: ip() }))).toEqual([410, "factor_added"]);
+    expect(ended(await t.auth("/auth/setup/passkey/options", { pending: b }, { ip: ip() }))).toEqual([410, "factor_added"]);
+    expect(ended(await t.auth("/auth/setup/postpone", { pending: b }, { ip: ip() }))).toEqual([410, "factor_added"]);
+    // Its token says nothing on the code step, and nothing once it would have expired.
+    expect(ended(await t.auth("/auth/second-factor", { pending: b, code: "000000" }, { ip: ip() }))).toEqual([410, "pending_expired"]);
+    await t.sql`UPDATE console_ended_sign_ins SET expires_at = now() - interval '1 second' WHERE token_hash = ${sha256(b)}`;
+    expect(ended(await t.auth("/auth/setup/totp", { pending: b }, { ip: ip() }))).toEqual([410, "pending_expired"]);
+  });
+
+  it("tells a setup that a factor was added in My account meanwhile", async () => {
+    const owner = await t.user("owner");
+    const admin = await t.user("editor");
+    await withPassword(admin.id, PW);
+    // Promoted with 7 days to set one up: the setup can be postponed, and the person signed in meanwhile.
+    expect((await t.call(owner.token, "PATCH", `/users/${admin.id}`, { role: "admin" })).status).toBe(200);
+    const first = await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() });
+    expect(first.body).toMatchObject({ next: "setup", postponable: true });
+    const session = (await t.auth("/auth/setup/postpone", { pending: first.body.pending }, { ip: ip() })).body.token as string;
+    const other = await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() });
+    const s = (await t.call(session, "POST", "/me/totp", { current: PW })).body;
+    expect((await t.call(session, "POST", "/me/totp/confirm", { code: codeOf(s.secret) })).status).toBe(200);
+    const r = await t.auth("/auth/setup/totp", { pending: other.body.pending }, { ip: ip() });
+    expect([r.status, r.body?.error?.details?.reason]).toEqual([410, "factor_added"]);
   });
 
   it("asks for the second factor a person set up while the sign-in was finishing", async () => {
@@ -499,6 +543,142 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect(s.status).toBe(410);
   });
 
+  /** Single sign-on ready to be the only way in (an enabled owner linked to it): passwords may be turned off. Returns that owner. */
+  const ssoReadyOwner = async () => {
+    const issuer = "https://idp.example.org";
+    await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, owner_signed_in_at) VALUES (${t.tenantId}, true, ${issuer}, 'c', now())`;
+    const owner = await t.user("owner");
+    await t.sql`UPDATE console_users SET oidc_issuer = ${issuer}, oidc_subject = ${`sub-${owner.id}`} WHERE id = ${owner.id}`;
+    return owner;
+  };
+
+  it("runs a password change and passwords turned off one after the other, without a deadlock", async () => {
+    const owner = await ssoReadyOwner();
+    const email = "change.off@acme.example";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    const current = (await redeemLoginCode(t.sql, await createLoginCode(t.sql, v.id), 1, { ip: null, userAgent: null }))!.token;
+    const other = await createSession(t.sql, v.id, 1, { ip: null, userAgent: null }, "password", "totp");
+    await pendingFor(email, PW_V);
+    // Another request on the person's password session holds that row for a moment: the password change (the person's
+    // row, then their sessions, then their waiting sign-ins) and turning passwords off (the organization's waiting
+    // sign-ins and password sessions) both wait for it.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const hold = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_sessions WHERE token_hash = ${sha256(other.token)} FOR UPDATE`;
+      locked();
+      await released;
+    });
+    await isLocked;
+    const change = t.call(current, "PUT", "/me/password", { current: PW_V, password: "a brand new passphrase for the evening tide" });
+    let off: ReturnType<typeof t.call> | null = null;
+    try {
+      await lockWaiters(t.sql, 1);
+      off = t.call(owner.token, "PATCH", "/settings", { localPasswords: false });
+      await lockWaiters(t.sql, 2);
+    } finally {
+      release();
+      await hold;
+    }
+    const [c, o] = await Promise.all([change, off!]);
+    expect([c.status, o.status], JSON.stringify([c.body?.error, o.body?.error])).toEqual([204, 200]);
+    const [left] = await t.sql<{ sessions: number; pending: number; on: boolean }[]>`
+      SELECT (SELECT count(*)::int FROM console_sessions WHERE user_id = ${v.id} AND method = 'password') AS sessions,
+        (SELECT count(*)::int FROM console_pending_sign_ins WHERE user_id = ${v.id}) AS pending,
+        (SELECT local_passwords FROM tenants WHERE id = ${t.tenantId}) AS on`;
+    expect(left).toEqual({ sessions: 0, pending: 0, on: false });
+  });
+
+  it("keeps no session of a password sign-in finishing while passwords go off and on again", async () => {
+    const owner = await ssoReadyOwner();
+    const viewer = await t.user("viewer");
+    await withPassword(viewer.id, PW);
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let opened!: () => void;
+    const isOpened = new Promise<void>((r) => (opened = r));
+    let token = "";
+    // The end of a password sign-in: the person's row, the account checked under it, then the session, held before it commits.
+    const signIn = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_users WHERE id = ${viewer.id} FOR NO KEY UPDATE`;
+      token = (await createSession(tx, viewer.id, 1, { ip: null, userAgent: null }, "password", null)).token;
+      opened();
+      await released;
+    });
+    await isOpened;
+    const off = t.call(owner.token, "PATCH", "/settings", { localPasswords: false });
+    // Turning passwords off waits for the sign-in to end: what it opened is then ended with the rest.
+    const waited = await Promise.race([off.then(() => false), lockWaiters(t.sql, 1).then(() => true, () => false)]);
+    release();
+    await signIn;
+    expect((await off).status).toBe(200);
+    expect((await t.call(owner.token, "PATCH", "/settings", { localPasswords: true, keepPasswords: true })).status).toBe(200);
+    expect(waited, "turning passwords off waited for the sign-in").toBe(true);
+    expect((await t.call(token, "GET", "/me")).status).toBe(401);
+    expect(await t.sql`SELECT 1 FROM console_sessions WHERE user_id = ${viewer.id} AND method = 'password'`).toHaveLength(0);
+  });
+
+  it("ends a person's waiting sign-ins when they are disabled or their role changes, so they cannot finish later", async () => {
+    const owner = await t.user("owner");
+    const email = "disabled.later@acme.example";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    const pending = await pendingFor(email, PW_V);
+    expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: true })).status).toBe(200);
+    expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: false })).status).toBe(200);
+    const late = await code(pending, codeOf(v.secret));
+    expect(late.status, late.body?.next ?? late.body?.error?.details?.reason).toBe(410);
+    expect(late.body.error.details.reason).toBe("pending_expired");
+    // A role change: the sign-in began under the old one.
+    await t.sql`UPDATE console_users SET totp_last_step = NULL WHERE id = ${v.id}`;
+    const before = await pendingFor(email, PW_V);
+    expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { role: "admin" })).status).toBe(200);
+    const promoted = await code(before, codeOf(v.secret));
+    expect(promoted.status, promoted.body?.next ?? promoted.body?.error?.details?.reason).toBe(410);
+    expect(await sessionsOf(v.id)).toBe(0);
+  });
+
+  it("does not hold a person who signs in again and again with a code, whose e-mail has an account elsewhere", async () => {
+    const other = await createTenant(t.sql, "Other org M");
+    const email = "shared.m@example.org";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    await account(other, email, "editor", PW_A);
+    const a = ip();
+    // Without taking them back, the 8th code check would start a hold.
+    for (let i = 1; i <= 10; i++) {
+      // Each sign-in its own time step (a code works once).
+      await t.sql`UPDATE console_users SET totp_last_step = NULL WHERE id = ${v.id}`;
+      const p = await t.auth("/auth/password", { email, password: PW_V, tenant: t.tenantId }, { ip: a });
+      expect(p.status, `password ${i}: ${p.body?.error?.details?.reason}`).toBe(200);
+      // A wrong code first, as a person may type: also taken back when the sign-in completes.
+      if (i % 3 === 0) expect((await t.auth("/auth/second-factor", { pending: p.body.pending, code: wrongOf(v.secret) }, { ip: a })).status).toBe(401);
+      const r = await t.auth("/auth/second-factor", { pending: p.body.pending, code: codeOf(v.secret) }, { ip: a });
+      expect(r.status, `code ${i}: ${r.body?.error?.details?.reason}`).toBe(200);
+    }
+    await backgroundIdle();
+  }, 60_000);
+
+  it("takes back only what a sign-in counted from the address it completes from", async () => {
+    const other = await createTenant(t.sql, "Other org N");
+    const email = "shared.n@example.org";
+    await account(t.tenantId, email, "editor", PW_V);
+    const mine = await account(other, email, "editor", PW_A);
+    const [y, x] = [ip(), ip()];
+    for (let i = 0; i < 9; i++) expect((await t.auth("/auth/password", { email, password: `guess ${i} for the victim`, tenant: t.tenantId }, { ip: y })).status).toBe(401);
+    // The account elsewhere: its password and two wrong codes from one address, its right code from the address of the guesses.
+    const p = await t.auth("/auth/password", { email, password: PW_A, tenant: other }, { ip: x });
+    expect(p.body.next).toBe("second-factor");
+    for (let i = 0; i < 2; i++) expect((await t.auth("/auth/second-factor", { pending: p.body.pending, code: wrongOf(mine.secret) }, { ip: x })).status).toBe(401);
+    expect((await t.auth("/auth/second-factor", { pending: p.body.pending, code: codeOf(mine.secret) }, { ip: y })).status).toBe(200);
+    // Only its last code was counted from there, and only that is taken back there (not what was counted from the other
+    // address): the 10th guess is let through, the 11th starts the hold.
+    expect((await t.auth("/auth/password", { email, password: "one more guess for the victim", tenant: t.tenantId }, { ip: y })).status).toBe(401);
+    const held = await t.auth("/auth/password", { email, password: PW_V, tenant: t.tenantId }, { ip: y });
+    expect(held.status, held.body?.next).toBe(401);
+    await backgroundIdle();
+  });
+
   it("does not turn passwords off for an owner disabled since their single sign-on", async () => {
     const issuer = "https://idp.example.org";
     await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${t.tenantId}, true, ${issuer}, 'c')`;
@@ -506,7 +686,8 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     const o2 = await t.user("owner");
     await t.sql`UPDATE console_users SET oidc_issuer = ${issuer}, oidc_subject = 'sub-1' WHERE id = ${o1.id}`;
     expect((await t.call(o2.token, "PATCH", `/users/${o1.id}`, { disabled: true })).status).toBe(200);
-    expect(await t.sql.begin((tx) => ownerSignedIn(tx, t.tenantId, issuer))).toBe(false);
+    const [sso] = await t.sql<{ updated_at: Date }[]>`SELECT updated_at FROM sso_configs WHERE tenant_id = ${t.tenantId}`;
+    expect(await t.sql.begin((tx) => ownerSignedIn(tx, t.tenantId, issuer, sso!.updated_at))).toBe(false);
     expect((await t.sql<{ on: boolean }[]>`SELECT local_passwords AS on FROM tenants WHERE id = ${t.tenantId}`)[0]!.on).toBe(true);
   });
 });

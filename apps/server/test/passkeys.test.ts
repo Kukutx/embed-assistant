@@ -380,11 +380,76 @@ describe.skipIf(!DB)("passkeys (postgres)", () => {
       await t.sql`UPDATE console_passkeys SET rp_id = 'staging.example.com' WHERE user_id = ${u.id} AND name = 'There'`;
       const keys = await t.sql<{ id: string; name: string }[]>`SELECT id, name FROM console_passkeys WHERE user_id = ${u.id} ORDER BY name`;
       for (const k of keys) {
-        const [r] = await whileHeld((tx) => tx`SELECT 1 FROM console_users WHERE id = ${u.id} FOR UPDATE`, 1, () => [
-          t.call(token, "DELETE", `/me/passkeys/${k.id}`, { current: PW }) as Promise<{ status: number }>,
-        ]);
+        // The row is held only once the request has passed its first checks and its step-up: what waits for it then is
+        // the change itself.
+        const real = t.s.passwords;
+        let checking!: () => void;
+        const isChecking = new Promise<void>((r) => (checking = r));
+        let go!: () => void;
+        const going = new Promise<void>((r) => (go = r));
+        t.s.passwords = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+          verify: async (stored: string, password: string) => {
+            checking();
+            await going;
+            return real.verify(stored, password);
+          },
+        });
+        let removed: Promise<{ status: number }> | undefined;
+        try {
+          removed = t.call(token, "DELETE", `/me/passkeys/${k.id}`, { current: PW });
+          await isChecking;
+        } finally {
+          t.s.passwords = real;
+        }
+        const [r] = await whileHeld((tx) => tx`SELECT 1 FROM console_users WHERE id = ${u.id} FOR UPDATE`, 1, () => {
+          go();
+          return [removed!];
+        }).catch((err: Error) => {
+          throw new Error(`${k.name}: ${err.message}`);
+        });
         expect(r!.status, k.name).toBe(204);
       }
+    });
+
+    it("lets a sign-out end the session only before or after a passkey is stored with it, not in between", async () => {
+      const u = await person("editor");
+      const token = (await signIn(u.email)).token as string;
+      const options = (await t.call(token, "POST", "/me/passkeys/options", { current: PW })).body;
+      const key = new SoftAuthenticator(RP, ORIGIN);
+      const other = await person("editor");
+      // Another row with the same credential, not committed yet: the passkey's store waits for it, after the session check.
+      let undo!: () => void;
+      const undone = new Promise<void>((r) => (undo = r));
+      let inserted!: () => void;
+      const isInserted = new Promise<void>((r) => (inserted = r));
+      const holder = t.sql
+        .begin(async (tx) => {
+          await tx`INSERT INTO console_passkeys (id, user_id, credential_id, public_key, rp_id, name) VALUES ('psk_hold1', ${other.id}, ${key.id}, '\\x00', ${RP}, 'hold')`;
+          inserted();
+          await undone;
+          throw new Error("rolled back");
+        })
+        .catch(() => undefined);
+      await isInserted;
+      const order: string[] = [];
+      const added = t.call(token, "POST", "/me/passkeys", { response: key.register(options), name: "Phone" }).then((r) => (order.push("added"), r));
+      let out = "";
+      let logout: Promise<unknown> | undefined;
+      try {
+        await lockWaiters(t.sql, 1);
+        logout = t.call(token, "POST", "/logout").then((r) => (order.push("logout"), r));
+        out = await Promise.race([logout.then(() => "signed out first"), lockWaiters(t.sql, 2).then(() => "sign-out waited", () => "no wait")]);
+      } finally {
+        undo();
+        await holder;
+      }
+      const r = await added;
+      await logout;
+      expect(r.status, r.body?.error?.details?.reason).toBe(200);
+      await backgroundIdle();
+      expect(out, "the sign-out waits while the passkey is being stored").toBe("sign-out waited");
+      expect(order).toEqual(["added", "logout"]);
+      expect((await t.call(token, "GET", "/me")).status).toBe(401);
     });
 
     it("ties My account's challenge to the session that asked, for 5 minutes", async () => {

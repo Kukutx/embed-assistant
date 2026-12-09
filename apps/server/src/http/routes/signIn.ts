@@ -180,7 +180,8 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
         await accounts.audit(tx, link.account, "auth.password-set", { purpose: link.purpose }, meta);
         const account: AccountRow | null = await accounts.account(id, tx);
         if (!account || !qualifies(account)) throw linkInvalid();
-        return accounts.next(tx, account, meta);
+        // No password attempt was counted for this step: a sign-in that completes from it takes none back.
+        return accounts.next(tx, account, meta, false);
       });
       return c.json(step);
     });
