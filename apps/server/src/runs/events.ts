@@ -13,6 +13,10 @@ const OLD_CHANNEL = "ea_run_events"; // alias until 1.0.48
 const OLD_CONV_CHANNEL = "ea_conversation_events"; // alias until 1.0.48
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
+/** Most announcements sent in one statement. */
+const ANNOUNCE_BATCH = 500;
+/** Longest wait for the last announcements when the server stops. */
+const FLUSH_MAX_MS = 5000;
 
 export type RunEventData<T extends RunEventType> = Extract<RunEvent, { type: T }>["data"];
 /** Appends the next event of a run in progress. */
@@ -29,18 +33,41 @@ export interface RunAnnouncement {
   event: RunEvent | null;
 }
 
+export interface RunEventBusOptions {
+  /**
+   * Opens the connection that sends announcements (one, apart from the pool), when the first is sent.
+   * Without it they go through the pool.
+   */
+  announcer?: () => Sql;
+}
+
 /**
  * Run events are persisted (source of truth, enables resume) and delivered: in-process to this
  * instance's subscribers, and to other instances in the NOTIFY payload, so a stream rarely needs
  * to read the table. Each instance ignores the echo of its own notifications.
+ *
+ * Postgres commits transactions that sent NOTIFY one at a time, across the whole server. So an
+ * instance has at most one such statement in flight: an event appended meanwhile is stored
+ * without NOTIFY and announced right after, with the others that waited, in one statement.
+ * That statement has a connection of its own, as listening does, so it never waits behind
+ * another query (a slow report, say) on a connection of the pool.
  */
 export class RunEventBus {
   private readonly local = new EventEmitter();
   private listening: Promise<unknown> | null = null;
   /** Tells this instance's notifications apart from other instances'. */
   readonly instanceId = randomUUID();
+  /** Announcements of events already stored, in the order they were stored: for the new channel and the old. */
+  private queued: [string, string][] = [];
+  /** The statement that sends notifications, while one is in flight. */
+  private announcing: Promise<void> | null = null;
+  private announcer: Sql | null = null;
+  private closed = false;
 
-  constructor(private readonly sql: Sql) {
+  constructor(
+    private readonly sql: Sql,
+    private readonly opts: RunEventBusOptions = {},
+  ) {
     this.local.setMaxListeners(0);
   }
 
@@ -56,8 +83,9 @@ export class RunEventBus {
   }
 
   /**
-   * Store an event and announce it, in one statement. The run's executor is its only writer and
-   * appends one event at a time, so events commit, and are announced, in sequence order.
+   * Store an event and announce it. The run's executor is its only writer and appends one event
+   * at a time, and announcements leave in the order events were stored, so events commit, and are
+   * announced, in sequence order.
    */
   async append<T extends RunEventType>(
     runId: string,
@@ -66,20 +94,97 @@ export class RunEventBus {
     data: RunEventData<T>,
   ): Promise<void> {
     // Events up to 7500 bytes travel in the payload; larger ones are read from the table.
-    const [row] = await this.sql<{ event: string }[]>`
-      WITH e AS (
-        INSERT INTO run_events (run_id, seq, type, data) VALUES (${runId}, ${seq}, ${type}, ${this.sql.json(data as never)})
+    const stored = (sql: Sql) => sql`
+      e AS (
+        INSERT INTO run_events (run_id, seq, type, data) VALUES (${runId}, ${seq}, ${type}, ${sql.json(data as never)})
         RETURNING run_id, seq, type, data, created_at),
       m AS (
         SELECT run_id, seq, json_build_object('seq', seq, 'runId', run_id, 'type', type, 'data', data,
           'ts', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text AS event
-        FROM e)
-      SELECT m.event, pg_notify(${CHANNEL}, json_build_object('i', ${this.instanceId}::text, 'r', m.run_id, 's', m.seq,
-          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified,
-        pg_notify(${OLD_CHANNEL}, json_build_object('i', ${this.instanceId}::text, 'n', 1, 'r', m.run_id, 's', m.seq,
-          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified_old
-      FROM m`;
-    this.deliver({ runId, seq, event: JSON.parse(row!.event) as RunEvent });
+        FROM e),
+      n AS (
+        SELECT m.event, json_build_object('i', ${this.instanceId}::text, 'r', m.run_id, 's', m.seq,
+          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text AS payload,
+          json_build_object('i', ${this.instanceId}::text, 'n', 1, 'r', m.run_id, 's', m.seq,
+          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text AS old_payload
+        FROM m)`;
+    let event: string;
+    if (this.announcing) {
+      // Stored without NOTIFY, so this commit does not wait in line; announced once the statement in flight ends.
+      const [row] = await this.sql<{ event: string; payload: string; old_payload: string }[]>`WITH ${stored(this.sql)} SELECT event, payload, old_payload FROM n`;
+      this.queued.push([row!.payload, row!.old_payload]);
+      this.announce();
+      event = row!.event;
+    } else {
+      // Nothing in flight, so nothing waits either (see announce): stored and announced in one statement.
+      const sql = this.announcerSql();
+      const statement = sql<{ event: string }[]>`
+        WITH ${stored(sql)} SELECT n.event, pg_notify(${CHANNEL}, n.payload)::text AS notified, pg_notify(${OLD_CHANNEL}, n.old_payload)::text AS notified_old FROM n`;
+      this.announcing = this.track(statement);
+      const [row] = await statement;
+      event = row!.event;
+    }
+    this.deliver({ runId, seq, event: JSON.parse(event) as RunEvent });
+  }
+
+  /**
+   * Send the announcements that wait, in one statement, unless one that notifies is in flight: its end
+   * calls this again. So announcements wait only while a statement that notifies is in flight.
+   */
+  private announce(): void {
+    if (this.announcing || !this.queued.length) return;
+    const batch = this.queued.splice(0, ANNOUNCE_BATCH);
+    const payloads = batch.map(([p]) => p);
+    const old = batch.map(([, o]) => o);
+    // Lost if this fails, as a notification can be: a stream elsewhere then reads the table within 2 seconds.
+    this.announcing = this.track(
+      this.announcerSql()`
+        SELECT count(pg_notify(${CHANNEL}, p))::int AS n, count(pg_notify(${OLD_CHANNEL}, o))::int AS old
+        FROM unnest(${payloads}::text[], ${old}::text[]) AS x(p, o)`,
+    );
+  }
+
+  /** Ends when `statement` does, failed or not (a failed append throws to its caller); then the announcements that wait leave. */
+  private track(statement: Promise<unknown>): Promise<void> {
+    return statement
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        this.announcing = null;
+        this.announce();
+      });
+  }
+
+  /** The connection that sends announcements, opened at the first; the pool once closed or without one. */
+  private announcerSql(): Sql {
+    if (this.closed || !this.opts.announcer) return this.sql;
+    return (this.announcer ??= this.opts.announcer());
+  }
+
+  /** Waits (up to `maxMs`) until the announcements that wait have been sent; false when some still wait. */
+  async flush(maxMs = FLUSH_MAX_MS): Promise<boolean> {
+    const deadline = Date.now() + maxMs;
+    while (this.announcing && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([this.announcing, new Promise((r) => (timer = setTimeout(r, deadline - Date.now())))]);
+      clearTimeout(timer);
+    }
+    return !this.announcing && !this.queued.length;
+  }
+
+  /**
+   * Before the pool closes: the last announcements are sent (for up to `maxMs`), then their connection
+   * closes, at once when some could not be sent: those left go through the pool, which closes next.
+   */
+  async close(maxMs = FLUSH_MAX_MS): Promise<boolean> {
+    const sent = await this.flush(maxMs);
+    this.closed = true;
+    const announcer = this.announcer;
+    this.announcer = null;
+    await announcer?.end({ timeout: sent ? 5 : 0 }).catch(() => {});
+    return sent;
   }
 
   /**

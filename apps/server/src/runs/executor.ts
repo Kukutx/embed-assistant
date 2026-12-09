@@ -121,8 +121,14 @@ const withHelpers = (usage: { inputTokens: number; outputTokens: number }, t: Ru
   return { inputTokens: usage.inputTokens + h.inputTokens, outputTokens: usage.outputTokens + h.outputTokens };
 };
 
-/** Text is sent at once for the first piece, then every FLUSH_MS or FLUSH_CHARS, whichever comes first. */
+/**
+ * Text is sent at once for the first piece, then every FLUSH_MS during the answer's first FLUSH_FAST_FOR_MS and
+ * every FLUSH_LATER_MS after that, or at FLUSH_CHARS, whichever comes first. Each piece is a database write;
+ * once the first lines are shown, the visitor reads while the rest arrives.
+ */
 const FLUSH_MS = 150;
+const FLUSH_FAST_FOR_MS = 1000;
+const FLUSH_LATER_MS = 250;
 const FLUSH_CHARS = 400;
 const HEARTBEAT_MS = 2000;
 /** Default of RUN_REAPER_STALE_MS: a run without a heartbeat for this long lost its executor. */
@@ -657,6 +663,8 @@ export class RunExecutor {
 
       let pending = "";
       let lastFlush = 0;
+      /** When the first piece of text was sent. */
+      let firstFlush = 0;
       const messageId = assistantMsg.id;
       const flush = async () => {
         if (flushTimer) clearTimeout(flushTimer);
@@ -665,6 +673,7 @@ export class RunExecutor {
         const chunk = pending;
         pending = "";
         lastFlush = Date.now();
+        firstFlush ||= lastFlush;
         await send("message.delta", { messageId, text: chunk });
       };
       const push = async (t: string) => {
@@ -673,8 +682,9 @@ export class RunExecutor {
         pending += t;
         // The first piece goes out at once (lastFlush = 0); text that waits is sent by a timer if no more comes.
         const waited = Date.now() - lastFlush;
-        if (pending.length >= FLUSH_CHARS || waited >= FLUSH_MS) await flush();
-        else flushTimer ??= setTimeout(() => void flush().catch(() => {}), FLUSH_MS - waited);
+        const every = firstFlush && Date.now() - firstFlush >= FLUSH_FAST_FOR_MS ? FLUSH_LATER_MS : FLUSH_MS;
+        if (pending.length >= FLUSH_CHARS || waited >= every) await flush();
+        else flushTimer ??= setTimeout(() => void flush().catch(() => {}), every - waited);
       };
 
       let refused = false;
