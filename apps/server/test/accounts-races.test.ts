@@ -4,9 +4,11 @@
  * wrong codes; Unlock answers alike; a promotion and a link use, a reset and a code sign-in, run one after the other.
  */
 import { Secret, TOTP } from "otpauth";
+import type { TransactionSql } from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLoginCode, createSession, createUser, redeemLoginCode, updateUser } from "../src/auth/console.js";
 import { ownerSignedIn } from "../src/auth/localPasswords.js";
+import { PasswordHasher } from "../src/auth/password.js";
 import { newTotpSecret } from "../src/auth/totp.js";
 import { createTenant } from "../src/db/store.js";
 import { backgroundIdle } from "../src/lib/background.js";
@@ -272,6 +274,76 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(401);
     expect(r.body.error.details.reason).toBe("sign_in_failed");
     expect(await sessions()).toBe(before);
+  });
+
+  /** A person with this password, stored by `hasher` (today's parameters by default). */
+  const withPassword = async (id: string, password: string, hasher: PasswordHasher = t.passwords) => {
+    await t.sql`UPDATE console_users SET password_hash = ${await hasher.hash(password)} WHERE id = ${id}`;
+  };
+  const sessionsOf = async (id: string) => (await t.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_sessions WHERE user_id = ${id}`)[0]!.n;
+  /** A password sign-in that checks the password while `change` holds the person's row uncommitted; then it commits. */
+  const signInDuring = async (change: (tx: TransactionSql<{}>) => Promise<unknown>, email: string, password: string) => {
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let changed!: () => void;
+    const changing = new Promise<void>((r) => (changed = r));
+    const held = t.sql.begin(async (tx) => {
+      await change(tx);
+      changed();
+      await released;
+    });
+    let signIn: ReturnType<typeof t.auth> | undefined;
+    try {
+      await Promise.race([changing, held]);
+      signIn = t.auth("/auth/password", { email, password }, { ip: ip() });
+      await lockWaiters(t.sql, 1);
+    } finally {
+      release();
+      await Promise.allSettled([held, signIn]);
+    }
+    return signIn!;
+  };
+
+  it("opens no session for a person disabled while the sign-in was finishing", async () => {
+    const viewer = await t.user("viewer");
+    await withPassword(viewer.id, PW);
+    // Disabling keeps the password and ends the person's sessions (updateUser).
+    const r = await signInDuring((tx) => updateUser(tx, t.tenantId, viewer.id, { disabled: true }), viewer.email, PW);
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(401);
+    expect(r.body.error.details.reason).toBe("sign_in_failed");
+    const [u] = await t.sql<{ disabled: boolean; kept: boolean }[]>`SELECT disabled, password_hash IS NOT NULL AS kept FROM console_users WHERE id = ${viewer.id}`;
+    expect(u).toEqual({ disabled: true, kept: true });
+    expect(await sessionsOf(viewer.id)).toBe(0);
+  });
+
+  it("keeps a new password set while a sign-in stores the old one under today's parameters", async () => {
+    const viewer = await t.user("viewer");
+    const older = new PasswordHasher({ params: { ...t.passwords.params, passes: t.passwords.params.passes + 1 } });
+    try {
+      await withPassword(viewer.id, PW, older);
+    } finally {
+      await older.close();
+    }
+    const fresh = await t.passwords.hash(PW_A);
+    // The sign-in's rehash waits for the new password; it must not write the old one back over it.
+    const r = await signInDuring((tx) => tx`UPDATE console_users SET password_hash = ${fresh} WHERE id = ${viewer.id}`, viewer.email, PW);
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(401);
+    expect(r.body.error.details.reason).toBe("sign_in_failed");
+    const [u] = await t.sql<{ password_hash: string }[]>`SELECT password_hash FROM console_users WHERE id = ${viewer.id}`;
+    expect(u!.password_hash === fresh, "the new password was replaced").toBe(true);
+  });
+
+  it("asks for the second factor a person set up while the sign-in was finishing", async () => {
+    const viewer = await t.user("viewer");
+    await withPassword(viewer.id, PW);
+    const before = await sessionsOf(viewer.id);
+    // An authenticator app confirmed from another tab: the sign-in that checked the password must now ask for its code.
+    const secret = encrypt(t.s.secretsKey, newTotpSecret());
+    const r = await signInDuring((tx) => tx`UPDATE console_users SET totp_secret_enc = ${secret} WHERE id = ${viewer.id}`, viewer.email, PW);
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(200);
+    expect(r.body.next).toBe("second-factor");
+    expect(r.body.methods).toContain("totp");
+    expect(await sessionsOf(viewer.id)).toBe(before);
   });
 
   it("runs an owner's second-factor reset and the person's code sign-in one after the other, without a deadlock", async () => {
