@@ -285,7 +285,7 @@ export async function deleteCase(sql: Sql, suiteId: string, caseId: string): Pro
 }
 
 export async function createRun(
-  sql: Sql,
+  sql: Tx,
   p: { suite: SuiteRow; assistantId: string; assistantVersion: number; pinned: boolean; judge: boolean; createdBy: string | null },
 ): Promise<RunRow> {
   const [row] = await sql<RunRow[]>`

@@ -13,7 +13,7 @@ import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { analyzeTopicsJob } from "../src/insights/topics.js";
-import { JobWorker } from "../src/knowledge/jobs.js";
+import { JobWorker, type JobRow } from "../src/knowledge/jobs.js";
 import { FetchBlockedError } from "../src/knowledge/safeFetch.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -140,8 +140,11 @@ describe.skipIf(!DB)("private assistant (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("answers, rewrites and suggests with models on this network only, without outside search models", async () => {
@@ -234,8 +237,8 @@ describe.skipIf(!DB)("private assistant (postgres)", () => {
     Object.assign(outsideOnly, { embeddings, reranker });
     const before = outside();
     const started = await admin("POST", "/insights/topics", { days: 7 }, 202);
-    const job = { id: "job_test", type: "analyze_topics", payload: { reportId: started.id }, attempts: 1 } as unknown as Parameters<typeof analyzeTopicsJob>[1];
-    await analyzeTopicsJob({ sql, models: outsideOnly, log: s.log, publicBaseUrl: "https://assist.example" }, job);
+    const [job] = await sql<JobRow[]>`SELECT id, tenant_id, type, payload, attempts FROM jobs WHERE type = 'analyze_topics' AND payload->>'reportId' = ${started.id}`;
+    await analyzeTopicsJob({ sql, models: outsideOnly, log: s.log, publicBaseUrl: "https://assist.example" }, job!);
     const r = await admin("GET", `/insights/topics/${started.id}`);
     expect(r).toMatchObject({ status: "completed", method: "keywords" });
     expect(r.summary.leftOutQuestions).toBeGreaterThan(0);
@@ -276,8 +279,11 @@ describe.skipIf(!DB)("a private assistant's helper alias that can no longer be c
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("never sends helper, judge or topic calls to the standard models an alias falls back to meanwhile", async () => {
@@ -357,8 +363,11 @@ describe.skipIf(!DB)("a private assistant whose helper alias holds an outside mo
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("never sends its helper calls to that model once it is tried again", async () => {
@@ -452,8 +461,8 @@ describe.skipIf(!DB)("a private assistant whose helper alias holds an outside mo
     elsewhere.register(dpa, ["private"]);
     elsewhere.register(down, ["private"]);
     const again = await call("POST", "/v1/admin/insights/topics", { origin: false, body: { days: 7 } });
-    const job = { id: "job_private", type: "analyze_topics", payload: { reportId: again.id }, attempts: 1 } as unknown as Parameters<typeof analyzeTopicsJob>[1];
-    await analyzeTopicsJob({ sql, models: elsewhere, log: s.log, publicBaseUrl: "https://assist.example" }, job);
+    const [job] = await sql<JobRow[]>`SELECT id, tenant_id, type, payload, attempts FROM jobs WHERE type = 'analyze_topics' AND payload->>'reportId' = ${again.id}`;
+    await analyzeTopicsJob({ sql, models: elsewhere, log: s.log, publicBaseUrl: "https://assist.example" }, job!);
     expect(await call("GET", `/v1/admin/insights/topics/${again.id}`, { origin: false })).toMatchObject({ status: "completed", method: "keywords" });
     expect(dpa.seen).toEqual([]);
   });
