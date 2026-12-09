@@ -76,6 +76,14 @@
       "examples": ["\"--ea-brand\"", "var(--ea-$2,"],
       "ref": "alias 1, removed in 1.0.48 at the earliest",
       "why": "Sites set design tokens under the old prefix on the host element: every token declared on :host, and every fallback read before one is declared, tries the old name (withOldTokens in setStyle); --ea-brand on the page is read after --ga-brand. The tests read values without these fallbacks (test/old-tokens.ts)."
+    },
+    {
+      "id": "alias-key-prefixes",
+      "pattern": "with ea_ instead of ga_|\"ea_\" \\+ prefix\\.slice\\(3\\)|\"ea_cs_\"|\\(\\?:ga\\|ea\\)_\\(\\?:admin|and ea_admin_\\.\\.\\.",
+      "files": ["apps/server/src/auth/adminKey.ts", "apps/server/src/lib/secrets.ts", "apps/server/static/admin/lib/auth.js"],
+      "examples": ["\"ea_\" + prefix.slice(3)", "\"ea_cs_\""],
+      "ref": "alias 7, removed in 1.0.48 at the earliest",
+      "why": "Admin keys, MCP keys and console sessions made before the rename start with ea_admin_, ea_mcp_, ea_cs_ and sit in scripts and MCP clients: they stay valid (the database stores the hash of the whole key), and logs mask both shapes. New keys start with ga_."
     }
   ],
   "moves": [
