@@ -4,7 +4,7 @@ import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headR
 import { fmtDay } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
-import { partialRead } from "./knowledge.js";
+import { listWords, partialRead } from "./knowledge.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
@@ -399,6 +399,16 @@ function alertText(a, days) {
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
       };
+    case "source_list_refused": {
+      // The words of the source's own list (its shorterList), which is accepted in Knowledge.
+      const list = { ...p, held: p.measure === "held" };
+      return {
+        title: tx("The knowledge source \"{0}\" lists much less than before", p.source),
+        meaning: listWords(list).lists(list),
+        action: tx("Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
     case "source_sync_partial": {
       const r = partialRead(p.reason, p.type, p);
       return {

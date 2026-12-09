@@ -95,6 +95,19 @@ export function partialRead(code, type, params = {}) {
   if (code === "sitemap_files") {
     return { said: tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n), todo: tx("Add the sitemap files you need as sources of their own.") };
   }
+  if (code === "pages_unread") {
+    return {
+      said: plural(
+        params.count,
+        tx("A page could not be read, so the pages linked only from it were not reached: nothing was removed."),
+        tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.", fmtNumber(params.count)),
+      ),
+      todo: tx("Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open."),
+    };
+  }
+  if (code === "start_unread") {
+    return { said: tx("The start page could not be read: nothing was removed."), todo: tx("Check the start address (Edit); if the site moved the page, enter its new address."), url: params.url };
+  }
   if (code !== "page_limit") return null;
   if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
   return type === "website"
@@ -111,7 +124,7 @@ function syncNotes(s) {
 }
 
 /** The words of a refused list, by what the server says lists it (`listedBy`): an API's items, a sitemap's or llms.txt's pages. */
-function listWords(l) {
+export function listWords(l) {
   const n = (v) => fmtNumber(v);
   if (l.listedBy === "llms_txt") {
     return {
