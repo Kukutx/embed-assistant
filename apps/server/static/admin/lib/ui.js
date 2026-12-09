@@ -302,8 +302,8 @@ function pathLabel(path, form) {
 /** Why a test call was not made (its `code`), in words; null for any other code. */
 export function notCalledText(code) {
   if (code === "secret_unreadable") return tx("Headers not readable: enter them again.");
-  const at = { placeholder_in_host: "url", secret_origin_changed: "headers" }[code];
-  return at ? REASONS[code](pathLabel(at)) : null;
+  // In a test both mean that the arguments move the call to another site: the address has to change, not the headers.
+  return code === "placeholder_in_host" || code === "secret_origin_changed" ? REASONS.placeholder_in_host(pathLabel("url")) : null;
 }
 
 /** One validation problem in words, or null when its kind is unknown. */

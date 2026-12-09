@@ -88,8 +88,10 @@ function argumentsMoveSite(url: string): boolean {
  * Whether the text of an address has a `{` before its path: in the scheme, or in the site, which runs from after
  * `scheme:` and any slashes or backslashes to the next `/`, `\`, `?` or `#`. This also finds a placeholder that the
  * URL parser hides once filled (behind a percent-encoded character the host drops, such as `%EF%B8%8{x}`).
+ * Tabs and line breaks are left out first, as the URL parser does, so `https:/<tab>/{x}` is read as `https://{x}`.
  */
-const placeholderBeforePath = (url: string): boolean => /^[^:/?#\\]*:?[/\\]*[^/\\?#]*/.exec(url)![0].includes("{");
+const placeholderBeforePath = (url: string): boolean =>
+  /^[^:/?#\\]*:?[/\\]*[^/\\?#]*/.exec(url.replace(/[\t\n\r]/g, ""))![0].includes("{");
 
 /**
  * Whether an address takes its scheme, host, port or user part from a `{placeholder}`: the model fills it, so a visitor

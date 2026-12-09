@@ -12,6 +12,7 @@ import { clearOidcCaches } from "../src/auth/oidc.js";
 import { loadConfig } from "../src/config.js";
 import { encrypt } from "../src/lib/crypto.js";
 import { secretMoves } from "../src/lib/storedSecrets.js";
+import { placeholderInHost } from "../src/actions/actions.js";
 import { readApiPages } from "../src/knowledge/connectors/jsonApi.js";
 import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -50,6 +51,14 @@ describe("where a saved secret may go", () => {
     expect(secretMoves("http://[not an address/x", "https://other.example.com/")).toBe(true);
     expect(secretMoves("http://[not an address/x", "http://[not an address/x")).toBe(false);
     expect(secretMoves("https://api.example.com/v1", "not an address")).toBe(true);
+  });
+
+  it("an action address is read as the URL parser reads it: tabs and line breaks left out", () => {
+    // Called directly: the address schema refuses these characters at save, the check does not depend on it.
+    for (const gap of ["\t", "\n", "\r"]) {
+      expect(placeholderInHost(`https:/${gap}/api.example.com%EF%B8%8{x}/v1`), JSON.stringify(gap)).toBe(true);
+    }
+    expect(placeholderInHost("https://api.example.com/v1/{id}")).toBe(false);
   });
 });
 
@@ -268,6 +277,9 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
       hostRefused(await admin("PATCH", `/actions/${act.id}`, { url }, 400));
     }
     const pathOnly = await admin("POST", "/actions", { ...anywhere, url: `${A}/act/{id}?q={query}` }, 201);
+    // The site ends at the first `/`, `\` (read as `/`), `?` or `#`: a placeholder right after it is fine.
+    const afterSite = ["https://api.example.com?q={q}", "https://api.example.com?{q}", "https://api.example.com#{f}", "https://api.example.com\\{id}"];
+    for (const [i, url] of afterSite.entries()) await admin("POST", "/actions", { ...anywhere, name: `dopo-${i}`, url }, 201);
     // One saved so before 1.0.45 is not called, headers or not, and can still be renamed, turned off or fixed.
     for (const saved of [`http://{host}:${port}/act`, ...extraSlashes]) {
       await sql`UPDATE actions SET url = ${saved} WHERE id IN (${pathOnly.id}, ${act.id})`;

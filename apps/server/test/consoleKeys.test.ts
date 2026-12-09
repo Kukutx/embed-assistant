@@ -240,9 +240,11 @@ describe("console: reasons added in 1.0.42", () => {
 
 describe("console: an action test that was not called", () => {
   it("says why in words instead of HTTP 0", async () => {
+    // Refused because the arguments move the site, with headers or without: the address has to change.
+    const moved = "URL: write the site in the address. Only the path and the query may take values from the arguments.";
     const why: [string, string][] = [
-      ["placeholder_in_host", "URL: write the site in the address. Only the path and the query may take values from the arguments."],
-      ["secret_origin_changed", "Headers (JSON, stored encrypted): what is saved is sent only to the address it was saved for. Enter it again to use this address."],
+      ["placeholder_in_host", moved],
+      ["secret_origin_changed", moved],
       ["secret_unreadable", "Headers not readable: enter them again."],
     ];
     for (const [code, text] of why) {
