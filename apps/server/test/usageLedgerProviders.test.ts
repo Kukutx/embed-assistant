@@ -201,6 +201,33 @@ describe("adapters: the tokens of a call that ends early", () => {
   });
 });
 
+describe("router: every model call's tokens reach the usage listener once (usage export, model_usage)", () => {
+  afterAll(() => {
+    release();
+    api.mode = "full";
+  });
+
+  it("tells the listener a call's usage, also when the caller stops reading", async () => {
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    models.register(new AnthropicChat({ id: "claude-r", model: "claude-r", apiKey: "sk-t", baseUrl: `http://127.0.0.1:${ANTHROPIC_PORT}`, serverFallback: false }), ["real"]);
+    const told: { deployment: string; inputTokens: number; outputTokens: number }[] = [];
+    models.setUsageListener((u) => told.push({ deployment: u.deployment, inputTokens: u.inputTokens, outputTokens: u.outputTokens }));
+    const ask = async (stop: boolean) => {
+      for await (const { chunk } of models.stream("real", request(new AbortController().signal, []))) if (stop && chunk.type === "text") break;
+    };
+    api.mode = "full";
+    await ask(false);
+    expect(told).toEqual([{ deployment: "claude-r", inputTokens: INPUT, outputTokens: OUTPUT }]);
+    api.mode = "hold";
+    await ask(true);
+    expect(told).toEqual([
+      { deployment: "claude-r", inputTokens: INPUT, outputTokens: OUTPUT },
+      { deployment: "claude-r", inputTokens: INPUT, outputTokens: estimateTokens(FIRST.length) },
+    ]);
+    release();
+  });
+});
+
 describe.skipIf(!DB)("usage ledger with the real Anthropic adapter (postgres)", () => {
   let sql: Sql;
   let s: Services;

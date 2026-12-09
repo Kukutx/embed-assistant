@@ -1120,8 +1120,12 @@ export class ModelRegistry {
       let finish = "stop";
       try {
         const call = d.vision ? req : withoutImages(req);
-        const partial = req.onPartialUsage;
-        for await (const chunk of d.stream(partial ? { ...call, onPartialUsage: (u) => partial(u, d.id) } : call)) {
+        // A call that ends early still used tokens: told like a usage chunk, to the listener and the caller.
+        const onPartialUsage = (u: { inputTokens: number; outputTokens: number }) => {
+          this.root.usageListener?.({ deployment: d.id, tenantId: this.tenantId, inputTokens: u.inputTokens, outputTokens: u.outputTokens, helper: opts.helper === true });
+          req.onPartialUsage?.(u, d.id);
+        };
+        for await (const chunk of d.stream({ ...call, onPartialUsage })) {
           if (chunk.type === "text" || chunk.type === "tool_call") {
             emitted = true;
             settle("ok");
