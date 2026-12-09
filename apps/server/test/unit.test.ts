@@ -581,6 +581,27 @@ describe("follow-up knowledge searches", () => {
     expect(excluded).toEqual(["chk_article_1", "chk_home_1"]);
   });
 
+  it("keeps a same-named section of another page findable, though it was set aside with a given passage", async () => {
+    const hours = (office: string, chunkId: string, close: string) => ({
+      index: 1, documentId: `doc_${chunkId}`, chunkId, title: `Ufficio ${office}`, url: null, heading: `Ufficio ${office} › Orari`,
+      content: `Lo sportello è aperto al pubblico dal lunedì al venerdì dalle 9 alle ${close}.`,
+    });
+    const sources = [{ ...hours("Anagrafe", "chk_anag", "13"), copies: [hours("Tecnico", "chk_tec", "12")] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("orari ufficio tecnico");
+    expect(excluded).toEqual(["chk_anag"]);
+  });
+
+  it("says nothing new was found, not that nothing matched, when the passages given were left out", async () => {
+    const given = await knowledgeSearch([{ ...article, chunkId: "chk_article_1" }], async () => [])("island shipping");
+    expect(given.text).toBe("No new passages beyond the sources already provided.");
+    const none = await knowledgeSearch([{ ...other }], async () => [])("island shipping");
+    expect(none.text).toBe("No matching passages found.");
+  });
+
   it("still adds a fuller passage when only a shorter copy was provided", async () => {
     const sources = [{ ...card, index: 1 }];
     const fuller = { ...article, content: `${article.content} Orders placed before noon still leave the same day, and tracking links work as usual.` };

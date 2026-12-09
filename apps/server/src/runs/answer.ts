@@ -8,7 +8,7 @@ import type { Citation, GuardrailKind } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
-import { coversPassage, retrieve } from "../knowledge/retrieve.js";
+import { coversPassage, parallelSections, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
 import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
@@ -71,9 +71,12 @@ export function knowledgeSearch(
   const max = opts.max ?? 30;
   const seen = new Set(sources.map((x) => `${x.documentId}:${x.content.slice(0, 200)}`));
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
-    // Passages already given, and the copies set aside for them, are left out of the search itself:
+    // Passages already given, and the copies of their text set aside for them, are left out of the search itself:
     // its per-document limit goes to new passages, and a copy set aside (often an older summary) does not come back as new.
-    const given = sources.flatMap((s) => [s, ...(s.copies ?? [])]).flatMap((s) => (s.chunkId ? [s.chunkId] : []));
+    // A same-named section of another page set aside with them ("Opening hours" of another office) holds that page's own facts: it stays findable.
+    const given = sources
+      .flatMap((s) => [s, ...(s.copies ?? []).filter((c) => !parallelSections(s, c))])
+      .flatMap((s) => (s.chunkId ? [s.chunkId] : []));
     const found = await find(q.slice(0, 300), given);
     const fresh: SourcePassage[] = [];
     for (const f of found) {
@@ -85,7 +88,15 @@ export function knowledgeSearch(
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }
     sources.push(...fresh);
-    if (!fresh.length) return { text: found.length ? "No new passages (the results were already provided as sources)." : "No matching passages found.", fresh };
+    if (!fresh.length) {
+      // The passages given were left out of the search, so finding nothing may only mean they were all it would find.
+      const text = found.length
+        ? "No new passages (the results were already provided as sources)."
+        : given.length
+          ? "No new passages beyond the sources already provided."
+          : "No matching passages found.";
+      return { text, fresh };
+    }
     return { text: sourcesBlock(fresh), fresh };
   };
 }
