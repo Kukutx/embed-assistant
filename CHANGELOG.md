@@ -34,6 +34,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 - **Two saves of one action, MCP server or playbook at the same time no longer undo each other.** A save read the stored settings and wrote all of them back, so when two people (or two tabs) saved the same action, MCP server or playbook at once, the one that finished last wrote back what it had read before the other's change: an action switched off could come back on, or a new description go missing. A save now holds the row from its read to its write, and one that begins meanwhile waits, then applies its own change on top.
 - **An import of verified answers no longer fails when an answer's document is deleted at the same moment.** Deleting the document of a verified answer (from the documents list, or through the API by its external id) while an import into the same source was writing could make the import fail with a database error. The delete now waits for the import to finish, then removes the answer with its document.
+- **Overview and Capacity no longer leave out what happened in the same millisecond as the report.** The period ended at the report's time cut to the whole millisecond, so a conversation, answer or rating saved earlier in that millisecond was not counted. The period now ends just after the report's time.
 
 ### Rolling back to 1.0.44
 
