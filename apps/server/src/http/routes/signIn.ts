@@ -64,15 +64,23 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "get", path: "/auth/methods", tag: TAG, summary: "How people can sign in to the console",
       description:
         "`sso`: single sign-on is set up (`tenantRequired`: for several organizations, so the organization id is asked). " +
-        "`password`: some organization allows its own passwords; `forgotPassword`: the server can e-mail reset links.",
+        "`password`: some organization allows its own passwords; `forgotPassword`: the server can e-mail reset links. " +
+        "`keyFirst`: no console account has a password and no single sign-on is set up (a new installation): the admin key comes first. " +
+        "`429`: too many requests from this address.",
       auth: "none", response: { status: 200, schema: AuthMethods },
     },
     async (c) => {
+      // Unauthenticated and read from the database: limited per address, and never kept by a cache.
+      c.header("Cache-Control", "no-store");
+      await s.limiter.hit(`auth:methods:${requestMeta(c).ipKey}`, PER_IP.methods.limit, PER_IP.methods.seconds);
       const sso = await enabledSsoTenants(sql);
-      const [p] = await sql<{ on: boolean }[]>`SELECT EXISTS (SELECT 1 FROM tenants WHERE status = 'active' AND local_passwords) AS on`;
+      const [p] = await sql<{ on: boolean; any: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM tenants WHERE status = 'active' AND local_passwords) AS on,
+          EXISTS (SELECT 1 FROM console_users WHERE password_hash IS NOT NULL) AS any`;
       const body: AuthMethods = {
         sso: { enabled: sso.length > 0, tenantRequired: sso.length > 1 },
         password: { enabled: p!.on, forgotPassword: p!.on && s.mailer.configured },
+        keyFirst: !p!.any && sso.length === 0,
       };
       return c.json(body);
     });

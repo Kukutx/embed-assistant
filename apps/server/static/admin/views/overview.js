@@ -266,7 +266,7 @@ const UNREADABLE = {
   sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in"), ["team", tx("Team and sign-in"), "security:manage"]],
   console_user: (names) => [
     tx("People whose authenticator app cannot be checked (they sign in with a recovery code): {0}", names),
-    tx("Reset the second factor of each in Team and sign-in"),
+    tx("Reset the two-step verification of each in Team and sign-in"),
     ["team", tx("Team and sign-in"), "security:manage"],
   ],
 };
