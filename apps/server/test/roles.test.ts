@@ -93,6 +93,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/sources/{id}/answers",
   "GET /v1/admin/sources/{id}/documents",
   "GET /v1/admin/usage",
+  // Figures per bucket and group, with assistant, widget and model names: no visitor text.
+  "GET /v1/admin/usage/export",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/webhooks/{id}/deliveries",
   "GET /v1/admin/widgets",
@@ -185,6 +187,7 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
       "/overview": "?days=7&tz=Europe%2FRome",
       "/capacity": "?days=7&tz=Europe%2FRome",
       "/insights": "?days=30",
+      "/usage/export": "?from=2026-12-01&by=assistant",
     };
     return out + (query[rel] ?? "");
   };

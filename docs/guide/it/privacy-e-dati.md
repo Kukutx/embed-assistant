@@ -89,7 +89,7 @@ Solo se l'assistenza tecnica li ha configurati:
 
 **Dettatura vocale** (disattivata per impostazione predefinita): se il widget offre il microfono, il parlato viene riconosciuto dal browser del visitatore; Chrome ed Edge inviano l'audio al servizio online del produttore. Il server riceve solo il testo risultante.
 
-Per sapere quale fornitore risponde: pagina **Modelli di IA** della console, tabella **Quale modello risponde**. I modelli contrassegnati «configurazione del server» sono impostati dall'assistenza tecnica, che può indicarti fornitore e regione.
+Per sapere quale fornitore risponde: pagina **Modelli di IA** della console, tabella **Quale modello risponde**. I modelli contrassegnati «configurazione del server» sono impostati dall'assistenza tecnica, che può indicarti fornitore e regione. Ogni modello mostra dove tratta i dati (**UE**, **fuori dall'UE**, **area non nota**): ricavato dal suo indirizzo, oppure impostato da un amministratore in base al contratto del fornitore.
 
 ## Tempi di conservazione
 

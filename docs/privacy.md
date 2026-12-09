@@ -199,7 +199,14 @@ Data leaves the server only to the services you configure.
 
 Choose providers and regions to match your data residency needs; every model
 setting accepts a base URL, so EU endpoints or self-hosted models work without
-code changes. Most model APIs do not train on API traffic by default; confirm
+code changes. Each model, the embeddings and the reranker carry a `region`
+(`eu`, `non_eu`, `unknown`): the default for their address, or what the
+operator set ([configuration](configuration.md#where-a-model-processes-the-data)).
+The vendor settings (*Settings → Vendor details*) record who supplies and runs
+the installation and the hosting country, where models on your network process
+the data ([API](api.md#vendor-settings)). The usage export (*Overview → Export*,
+[API](api.md#usage-export)) holds counts, tokens and costs per period and per
+assistant, widget or model, and no visitor text. Most model APIs do not train on API traffic by default; confirm
 the terms of the providers you use.
 
 The list of processors for your deployment is these rows, filled in with the

@@ -48,6 +48,9 @@ export const newTimings = (): RunTimings => ({
 
 const current = new AsyncLocalStorage<RunTimings>();
 
+/** True inside a run (withRunTimings): its tokens are stored with the run. */
+export const inRun = (): boolean => current.getStore() !== undefined;
+
 /** Run `fn` as the current run, so model failovers inside it are recorded in `t`. */
 export const withRunTimings = <T>(t: RunTimings, fn: () => Promise<T>): Promise<T> => current.run(t, fn);
 
