@@ -84,6 +84,14 @@
       "examples": ["\"ea_\" + prefix.slice(3)", "\"ea_cs_\""],
       "ref": "alias 7, removed in 1.0.48 at the earliest",
       "why": "Admin keys, MCP keys and console sessions made before the rename start with ea_admin_, ea_mcp_, ea_cs_ and sit in scripts and MCP clients: they stay valid (the database stores the hash of the whole key), and logs mask both shapes. New keys start with ga_."
+    },
+    {
+      "id": "alias-session-token",
+      "pattern": "OLD_ISSUER = \"embed-assistant\"|OLD_AUDIENCE = \"embed-assistant:chat\"",
+      "files": ["apps/server/src/auth/session.ts"],
+      "examples": ["OLD_ISSUER = \"embed-assistant\"", "OLD_AUDIENCE = \"embed-assistant:chat\""],
+      "ref": "alias 8, removed in 1.0.48 at the earliest",
+      "why": "Chat session tokens issued before the upgrade (issuer embed-assistant, audience embed-assistant:chat, valid up to SESSION_TTL_SECONDS, 12 hours by default) stay valid, so open chats go on; new tokens carry m-ai-a. During a rolling update an old replica refuses a new token once and the widget starts a new session by itself."
     }
   ],
   "moves": [

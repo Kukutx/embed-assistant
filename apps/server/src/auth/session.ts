@@ -18,6 +18,9 @@ export interface SessionClaims {
 
 const ISSUER = "m-ai-a";
 const AUDIENCE = "m-ai-a:chat";
+/** Tokens issued before 1.0.45 carry the old names: accepted until they expire. An alias until 1.0.48. */
+const OLD_ISSUER = "embed-assistant";
+const OLD_AUDIENCE = "embed-assistant:chat";
 
 /** Chat session tokens: short-lived HS256 JWTs signed with a key derived from SECRET_KEY. */
 export class SessionSigner {
@@ -53,7 +56,7 @@ export class SessionSigner {
 
   async verify(token: string): Promise<SessionClaims> {
     try {
-      const opts = { issuer: ISSUER, audience: AUDIENCE, algorithms: ["HS256"] };
+      const opts = { issuer: [ISSUER, OLD_ISSUER], audience: [AUDIENCE, OLD_AUDIENCE], algorithms: ["HS256"] };
       const keys = [this.key, ...this.previous];
       let payload: Record<string, unknown> | undefined;
       for (let i = 0; i < keys.length && !payload; i++) {
