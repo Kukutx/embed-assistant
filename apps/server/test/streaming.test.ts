@@ -681,6 +681,30 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     }
   });
 
+  it("announces the events stored meanwhile on the old channel too, in order (alias until 1.0.48)", async () => {
+    const heard: { s: number; n: unknown; text?: string }[] = [];
+    const listener = postgres(DB!, { max: 1, onnotice: () => {} });
+    const [runId] = await handRuns("old-batch-visitor-abcdefghij", "oldbatch", 1);
+    try {
+      await listener.listen("ea_run_events", (p) => { // alias until 1.0.48
+        const m = JSON.parse(p) as { r: string; s: number; n: unknown; e: Ev | null };
+        if (m.r === runId) heard.push({ s: m.s, n: m.n, text: m.e?.data.text });
+      });
+      // The first statement notifies; the next ones, one after another as an executor appends, are stored
+      // while a statement that notifies is in flight (the second always), and announced together.
+      const delta = (seq: number) => A.s.bus.append(runId!, seq, "message.delta", { messageId: "msg_x", text: `${seq} ` });
+      const first = delta(1);
+      for (const seq of [2, 3, 4]) await delta(seq);
+      await first;
+      expect(await A.s.bus.flush()).toBe(true);
+      for (let n = 0; n < 30 && heard.length < 4; n++) await sleep(20);
+      expect(heard).toEqual([1, 2, 3, 4].map((s) => ({ s, n: 1, text: `${s} ` })));
+    } finally {
+      await listener.end({ timeout: 1 });
+      await endRuns([runId!]);
+    }
+  });
+
   it("ends a stream whose run ended without its final event, instead of letting the widget wait", async () => {
     await useModel("stream");
     const token = await session(A, "abandoned-visitor-abcdefgh");
