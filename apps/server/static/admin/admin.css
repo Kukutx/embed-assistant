@@ -191,10 +191,13 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
 /* Addresses (address() in lib/ui.js) break after their punctuation only in a narrow card (below); elsewhere they wrap as before. */
 .addr wbr{display:none}
 /* In a table (phones have their own layout below): the main column keeps at least 9rem, so a long line elsewhere (a status
-   that explains itself) never cuts its name inside a word; and such a line keeps a reading width, leaving the room to the others. */
+   that explains itself) never cuts its name inside a word; and such a line keeps a reading width, leaving the room to the others.
+   A table with such lines wraps its row actions as a narrow card does, so a wide window gives that room to the lines and names. */
 @media (min-width:601px){
   table:has(td.row) td:first-child{min-width:9rem}
   td .status-line{max-width:var(--status-line-measure,52ch)}
+  table:has(td .status-line) td.row{white-space:normal;padding-bottom:4px}
+  table:has(td .status-line) td.row>*{margin-bottom:6px}
 }
 /* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
    row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words. A table still
