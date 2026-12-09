@@ -6,7 +6,7 @@ import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN, PRESET_BASE, SYSTEM_FONT, preset
 import { renderLauncher, resolveLook, safeImageUrl, shortLabel } from "../src/shared.js";
 import { STYLES } from "../src/styles.js";
 import { applyBaseTheme, hostAccent, resolveTheme, setStyle, setStyleNonce, stateTokens, type ThemeState } from "../src/theme-base.js";
-import { applyTheme, resolveVariants, themeCss } from "../src/theme.js";
+import { applyTheme, resolveTheme as resolveChatTheme, resolveVariants, themeCss } from "../src/theme.js";
 import { withoutOldTokens } from "./old-tokens.js";
 
 const state = (s: Partial<ThemeState>): ThemeState => ({ preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN, ...s });
@@ -208,8 +208,8 @@ describe("theme resolution", () => {
     expect(resolveTheme({ zIndex: -5 }, { zIndex: 1.5 }, false, "#2563eb").zIndex).toBe(DEFAULT_Z_INDEX);
   });
 
-  it("open panel z-index: embed option > saved > preset > default, apart from the button's", () => {
-    const open = (o: Parameters<typeof resolveTheme>[0], saved?: Parameters<typeof resolveTheme>[1]) => resolveTheme(o, saved, false, "#2563eb").zIndexOpen;
+  it("open panel z-index: embed option > saved > preset > default, apart from the button's (chat UI only)", () => {
+    const open = (o: Parameters<typeof resolveTheme>[0], saved?: Parameters<typeof resolveTheme>[1]) => resolveChatTheme(o, saved, false, "#2563eb").zIndexOpen;
     expect(open({ zIndexOpen: 0 }, { zIndexOpen: 500 })).toBe(0);
     expect(open({}, { zIndexOpen: 500 })).toBe(500);
     expect(open({}, { zIndexOpen: null })).toBe(DEFAULT_Z_INDEX_OPEN);
@@ -217,13 +217,15 @@ describe("theme resolution", () => {
     expect(open({ zIndexOpen: 2147483648 })).toBe(DEFAULT_Z_INDEX_OPEN);
     // Every built-in preset opens above accessibility and cookie widgets, also those that keep the button low.
     for (const preset of Object.keys(PRESET_BASE)) expect(open({ preset }), preset).toBe(DEFAULT_Z_INDEX_OPEN);
-    const pa = resolveTheme({ preset: "institutional", zIndex: 10 }, { zIndex: 20 }, false, "#2563eb");
+    const pa = resolveChatTheme({ preset: "institutional", zIndex: 10 }, { zIndex: 20 }, false, "#2563eb");
     expect([pa.zIndex, pa.zIndexOpen]).toEqual([10, DEFAULT_Z_INDEX_OPEN]);
+    // The loader never shows the panel: its theme leaves the panel's stacking out.
+    expect(resolveTheme({ zIndexOpen: 7 }, { zIndexOpen: 400 }, false, "#2563eb").zIndexOpen).toBeUndefined();
     // The default sits above the 2147483645 that such widgets use, within the CSS maximum.
     expect(DEFAULT_Z_INDEX_OPEN).toBeGreaterThan(2147483645);
     expect(DEFAULT_Z_INDEX_OPEN).toBeLessThanOrEqual(2147483647);
-    // A preset value comes after the embed option and the saved one.
-    const base = PRESET_BASE.minimal;
+    // A preset value comes after the embed option and the saved one (the full presets: the loader never shows the panel).
+    const base = PRESETS.minimal;
     base.zIndexOpen = 3000;
     try {
       expect(open({ preset: "minimal" })).toBe(3000);
@@ -235,8 +237,11 @@ describe("theme resolution", () => {
   });
 
   it("the open panel stacks with its own token; the button, the hint and an inline chat keep the button's", () => {
-    const s = resolveTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
-    expect(stateTokens(s)).toMatchObject({ "--ga-z-index": "1035", "--ga-z-index-open": "5000" });
+    const s = resolveChatTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
+    expect(stateTokens(s)).toMatchObject({ "--ga-z-index": "1035" });
+    expect(stateTokens(s)).not.toHaveProperty("--ga-z-index-open");
+    expect(token(themeCss(s), "--ga-z-index-open")).toBe("5000");
+    expect(token(themeCss(state({ zIndexOpen: undefined })), "--ga-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
     // The declarations of the rule that starts with the selector (a line or a "}" before it).
     const rule = (selector: string) => new RegExp(`(?:^|[}\\n])${selector.replace(/\./g, "\\.")}(?:,[^{]*)?\\{([^}]*)`).exec(STYLES)?.[1] ?? "";
     expect(rule(".ga-panel")).toContain("z-index:var(--ga-z-index-open)");
