@@ -86,7 +86,8 @@ const dottedIpv4 = (v: number) => [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, 
 /**
  * The IPv4 addresses an IPv6 address may carry: IPv4-mapped (::ffff:0:0/96), IPv4-translated (::ffff:0:0:0/96) and
  * IPv4-compatible (::/96) forms, NAT64 with the well-known prefix (64:ff9b::/96) and the local-use one (64:ff9b:1::/48,
- * at each place RFC 6052 allows for a prefix inside it: /48, /56, /64, /96), and 6to4 (2002::/16).
+ * at each place RFC 6052 allows for a prefix inside it: /48, /56, /64, /96), 6to4 (2002::/16), Teredo (2001::/32: server and
+ * client) and ISATAP interface ids.
  */
 export function embeddedIpv4(address: string): string[] {
   const n = ipv6Bits(address);
@@ -103,6 +104,10 @@ export function embeddedIpv4(address: string): string[] {
     out.push(bitsAt(n, 96, 32)); // /96
   }
   if (word(0) === 0x2002) out.push(bitsAt(n, 16, 32));
+  // Teredo (2001::/32): the server's address as is, the client's inverted.
+  if (word(0) === 0x2001 && word(1) === 0) out.push(bitsAt(n, 32, 32), ~bitsAt(n, 96, 32));
+  // ISATAP: an interface id of 0:5efe or 200:5efe (u/g bits aside) carries an IPv4 address after any /64.
+  if ((word(4) & 0xfcff) === 0 && word(5) === 0x5efe) out.push(bitsAt(n, 96, 32));
   return [...new Set(out.map((v) => dottedIpv4(v >>> 0)))];
 }
 

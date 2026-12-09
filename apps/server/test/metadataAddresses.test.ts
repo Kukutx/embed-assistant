@@ -43,6 +43,10 @@ const IN_IPV6 = [
   "64:ff9b:1::a9fe:a9fe", // /96
   "2002:a9fe:a9fe::1", // 6to4
   "2002:a83f:8110::", // 6to4 of 168.63.129.16
+  "2001:0:a9fe:a9fe::1", // Teredo, as the server
+  "2001:0:4136:e378:8000:63bf:5601:5601", // Teredo, as the client (inverted)
+  "2a00:1450:1:2:200:5efe:a9fe:a9fe", // ISATAP
+  "2a00:1450:1:2::5efe:169.254.169.254", // ISATAP, dotted
 ];
 
 describe("addresses refused whatever the private-network settings say", () => {
@@ -61,7 +65,10 @@ describe("addresses refused whatever the private-network settings say", () => {
     expect(embeddedIpv4("64:ff9b:1:a9fe:a9:fe00::")).toContain("169.254.169.254");
     expect(embeddedIpv4("2002:a83f:8110::")).toEqual(["168.63.129.16"]);
     // The same forms of a public address are not metadata (whether they are private is the other check).
-    for (const a of ["::ffff:8.8.8.8", "64:ff9b::808:808", "64:ff9b:1::808:808", "2002:808:808::", "2001:4860:4860::8888"]) expect(isMetadataAddress(a), a).toBe(false);
+    expect(embeddedIpv4("2001:0:4136:e378:8000:63bf:5601:5601")).toEqual(["65.54.227.120", "169.254.169.254"]);
+    for (const a of ["::ffff:8.8.8.8", "64:ff9b::808:808", "64:ff9b:1::808:808", "2002:808:808::", "2001:4860:4860::8888", "2001:0:808:808:8000:63bf:f7f7:f7f7", "2a00:1450:1:2:200:5efe:808:808"]) {
+      expect(isMetadataAddress(a), a).toBe(false);
+    }
     // Local-use NAT64 counts as a private network.
     expect(isPrivateAddress("64:ff9b:1::808:808")).toBe(true);
   });
