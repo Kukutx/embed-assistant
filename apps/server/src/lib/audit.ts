@@ -280,6 +280,12 @@ export const toAuditEvent = (r: AuditRow): AuditEvent => ({
 export type AuditInput = Omit<AuditRow, "id" | "at">;
 
 export async function recordAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
+  const row = await insertAudit(sql, e);
+  await emitWebhook(sql, e.tenant_id, "audit.recorded", toAuditEvent(row));
+  return row;
+}
+
+async function insertAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
   const [row] = await sql<AuditRow[]>`
     INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, actor_name, action, method, route, target_type, target_id,
                            status, ip, user_agent, request_id, trace_id, changes)
@@ -287,7 +293,6 @@ export async function recordAudit(sql: Tx, e: AuditInput): Promise<AuditRow> {
             ${e.target_type}, ${e.target_id}, ${e.status}, ${e.ip}, ${e.user_agent}, ${e.request_id}, ${e.trace_id},
             ${e.changes === null || e.changes === undefined ? null : sql.json(e.changes as never)})
     RETURNING *`;
-  await emitWebhook(sql, e.tenant_id, "audit.recorded", toAuditEvent(row!));
   return row!;
 }
 
@@ -377,14 +382,17 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
         trace_id: "trace_id" in ids ? ids.trace_id : null,
         changes,
       };
+      let row: AuditRow;
       try {
-        await recordAudit(s.sql, entry);
+        row = await insertAudit(s.sql, entry);
       } catch (err) {
-        // Postgres refused what was sent (a data error): the entry is kept without it, so no change goes unrecorded.
+        // Postgres refused the body (a data error): the entry is written without it, so the change is still recorded.
+        // Only the insert is retried; a failure after it would write the entry twice.
         if (changes === null || !String((err as { code?: unknown }).code ?? "").startsWith("22")) throw err;
         s.log.error({ err, requestId: c.get("requestId") }, "audit log: request body not storable, recorded without it");
-        await recordAudit(s.sql, { ...entry, changes: { unrecordable: true } });
+        row = await insertAudit(s.sql, { ...entry, changes: { unrecordable: true } });
       }
+      await emitWebhook(s.sql, row.tenant_id, "audit.recorded", toAuditEvent(row));
     } catch (err) {
       // The change itself is already committed; never turn it into an error response.
       s.log.error({ err, requestId: c.get("requestId") }, "audit log write failed");

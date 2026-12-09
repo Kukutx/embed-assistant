@@ -191,6 +191,20 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
     expect(r.status, text).toBe(status);
     return JSON.parse(text) as { id: string; webhook?: { id: string } };
   };
+  /** A call whose response is not read (a rotated secret stays unprinted). */
+  const send = async (method: string, path: string, body: unknown) => {
+    const r = await app.request(`/v1/admin${path}`, {
+      method,
+      headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return r.status;
+  };
+  /** Audit entries of an object after its creation. */
+  const rowsOf = (id: string) =>
+    sql<{ action: string; changes: unknown }[]>`SELECT action, changes FROM audit_log WHERE target_id = ${id} AND action <> 'webhooks.create' ORDER BY id`;
+  /** A webhook that only receives these tests' calls. */
+  const newHook = async (path: string) => (await admin("POST", "/webhooks", { url: `https://hooks.example.com/${path}`, events: ["handoff.requested"] }, 201)).webhook!.id;
   /** An address with a marker in its user-info, its query and its fragment. */
   const marked = (m: string, host: string) => `https://${m}user:${m}pass@${host}/path?key=${m}key&page=2#${m}frag`;
 
@@ -288,17 +302,7 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
 
   it("records a change on a route without a body schema whatever text the body holds", async () => {
     // Such routes ignore the body but the audit log keeps it; jsonb refuses an unpaired surrogate and a NUL.
-    const send = async (method: string, path: string, body: unknown) => {
-      const r = await app.request(`/v1/admin${path}`, {
-        method,
-        headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return r.status;
-    };
-    const rowsOf = (id: string) =>
-      sql<{ action: string; changes: unknown }[]>`SELECT action, changes FROM audit_log WHERE target_id = ${id} AND action <> 'webhooks.create' ORDER BY id`;
-    const hook = (await admin("POST", "/webhooks", { url: "https://hooks.example.com/rotate", events: ["handoff.requested"] }, 201)).webhook!.id;
+    const hook = await newHook("rotate");
     expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { x: "a\ud800b" })).toBe(200);
     expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { x: "a\u0000b" })).toBe(200);
     expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { "k\udc00": 1 })).toBe(200);
@@ -310,20 +314,47 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
       { action: "webhooks.delete", changes: { why: "\ufffd" } },
     ]);
 
-    // Whatever else Postgres refuses in a body: the entry is written without it.
+    // Whatever else Postgres refuses in a body (a data error): the entry is written without it. Any other error (here a
+    // serialization failure) is not the body's fault: nothing is written in its place, and the response stays.
     await sql.unsafe(`
       CREATE FUNCTION refuse_marked_changes() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
         IF NEW.changes ? 'refuse' THEN RAISE EXCEPTION 'refused' USING ERRCODE = '22P05'; END IF;
+        IF NEW.changes ? 'busy' THEN RAISE EXCEPTION 'busy' USING ERRCODE = '40001'; END IF;
         RETURN NEW;
       END $$;
       CREATE TRIGGER refuse_marked_changes BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION refuse_marked_changes();`);
     try {
-      const other = (await admin("POST", "/webhooks", { url: "https://hooks.example.com/refused", events: ["handoff.requested"] }, 201)).webhook!.id;
-      expect(await send("POST", `/webhooks/${other}/rotate-secret`, { refuse: 1 })).toBe(200);
-      expect(await rowsOf(other)).toEqual([{ action: "webhooks.rotate-secret", changes: { unrecordable: true } }]);
+      const refused = await newHook("refused");
+      expect(await send("POST", `/webhooks/${refused}/rotate-secret`, { refuse: 1 })).toBe(200);
+      expect(await rowsOf(refused)).toEqual([{ action: "webhooks.rotate-secret", changes: { unrecordable: true } }]);
+      const busy = await newHook("busy");
+      expect(await send("POST", `/webhooks/${busy}/rotate-secret`, { busy: 1 })).toBe(200);
+      expect(await rowsOf(busy)).toEqual([]);
     } finally {
       await sql.unsafe("DROP TRIGGER refuse_marked_changes ON audit_log; DROP FUNCTION refuse_marked_changes();");
+    }
+  });
+
+  it("writes an entry once when its audit.recorded event cannot be queued", async () => {
+    // The event is queued after the entry is written; a data error there must not write the entry again.
+    const siem = (await admin("POST", "/webhooks", { url: "https://siem.example/hook", events: ["audit.recorded"] }, 201)).webhook!.id;
+    const hook = await newHook("event");
+    await sql.unsafe(`
+      CREATE FUNCTION refuse_rotate_events() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.type = 'deliver_webhook' AND NEW.payload->>'body' LIKE '%rotate-secret%' THEN
+          RAISE EXCEPTION 'refused' USING ERRCODE = '22P05';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER refuse_rotate_events BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION refuse_rotate_events();`);
+    try {
+      expect(await send("POST", `/webhooks/${hook}/rotate-secret`, { note: "x" })).toBe(200);
+      expect(await rowsOf(hook)).toEqual([{ action: "webhooks.rotate-secret", changes: { note: "x" } }]);
+    } finally {
+      await sql.unsafe("DROP TRIGGER refuse_rotate_events ON jobs; DROP FUNCTION refuse_rotate_events();");
+      await sql`DELETE FROM webhooks WHERE id = ${siem}`;
     }
   });
 
