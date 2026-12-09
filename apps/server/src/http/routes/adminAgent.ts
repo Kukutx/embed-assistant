@@ -106,7 +106,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
-        "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
+        "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds. " +
+        "With headers, the scheme, host and port of `url` cannot be `{placeholders}`: 400 with `details[].reason: \"host_from_arguments\"` (1.0.44).",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -128,7 +129,9 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action",
-      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44).",
+      description:
+        "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44). " +
+        "With headers, the scheme, host and port of `url` cannot be `{placeholders}` (`host_from_arguments` at `url`).",
       auth: "admin", body: ActionPatch, response: { status: 200, schema: Action },
     },
     async (c, { body }) => {

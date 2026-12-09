@@ -11,6 +11,9 @@ import { generateAdminKey } from "../src/auth/adminKey.js";
 import { clearOidcCaches } from "../src/auth/oidc.js";
 import { loadConfig } from "../src/config.js";
 import { encrypt } from "../src/lib/crypto.js";
+import { secretMoves } from "../src/lib/storedSecrets.js";
+import { readApiPages } from "../src/knowledge/connectors/jsonApi.js";
+import { ApiSourceConfig } from "@embed-assistant/protocol";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
@@ -37,6 +40,18 @@ interface Hit {
   path: string;
   secrets: string[];
 }
+
+describe("where a saved secret may go", () => {
+  it("stays on its origin: scheme, host and port; an address that cannot be read moves", () => {
+    expect(secretMoves("https://api.example.com/v1", "https://api.example.com/v2?x=1")).toBe(false);
+    expect(secretMoves("https://api.example.com/v1", "http://api.example.com/v1")).toBe(true);
+    expect(secretMoves("https://api.example.com/v1", "https://api.example.com:8443/v1")).toBe(true);
+    expect(secretMoves("https://api.example.com/v1", "https://other.example.com/v1")).toBe(true);
+    expect(secretMoves("http://[not an address/x", "https://other.example.com/")).toBe(true);
+    expect(secretMoves("http://[not an address/x", "http://[not an address/x")).toBe(false);
+    expect(secretMoves("https://api.example.com/v1", "not an address")).toBe(true);
+  });
+});
 
 describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
   let sql: Sql;
@@ -91,6 +106,9 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
             .writeHead(200, { "content-type": "text/event-stream" })
             .end(`data: ${JSON.stringify({ choices: [{ delta: { content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
         }
+        // An API whose first page points to its second on the other origin.
+        if (url.pathname === "/pages/1") return void rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: 1, name: "Uno", text: "Il primo elemento della lista." }], next: `${B}/pages/2` }));
+        if (url.pathname === "/pages/2") return void rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: 2, name: "Due", text: "Il secondo elemento della lista." }] }));
         if (url.pathname.startsWith("/act")) return void rs.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
         rs.writeHead(404).end();
       });
@@ -142,6 +160,9 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     // Same address, another kind of server.
     refusedAt(await admin("POST", "/model-connections/models", { ...probe, provider: "anthropic", baseUrl: `${A}/v1` }, 400), "apiKey");
     refusedAt(await admin("POST", "/model-connections/test", { ...probe, provider: "anthropic", baseUrl: null }, 400), "apiKey");
+    // The same host on another scheme or port is another origin.
+    refusedAt(await admin("POST", "/model-connections/models", { ...probe, baseUrl: `https://127.0.0.1:${port}/v1` }, 400), "apiKey");
+    refusedAt(await admin("POST", "/model-connections/models", { ...probe, baseUrl: `http://127.0.0.1:${port + 1}/v1` }, 400), "apiKey");
     expect(hits).toEqual([]);
 
     // The saved origin still works, on another path too.
@@ -211,6 +232,12 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     await admin("PATCH", `/mcp-servers/${mcp.id}`, { url: `${B}/mcp`, headers: { Authorization: MCP2 } }, 200);
     expect(new Set(carried(MCP2))).toEqual(new Set([hostOf(B)]));
     expect(carried(MCP1)).toEqual([]);
+
+    // Headers saved with an address that cannot be read go nowhere else either.
+    const odd = await admin("POST", "/mcp-servers", { name: "illeggibile", title: "Illeggibile", url: "http://[not-an-address/mcp", headers: { Authorization: MCP1 } }, 201);
+    hits.length = 0;
+    refusedAt(await admin("PATCH", `/mcp-servers/${odd.id}`, { url: `${A}/mcp` }, 400), "headers");
+    expect(hits).toEqual([]);
   });
 
   it("actions: a new origin needs the headers again, also when the arguments pick the host", async () => {
@@ -227,10 +254,22 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     expect(carried(ACT1)).toEqual([hostOf(A)]);
     expect(carried(ACT2)).toEqual([hostOf(B)]);
 
-    // A host filled from the arguments is not the action's own origin: not called with its saved headers.
+    // A host filled from the arguments, with saved headers: refused when saved, created or changed.
+    const anywhere = { name: "ovunque", title: "Ovunque", description: "Host dagli argomenti", method: "POST", url: `http://{host}:${port}/act` };
+    const hostRefused = (res: { error: { details: { path: string; reason: string }[] } }) =>
+      expect(res.error.details).toEqual([expect.objectContaining({ path: "url", reason: "host_from_arguments" })]);
+    hostRefused(await admin("POST", "/actions", { ...anywhere, headers: { "X-Secret": ACT1 } }, 400));
+    const bare = await admin("POST", "/actions", anywhere, 201);
+    hostRefused(await admin("PATCH", `/actions/${bare.id}`, { headers: { "X-Secret": ACT1 } }, 400));
+    hostRefused(await admin("PATCH", `/actions/${act.id}`, { url: `http://{host}:${port}/act`, headers: { "X-Secret": ACT2 } }, 400));
+    await admin("PATCH", `/actions/${act.id}`, { url: `${B}/act/{id}` }, 200);
+    hostRefused(await admin("PATCH", `/actions/${act.id}`, { url: `http://{host}:${port}/act` }, 400));
+    // A path placeholder is fine.
+    await admin("PATCH", `/actions/${bare.id}`, { url: `${A}/act/{id}`, headers: { "X-Secret": ACT1 } }, 200);
+    // One saved so before 1.0.44 is not called with its headers on the origin its arguments choose.
+    await sql`UPDATE actions SET url = ${`http://{host}:${port}/act`} WHERE id = ${bare.id}`;
     hits.length = 0;
-    const open = await admin("POST", "/actions", { name: "ovunque", title: "Ovunque", description: "Host dagli argomenti", method: "POST", url: `http://{host}:${port}/act`, headers: { "X-Secret": ACT1 } }, 201);
-    expect(await admin("POST", `/actions/${open.id}/test`, { arguments: { host: "127.0.0.1" } }, 200)).toMatchObject({ status: 0, isError: true, code: "secret_origin_changed" });
+    expect(await admin("POST", `/actions/${bare.id}/test`, { arguments: { host: "127.0.0.1" } }, 200)).toMatchObject({ status: 0, isError: true, code: "secret_origin_changed" });
     expect(hits).toEqual([]);
   });
 
@@ -241,6 +280,15 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     expect(await admin("GET", "/sso", undefined, 200)).toMatchObject({ issuer: `${A}/realm`, hasClientSecret: true });
     expect(await admin("PUT", "/sso", { issuer: `${A}/other`, clientId: "console" }, 200)).toMatchObject({ issuer: `${A}/other`, hasClientSecret: true });
     expect(await admin("PUT", "/sso", { issuer: `${B}/realm`, clientId: "console", clientSecret: "test-typed-sso-secret" }, 200)).toMatchObject({ issuer: `${B}/realm`, hasClientSecret: true });
+  });
+
+  it("api sources: stored headers never follow a next-page link to another origin", async () => {
+    const cfg = ApiSourceConfig.parse({ itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "nextUrl", nextPath: "next" } });
+    const ids: unknown[] = [];
+    for await (const page of readApiPages(`${A}/pages/1`, cfg, { allowPrivate: true, headers: { "X-Api-Key": SRC1 }, maxItems: 10, sleep: async () => {} })) ids.push(...page.items.map((x) => (x as { id: number }).id));
+    expect(ids).toEqual([1, 2]);
+    expect(hits.map((h) => h.host)).toEqual([hostOf(A), hostOf(B)]);
+    expect(carried(SRC1)).toEqual([hostOf(A)]);
   });
 
   it("api sources: a test at another origin is refused with the same reason, and sends nothing there", async () => {

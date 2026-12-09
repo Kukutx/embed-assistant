@@ -1774,5 +1774,6 @@
 "While answers are only quotes, no suggested question shows yet in {0}: they have not been checked against the sources yet. The check runs in the background after each change: open this list again in a minute.": "Quando le risposte sono solo citazioni, in {0} non si vede ancora nessuna domanda suggerita: non sono ancora state verificate sulle fonti. La verifica avviene in background dopo ogni modifica: riapri questo elenco tra un minuto.",
 "{0}: this feed no longer exists. Choose another, or None.": "{0}: questo feed non esiste più. Scegline un altro oppure «Nessuno».",
 "{0}: what is saved is sent only to the address it was saved for. Enter it again to use this address.": "{0}: il valore salvato viene inviato solo all'indirizzo per cui è stato salvato. Inseriscilo di nuovo per usare questo indirizzo.",
-"The server's answer is larger than this server accepts: check the address, or ask whoever manages the server to raise the limit.": "La risposta del server è più grande di quanto questo server accetti: controlla l'indirizzo oppure chiedi a chi gestisce il server di alzare il limite."
+"The server's answer is larger than this server accepts: check the address, or ask whoever manages the server to raise the limit.": "La risposta del server è più grande di quanto questo server accetti: controlla l'indirizzo oppure chiedi a chi gestisce il server di alzare il limite.",
+"{0}: with headers, the site must be written in the address, not taken from the arguments.": "{0}: con le intestazioni, il sito va scritto nell'indirizzo e non preso dagli argomenti."
 }
