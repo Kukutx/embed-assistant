@@ -271,3 +271,31 @@ test("Run and Run all give the focus to the run they started", async ({ page }) 
     await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers });
   }
 });
+
+test("a dialog that refreshes its page when it closes gives the focus back to the button that opened it", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const source = await (await page.request.post("/v1/admin/sources", { headers, data: { name: "Focus back e2e", type: "answers" } })).json();
+  try {
+    await signIn(page);
+    for (const [view, rowText, name] of [
+      ["assistants", null, "Quick setup"],
+      ["knowledge", "Focus back e2e", "Answers"],
+      ["knowledge", "Getting started (demo)", "Upload files"],
+    ]) {
+      await openPage(page, view);
+      const scope = rowText ? page.getByRole("row").filter({ hasText: rowText }) : page.getByRole("main");
+      const button = scope.getByRole("button", { name, exact: true });
+      const opened = await button.elementHandle();
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      // The page is drawn again: the button on it now has the focus.
+      await expect.poll(() => opened.evaluate((el) => el.isConnected), name).toBe(false);
+      await expect(button, name).toBeFocused();
+    }
+  } finally {
+    await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+  }
+});

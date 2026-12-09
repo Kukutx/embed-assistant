@@ -54,7 +54,9 @@ async function route() {
     page.classList.remove("pending");
     // Only from a page of the very same route (the same conversation, say), and after the new page
     // is visible, so it can take the focus.
-    keepDrafts(old.filter((child) => child.dataset.route === page.dataset.route), page);
+    const same = old.filter((child) => child.dataset.route === page.dataset.route);
+    keepDrafts(same, page);
+    keepFocus(same, page);
     for (const child of old) child.remove();
     if (changed) window.scrollTo(0, 0);
   };
@@ -100,6 +102,18 @@ function keepDrafts(oldPages, page) {
       }
     });
   }
+}
+
+// Nor the keyboard focus: a dialog that refreshes its page when it closes (Quick setup, Answers) gives it back to the
+// button that opened it, which would then go with the old page. The control in the same place on the new page takes
+// it: the same kind and text, in the row of the same name.
+function keepFocus(oldPages, page) {
+  const el = document.activeElement;
+  const old = oldPages.find((p) => p !== el && p.contains(el));
+  if (!old) return;
+  const key = (x) => [x.tagName, x.getAttribute("aria-label"), x.textContent, x.closest("tr")?.cells[0]?.textContent].join("\n");
+  const alike = (root) => [...root.querySelectorAll(el.tagName)].filter((x) => key(x) === key(el));
+  alike(page)[alike(old).indexOf(el)]?.focus({ preventScroll: true });
 }
 
 function render(error) {
