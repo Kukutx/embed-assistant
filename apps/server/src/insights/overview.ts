@@ -4,8 +4,9 @@
  * (today so far included); the previous period ends at the same time of day, so a morning look
  * compares mornings.
  */
-import { isTimeZone, type Overview, type OverviewPeriod } from "@embed-assistant/protocol";
+import { isTimeZone, type Overview, type OverviewPeriod } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
+import { pauseOf, type WidgetRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 import { availabilityOf, dayOf } from "../models/expiry.js";
@@ -77,11 +78,14 @@ async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise
 /** The last `days` calendar days in `tz` (today so far included) and the period before, ending at the same time of day. */
 export async function periodBounds(sql: Sql, days: number, tz: string): Promise<{ from: Date; to: Date; prevFrom: Date; prevTo: Date }> {
   // Local midnight `days - 1` days ago, as an instant; the previous period is shifted by `days` days.
+  // `to` (exclusive) is the next whole millisecond after now(): a JS Date keeps milliseconds only, so
+  // now() itself would come back cut short and leave out rows written earlier in the same millisecond.
   const [b] = await sql<{ from: Date; to: Date; prev_from: Date; prev_to: Date }[]>`
     SELECT (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${days - 1})) AT TIME ZONE ${tz} AS from,
-      now() AS to,
+      e.end_at AS to,
       (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${2 * days - 1})) AT TIME ZONE ${tz} AS prev_from,
-      ((now() AT TIME ZONE ${tz}) - make_interval(days => ${days})) AT TIME ZONE ${tz} AS prev_to`;
+      ((e.end_at AT TIME ZONE ${tz}) - make_interval(days => ${days})) AT TIME ZONE ${tz} AS prev_to
+    FROM (SELECT date_trunc('milliseconds', now()) + interval '1 millisecond' AS end_at) e`;
   return { from: b!.from, to: b!.to, prevFrom: b!.prev_from, prevTo: b!.prev_to };
 }
 
@@ -89,12 +93,14 @@ export async function periodBounds(sql: Sql, days: number, tz: string): Promise<
 export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string, warnDays = 60): Promise<Overview> {
   const tz = validTimeZone(timeZone) ? timeZone : "UTC";
   const { from, to, prevFrom, prevTo } = await periodBounds(sql, days, tz);
-  const [current, previous, daily, [attention], failedSources, failedMcpServers, ending] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [current, previous, daily, [attention], failedSources, failedMcpServers, ending, paused] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => period(sql, tenantId, from, to),
     () => period(sql, tenantId, prevFrom, prevTo),
+    // `to` is exclusive: the last day is that of its last millisecond.
     () => sql<{ date: string; conversations: number; resolved: number; handoffs: number }[]>`
       WITH c AS (${conversationsIn(sql, tenantId, from, to)}),
-      d AS (SELECT generate_series((${from}::timestamptz AT TIME ZONE ${tz})::date, (${to}::timestamptz AT TIME ZONE ${tz})::date, interval '1 day')::date AS date)
+      d AS (SELECT generate_series((${from}::timestamptz AT TIME ZONE ${tz})::date,
+        ((${to}::timestamptz - interval '1 millisecond') AT TIME ZONE ${tz})::date, interval '1 day')::date AS date)
       SELECT to_char(d.date, 'YYYY-MM-DD') AS date,
         count(c.id)::int AS conversations,
         count(c.id) FILTER (WHERE c.engaged AND NOT c.handed AND NOT c.down AND NOT c.gap)::int AS resolved,
@@ -118,6 +124,8 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
     () => sql<{ id: string; name: string; model: string; available_until: Date | string }[]>`
       SELECT id, name, model, available_until FROM model_connections
       WHERE tenant_id = ${tenantId} AND enabled AND available_until IS NOT NULL ORDER BY available_until, name`,
+    () => sql<Pick<WidgetRow, "id" | "name" | "paused_at" | "paused_by" | "pause_mode">[]>`
+      SELECT id, name, paused_at, paused_by, pause_mode FROM widgets WHERE tenant_id = ${tenantId} AND paused_at IS NOT NULL ORDER BY paused_at, name`,
   ]);
   const expiringModels = ending
     .map((m) => {
@@ -138,6 +146,7 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
       failedSources,
       failedMcpServers,
       expiringModels,
+      pausedWidgets: paused.map((w) => ({ id: w.id, name: w.name, pausedAt: iso(w.paused_at!), pausedBy: w.paused_by ?? null, mode: pauseOf(w)!.mode })),
     },
   };
 }

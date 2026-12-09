@@ -4,7 +4,7 @@
  * part runs against Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { marksOutput, ModelConnectionInput, OUTPUT_MARKINGS, type ReadinessItem } from "@embed-assistant/protocol";
+import { marksOutput, ModelConnectionInput, OUTPUT_MARKINGS, type ReadinessItem } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
@@ -36,6 +36,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: {
       id: "ast_1",

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>embed-assistant demo</title>
+<title>m-ai-a demo</title>
 <link rel="icon" href="/admin/icon.svg" type="image/svg+xml">
 <style>
   :root{color-scheme:light dark;--bg:#fafafa;--fg:#1b1d21;--muted:#5d636d;--card:#fff;--border:#e3e5e8;--accent:#2563eb;--bar:#17181b;--bar-fg:#e9eaec}
@@ -75,7 +75,7 @@
   const el = (tag, props, text) => Object.assign(document.createElement(tag), props, text === undefined ? {} : { textContent: text });
 
   function render(site, others, current) {
-    document.title = `${site.brand} · embed-assistant demo`;
+    document.title = `${site.brand} · m-ai-a demo`;
     document.documentElement.style.setProperty("--accent", site.accent);
     const nav = document.getElementById("nav");
     const logo = el("div", { className: "logo" });
@@ -87,7 +87,7 @@
     const ask = document.getElementById("ask");
     for (const q of site.suggestions) {
       const b = el("button", { type: "button" }, `Ask “${q}”`);
-      b.onclick = () => window.EmbedAssistant?.ask(q);
+      b.onclick = () => window.MAiA?.ask(q);
       ask.append(b);
     }
     document.getElementById("topicsTitle").textContent = others ? "What the assistant knows on this site" : "";

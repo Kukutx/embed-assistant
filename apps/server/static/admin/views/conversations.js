@@ -8,6 +8,8 @@ import { GUARDRAIL_LABELS } from "./insights.js";
 /** Visitor kinds and answer states as the API names them. */
 const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
 const MESSAGE_STATUS = { streaming: tx("in progress"), failed: tx("error"), cancelled: tx("stopped") };
+/** An answer's (or a run's) state; one stopped by a pause of the widget (its run's code) says so, apart from one the visitor stopped. */
+const answerState = (status, t) => (status === "cancelled" && t?.error?.code === "widget_paused" ? tx("stopped by the pause") : (MESSAGE_STATUS[status] ?? status));
 /** Periods of the "Last activity" filter, in days (1 = since midnight). */
 const PERIODS = () => [["", tx("Any time")], ["1", tx("Today")], ["7", tx("Last 7 days")], ["30", tx("Last 30 days")]];
 const DAY = 86_400_000;
@@ -123,11 +125,14 @@ async function transcript(c) {
   const body = h("div", {}, h("p", { class: "muted", text: tx("Loading…") }));
   modal(c.title ? maskedText(c.title) : tx("Conversation"), body, { wide: true });
   try {
-    const [page, traces] = await Promise.all([api("GET", `/conversations/${c.id}/messages?limit=200`), runTraces(c.id)]);
+    const [page, traces] = await Promise.all([api("GET", `/conversations/${c.id}/messages?limit=200`), runTraces(c.id, true)]);
     if (!page.items.length) return body.replaceChildren(h("p", { class: "muted", text: tx("This conversation has no messages.") }));
     body.replaceChildren(
-      ...page.items.map((m, i) =>
-        h(
+      ...page.items.map((m, i) => {
+        // An answer's trace; on a visitor's message, its question's when that ended without an answer.
+        const t = traces.get(m.id);
+        const state = m.status !== "complete" ? m.status : m.role === "user" && t ? t.status : null;
+        return h(
           "div",
           { class: "msg" },
           h(
@@ -135,15 +140,15 @@ async function transcript(c) {
             { class: "who" },
             m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"),
             m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
-            m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: MESSAGE_STATUS[m.status] ?? m.status })] : null,
-            traceButton(traces.get(m.id)),
+            state ? [" ", h("span", { class: "badge warn", text: answerState(state, t) })] : null,
+            traceButton(t),
             correctButton(page.items, i, c.assistantId),
           ),
           h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
           attachmentThumbs(c.id, m),
           m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
-        ),
-      ),
+        );
+      }),
     );
   } catch (err) {
     body.replaceChildren(notice(errorText(err), true));
@@ -187,10 +192,14 @@ export function attachmentThumbs(conversationId, m) {
   return row;
 }
 
-/** Traces of a conversation's answers, by answer message id. */
-export async function runTraces(conversationId) {
+/**
+ * Traces of a conversation's answers, by answer message id. With `questions`, also each run that ended without an answer
+ * (stopped, by a pause or the visitor, or failed before one began, e.g. while it waited for a place), by its question's id.
+ */
+export async function runTraces(conversationId, questions = false) {
   const r = await api("GET", `/conversations/${conversationId}/runs`).catch(() => ({ items: [] }));
-  return new Map(r.items.filter((t) => t.answerMessageId).map((t) => [t.answerMessageId, t]));
+  const unanswered = (t) => questions && !t.answerMessageId && (t.status === "cancelled" || t.status === "failed");
+  return new Map(r.items.filter((t) => t.answerMessageId || unanswered(t)).map((t) => [t.answerMessageId ?? t.questionMessageId, t]));
 }
 
 export function traceButton(t) {
@@ -217,7 +226,14 @@ function traceDialog(t) {
         stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
         stat(tx("Assistant version"), `v${t.assistantVersion}`),
       ),
-      t.error ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true) : "",
+      // A pause is an administrator's act, not an error; nor is a stop (the visitor's, or a person on the team taking over).
+      t.error?.code === "widget_paused"
+        ? notice(tx("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run."))
+        : t.status === "cancelled" && (!t.error || t.error.code === "cancelled")
+          ? notice(tx("Stopped by the visitor, or because a person on the team took over the conversation."))
+          : t.error
+            ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true)
+            : "",
       t.guardrail ? notice(tx("Stopped by a guardrail: {0}{1}", GUARDRAIL_LABELS[t.guardrail.kind] ?? t.guardrail.kind, t.guardrail.detail ? ` (${t.guardrail.detail})` : "")) : "",
       t.handoff ? notice(tx("Handed off to a person.")) : "",
       section(

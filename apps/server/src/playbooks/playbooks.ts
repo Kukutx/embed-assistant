@@ -4,7 +4,7 @@
  * prompt; the steps are read on demand through the `open_playbook` tool, so an
  * assistant can carry many playbooks at little cost (progressive disclosure).
  */
-import type { Playbook, PlaybookInput } from "@embed-assistant/protocol";
+import type { Playbook, PlaybookInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { newId } from "../lib/ids.js";
@@ -12,6 +12,8 @@ import { iso } from "../lib/time.js";
 import type { ToolDef } from "../models/types.js";
 
 export const PLAYBOOK_TOOL = "open_playbook";
+
+type Tx = Sql | import("postgres").TransactionSql<{}>;
 
 export interface PlaybookRow {
   id: string;
@@ -42,26 +44,31 @@ export function listPlaybooks(sql: Sql, tenantId: string, ids?: string[]): Promi
     : sql<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} ORDER BY name`;
 }
 
-export async function getPlaybook(sql: Sql, tenantId: string, id: string): Promise<PlaybookRow | null> {
+export async function getPlaybook(sql: Tx, tenantId: string, id: string): Promise<PlaybookRow | null> {
   const [r] = await sql<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return r ?? null;
 }
 
-export async function createPlaybook(sql: Sql, tenantId: string, p: PlaybookInput): Promise<PlaybookRow> {
+export async function createPlaybook(sql: Tx, tenantId: string, p: PlaybookInput): Promise<PlaybookRow> {
   const [r] = await sql<PlaybookRow[]>`
     INSERT INTO playbooks (id, tenant_id, name, title, description, instructions, enabled)
     VALUES (${newId("pbk")}, ${tenantId}, ${p.name}, ${p.title}, ${p.description}, ${p.instructions}, ${p.enabled}) RETURNING *`;
   return r!;
 }
 
-export async function updatePlaybook(sql: Sql, tenantId: string, id: string, p: Partial<PlaybookInput>): Promise<PlaybookRow | null> {
-  const cur = await getPlaybook(sql, tenantId, id);
-  if (!cur) return null;
-  const [r] = await sql<PlaybookRow[]>`
-    UPDATE playbooks SET name = ${p.name ?? cur.name}, title = ${p.title ?? cur.title}, description = ${p.description ?? cur.description},
-      instructions = ${p.instructions ?? cur.instructions}, enabled = ${p.enabled ?? cur.enabled}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
-  return r ?? null;
+export async function updatePlaybook(sql: Tx, tenantId: string, id: string, p: Partial<PlaybookInput>): Promise<PlaybookRow | null> {
+  // Read and write under a row lock, in one transaction (the caller's, or a new one): a save that began meanwhile waits,
+  // then reads this one's values instead of writing back what it read before. NO KEY UPDATE, not FOR UPDATE: the id
+  // never changes, and a row that refers to this one (a foreign key takes FOR KEY SHARE) need not wait.
+  return inTransaction(sql, async (tx) => {
+    const [cur] = await tx<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!cur) return null;
+    const [r] = await tx<PlaybookRow[]>`
+      UPDATE playbooks SET name = ${p.name ?? cur.name}, title = ${p.title ?? cur.title}, description = ${p.description ?? cur.description},
+        instructions = ${p.instructions ?? cur.instructions}, enabled = ${p.enabled ?? cur.enabled}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    return r ?? null;
+  });
 }
 
 /** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */

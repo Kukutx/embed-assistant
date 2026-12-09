@@ -1,4 +1,4 @@
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -22,6 +22,7 @@ const STATUS: Record<ErrorCode, number> = {
   invalid_key: 401,
   file_binary: 400,
   privacy_ack_required: 428,
+  widget_paused: 403,
 };
 
 export class ApiError extends Error {
@@ -31,9 +32,11 @@ export class ApiError extends Error {
     message: string,
     readonly details?: unknown,
     readonly retryAfterSeconds?: number,
+    /** Another status than the code's usual one (e.g. 503 for `busy` when the server itself is at capacity). */
+    status?: number,
   ) {
     super(message);
-    this.status = STATUS[code];
+    this.status = status ?? STATUS[code];
   }
 }
 
@@ -47,6 +50,8 @@ export const forbidden = (message = "not allowed", details?: unknown) => new Api
 export const conflictBecause = (message: string, reason: string, extra: Record<string, unknown> = {}) =>
   new ApiError(ErrorCode.Conflict, message, { reason, ...extra });
 export const conflict = (message: string) => new ApiError(ErrorCode.Conflict, message);
+/** The widget is paused (1.0.45): what visitors could start is refused; a conversation with a person goes on. */
+export const widgetPaused = () => new ApiError(ErrorCode.WidgetPaused, "this assistant is paused by its administrators: try again later");
 /** The widget is for signed-in users only and the caller is anonymous. */
 export const signInRequired = () =>
   new ApiError(ErrorCode.SignInRequired, "this assistant is only for signed-in users: sign in on the website first");

@@ -3,7 +3,7 @@
  * versions of each other language the widget can offer, the assistant's and the widget's merged. publicTexts is pure,
  * so the rules are tested on their own; publicTextsOf reads them from the rows.
  */
-import { type AssistantTextVersion, baseLanguage, inLanguage, type PublicTextVersion, type WidgetTextVersion } from "@embed-assistant/protocol";
+import { type AssistantTextVersion, baseLanguage, inLanguage, type PublicTextVersion, type WidgetTextVersion } from "@m-ai-a/protocol";
 import { assistantTextsOf, mainLanguageOf, widgetTextsOf, type AssistantRow, type WidgetRow } from "../db/store.js";
 import { isLanguage, LANGUAGE_FILES, type Language } from "./languages/index.js";
 import { defaultLanguage } from "./messages.js";

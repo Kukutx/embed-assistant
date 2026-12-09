@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppHandle, EmbedAssistantApi, MountContext } from "../src/shared.js";
+import type { AppHandle, MAiAApi, MountContext } from "../src/shared.js";
 import { STRINGS } from "../src/i18n/index.js";
 import { languageFile } from "./language-files.js";
+import { withoutOldTokens } from "./old-tokens.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
 g.__VERSION__ = "test";
@@ -23,19 +24,19 @@ async function load(attrs: Record<string, string> = {}, src = "https://assistant
   await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 0)); // config handled
 }
-const api = () => window.EmbedAssistant as EmbedAssistantApi;
-const host = () => document.querySelector<HTMLElement>("[data-embed-assistant]")!;
+const api = () => window.MAiA as MAiAApi;
+const host = () => document.querySelector<HTMLElement>("[data-m-ai-a]")!;
 const baseTheme = () =>
   [...host().shadowRoot!.adoptedStyleSheets]
-    .filter((s) => (s as CSSStyleSheet & { eaName?: string }).eaName === "base-theme")
-    .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+    .filter((s) => (s as CSSStyleSheet & { gaName?: string }).gaName === "base-theme")
+    .flatMap((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)))
     .join("");
 /** Mounts a fake chat UI, so the options the loader hands to it can be checked. */
 function fakeApp(): { ctx: () => MountContext } {
   let ctx: MountContext | undefined;
   // open() tells the page, like the real app.
   const handle = { open: () => ctx?.emit("open"), close() {}, toggle() {}, ask() {}, setContext() {}, identify() {}, search: async () => [], showHelp() {}, destroy() {}, isOpen: () => false };
-  window.__embedAssistantMount = (c) => ((ctx = c), handle as AppHandle);
+  window.__mAiAMount = (c) => ((ctx = c), handle as AppHandle);
   return { ctx: () => ctx! };
 }
 
@@ -46,11 +47,11 @@ beforeEach(() => {
 });
 afterEach(() => {
   try {
-    window.EmbedAssistant?.destroy?.();
+    window.MAiA?.destroy?.();
   } catch {
     /* clobbered value */
   }
-  for (const k of ["EmbedAssistant", "EmbedAssistantConfig", "__embedAssistantMount"]) delete g[k];
+  for (const k of ["MAiA", "MAiAConfig", "__mAiAMount"]) delete g[k];
   document.head.innerHTML = "";
   document.body.innerHTML = "";
   document.documentElement.removeAttribute("lang");
@@ -58,12 +59,12 @@ afterEach(() => {
 });
 
 describe("loader on hostile pages", () => {
-  it("ignores a clobbered EmbedAssistantConfig and installs over an element named EmbedAssistant", async () => {
+  it("ignores a clobbered MAiAConfig and installs over an element named MAiA", async () => {
     document.body.innerHTML =
-      '<a id="EmbedAssistantConfig" href="https://evil.example/"></a><a id="EmbedAssistantConfig" name="apiBase" href="https://evil.example/api"></a><div id="EmbedAssistant"></div>';
+      '<a id="MAiAConfig" href="https://evil.example/"></a><a id="MAiAConfig" name="apiBase" href="https://evil.example/api"></a><div id="MAiA"></div>';
     // What a browser gives for these ids (happy-dom has no named access on window).
-    g.EmbedAssistantConfig = document.getElementsByTagName("a");
-    g.EmbedAssistant = document.getElementById("EmbedAssistant");
+    g.MAiAConfig = document.getElementsByTagName("a");
+    g.MAiA = document.getElementById("MAiA");
     await load({ "data-widget-id": "wgt_1" });
     expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_1/config");
     expect(typeof api().open).toBe("function");
@@ -83,10 +84,10 @@ describe("loader on hostile pages", () => {
     }
   });
 
-  it("uses only own, plain values of EmbedAssistantConfig", async () => {
+  it("uses only own, plain values of MAiAConfig", async () => {
     (Object.prototype as Record<string, unknown>).apiBase = "https://evil.example";
     try {
-      g.EmbedAssistantConfig = { widgetId: "wgt_cfg", zIndex: 7, zIndexOpen: 8, launcherLabel: { toString: () => "x" }, strings: { send: "Invia" } };
+      g.MAiAConfig = { widgetId: "wgt_cfg", zIndex: 7, zIndexOpen: 8, launcherLabel: { toString: () => "x" }, strings: { send: "Invia" } };
       const app = fakeApp();
       await load({ "data-widget-id": "wgt_tag", "data-launcher-label": "Serve aiuto?" });
       expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_cfg/config");
@@ -103,7 +104,7 @@ describe("loader on hostile pages", () => {
     const page = vi.fn();
     const inside = vi.fn();
     document.addEventListener("keydown", page);
-    const launcher = host().shadowRoot!.querySelector(".ea-launcher")!;
+    const launcher = host().shadowRoot!.querySelector(".ga-launcher")!;
     launcher.addEventListener("keydown", inside);
     launcher.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
     document.removeEventListener("keydown", page);
@@ -114,7 +115,7 @@ describe("loader on hostile pages", () => {
   it("defends the host element's own style and hides everything in print", async () => {
     await load({ "data-widget-id": "wgt_1" });
     expect(host().style.getPropertyPriority("all")).toBe("important");
-    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets].map((s) => [...s.cssRules].map((r) => r.cssText).join("")).join("");
+    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets].map((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)).join("")).join("");
     expect(launcherCss).toMatch(/@media print/);
   });
 });
@@ -124,7 +125,7 @@ describe("command queue", () => {
     const ready = vi.fn();
     const later = vi.fn();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    g.EmbedAssistant = [["on", "ready", ready], ["setContext", { attributes: { page: "tari" } }], ["nope"], "garbage"];
+    g.MAiA = [["on", "ready", ready], ["setContext", { attributes: { page: "tari" } }], ["nope"], "garbage"];
     const app = fakeApp();
     await load({ "data-widget-id": "wgt_1" });
     expect(ready).toHaveBeenCalledTimes(1);
@@ -149,28 +150,28 @@ describe("loader options", () => {
   it("z-index 0 from the tag wins over the saved theme and the preset", async () => {
     config = { ...config, theme: { ...(config.theme as object), preset: "institutional", zIndex: 4000 } };
     await load({ "data-widget-id": "wgt_1", "data-z-index": "0" });
-    expect(baseTheme()).toMatch(/--ea-z-index: ?0[;}]/);
+    expect(baseTheme()).toMatch(/--ga-z-index: ?0[;}]/);
   });
 
   it("z-index and offsets from the saved theme, then the preset", async () => {
     config = { ...config, theme: { ...(config.theme as object), preset: "institutional", offsetY: 96 } };
     await load({ "data-widget-id": "wgt_1" });
-    expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
-    expect(baseTheme()).toMatch(/--ea-offset-y: ?96px/);
+    expect(baseTheme()).toMatch(/--ga-z-index: ?1035/);
+    expect(baseTheme()).toMatch(/--ga-offset-y: ?96px/);
   });
 
   it("open panel z-index: the tag, then the saved theme, then the default above the button's", async () => {
-    const open = () => /--ea-z-index-open: ?(\d+)/.exec(baseTheme())?.[1];
+    const open = () => /--ga-z-index-open: ?(\d+)/.exec(baseTheme())?.[1];
     config = { ...config, theme: { ...(config.theme as object), preset: "institutional" } };
     await load({ "data-widget-id": "wgt_1" });
     expect(open()).toBe("2147483646");
-    expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
-    window.EmbedAssistant!.destroy();
+    expect(baseTheme()).toMatch(/--ga-z-index: ?1035/);
+    window.MAiA!.destroy();
     document.head.innerHTML = "";
     config = { ...config, theme: { ...(config.theme as object), zIndexOpen: 1500 } };
     await load({ "data-widget-id": "wgt_1" });
     expect(open()).toBe("1500");
-    window.EmbedAssistant!.destroy();
+    window.MAiA!.destroy();
     document.head.innerHTML = "";
     await load({ "data-widget-id": "wgt_1", "data-z-index-open": "0" });
     expect(open()).toBe("0");
@@ -179,12 +180,12 @@ describe("loader options", () => {
   it("the button and the hint stack at the button's z-index; the panel's own rule is in the chat UI styles", async () => {
     await load({ "data-widget-id": "wgt_1" });
     const launcherCss = [...host().shadowRoot!.adoptedStyleSheets]
-      .filter((s) => (s as CSSStyleSheet & { eaName?: string }).eaName === "launcher")
-      .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+      .filter((s) => (s as CSSStyleSheet & { gaName?: string }).gaName === "launcher")
+      .flatMap((s) => [...s.cssRules].map((r) => withoutOldTokens(r.cssText)))
       .join("");
-    expect(launcherCss).toMatch(/\.ea-launcher \{[^}]*z-index: ?var\(--ea-z-index, ?2147483000\)/);
-    expect(launcherCss).toMatch(/\.ea-teaser \{[^}]*z-index: ?var\(--ea-z-index, ?2147483000\)/);
-    expect(launcherCss).not.toMatch(/\.ea-panel[^{]*\{[^}]*z-index/);
+    expect(launcherCss).toMatch(/\.ga-launcher \{[^}]*z-index: ?var\(--ga-z-index, ?2147483000\)/);
+    expect(launcherCss).toMatch(/\.ga-teaser \{[^}]*z-index: ?var\(--ga-z-index, ?2147483000\)/);
+    expect(launcherCss).not.toMatch(/\.ga-panel[^{]*\{[^}]*z-index/);
   });
 
   it("offsets, storage and nonce from the tag; the saved storage when the tag has none", async () => {
@@ -193,7 +194,7 @@ describe("loader options", () => {
     api().open();
     await vi.waitFor(() => expect(app.ctx()).toBeDefined());
     expect(app.ctx().options).toMatchObject({ offsetX: 24, offsetY: 96, storage: "session", nonce: "abc" });
-    expect(baseTheme()).toMatch(/--ea-offset-x: ?24px/);
+    expect(baseTheme()).toMatch(/--ga-offset-x: ?24px/);
   });
 
   it("takes the storage from the widget settings", async () => {
@@ -210,32 +211,32 @@ describe("loader options", () => {
     const theme = (iconUrl: string) => ({ ...(config.theme as object), icon: "chat", iconUrl });
     config = { ...config, theme: theme(`${server}/v1/widgets/wgt_1/logo?v=abc`) };
     await load({ "data-widget-id": "wgt_1" }, `${server}/widget/loader.js`);
-    expect(host().shadowRoot!.querySelector(".ea-launcher img")!.getAttribute("src")).toBe(`${server}/v1/widgets/wgt_1/logo?v=abc`);
+    expect(host().shadowRoot!.querySelector(".ga-launcher img")!.getAttribute("src")).toBe(`${server}/v1/widgets/wgt_1/logo?v=abc`);
     api().destroy();
     document.head.innerHTML = "";
     config = { ...config, theme: theme("http://cdn.example.org/logo.png") };
     await load({ "data-widget-id": "wgt_1" }, `${server}/widget/loader.js`);
-    expect(host().shadowRoot!.querySelector(".ea-launcher img")).toBeNull();
-    expect(host().shadowRoot!.querySelector(".ea-launcher .ea-look-icon svg")).not.toBeNull();
+    expect(host().shadowRoot!.querySelector(".ga-launcher img")).toBeNull();
+    expect(host().shadowRoot!.querySelector(".ga-launcher .ga-look-icon svg")).not.toBeNull();
   });
 
   it("names the launcher in the configured or page language and sets lang on the host", async () => {
     document.documentElement.lang = "it-IT";
     await load({ "data-widget-id": "wgt_1" });
-    const launcher = host().shadowRoot!.querySelector(".ea-launcher")!;
+    const launcher = host().shadowRoot!.querySelector(".ga-launcher")!;
     expect(launcher.getAttribute("aria-label")).toBe("Assistente virtuale");
     expect(launcher.getAttribute("aria-expanded")).toBe("false");
     expect(host().lang).toBe("it");
     api().destroy();
     document.head.innerHTML = "";
     await load({ "data-widget-id": "wgt_1", "data-locale": "de" });
-    expect(host().shadowRoot!.querySelector(".ea-launcher")!.getAttribute("aria-label")).toBe("Virtueller Assistent");
+    expect(host().shadowRoot!.querySelector(".ga-launcher")!.getAttribute("aria-label")).toBe("Virtueller Assistent");
   });
 });
 
 describe("loader, 1.0.42", () => {
   it("one language order: data-locale, the widget's default language, the page's, then the browser's", async () => {
-    const name = () => host().shadowRoot!.querySelector(".ea-launcher")!.getAttribute("aria-label");
+    const name = () => host().shadowRoot!.querySelector(".ga-launcher")!.getAttribute("aria-label");
     const again = async (attrs: Record<string, string>) => {
       api().destroy();
       document.head.innerHTML = "";
@@ -263,12 +264,12 @@ describe("loader, 1.0.42", () => {
     await load({ "data-widget-id": "wgt_2" });
     expect(api()).toBe(first);
     expect(warn.mock.calls.some(([m]) => String(m).includes("wgt_2") && String(m).includes("one widget per page"))).toBe(true);
-    expect(document.querySelectorAll("[data-embed-assistant]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-m-ai-a]")).toHaveLength(1);
     warn.mockRestore();
   });
 
   it("a request for a person still open from an earlier page: the chat UI loads at once (to follow the replies)", async () => {
-    const items = new Map([["embed-assistant:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
+    const items = new Map([["m-ai-a:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
     const app = fakeApp();
     await load({ "data-widget-id": "wgt_1" });
@@ -294,8 +295,8 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     texts: { en: { launcherLabel: "Need help?", teaser: "Questions about our services?" } },
     languages: { it: { name: "Italiano" }, en: { name: "English" } },
   });
-  const launcher = () => host().shadowRoot!.querySelector(".ea-launcher")!;
-  const teaser = () => host().shadowRoot!.querySelector(".ea-teaser-text")?.textContent;
+  const launcher = () => host().shadowRoot!.querySelector(".ga-launcher")!;
+  const teaser = () => host().shadowRoot!.querySelector(".ga-teaser-text")?.textContent;
   const i18nCalls = () => fetchMock.mock.calls.map(([u]) => u).filter((u) => u.includes("/i18n/"));
   // Opening the chat in earlier tests marked the hint as seen for this session.
   beforeEach(() => sessionStorage.clear());
@@ -307,13 +308,13 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     expect(launcher().getAttribute("aria-label")).toBe("Need help?");
     expect(host().lang).toBe("en");
     await vi.waitFor(() => expect(teaser()).toBe("Questions about our services?"));
-    expect(host().shadowRoot!.querySelector(".ea-teaser-close")!.getAttribute("aria-label")).toBe("Dismiss");
+    expect(host().shadowRoot!.querySelector(".ga-teaser-close")!.getAttribute("aria-label")).toBe("Dismiss");
   });
 
   it("the visitor's choice, kept by the chat UI, comes first; data-* still win over the saved texts", async () => {
     config = versions();
     document.documentElement.lang = "en";
-    const items = new Map([["embed-assistant:wgt_1:lang", "it"]]);
+    const items = new Map([["m-ai-a:wgt_1:lang", "it"]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
     await load({ "data-widget-id": "wgt_1" });
     expect(launcher().getAttribute("aria-label")).toBe("Serve aiuto?");
@@ -327,7 +328,7 @@ describe("loader, texts in more than one language (1.0.43)", () => {
   it("without versions a kept choice counts for nothing, and the main texts stay", async () => {
     config = { ...versions(), texts: {} };
     document.documentElement.lang = "en";
-    const items = new Map([["embed-assistant:wgt_1:lang", "en"]]);
+    const items = new Map([["m-ai-a:wgt_1:lang", "en"]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
     await load({ "data-widget-id": "wgt_1" });
     // The widget's own language first, as before.
@@ -418,5 +419,52 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("loader, a paused widget (1.0.45)", () => {
+  const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ga-launcher")!;
+  const teaser = () => host().shadowRoot!.querySelector(".ga-teaser");
+  const withTeaser = (paused: unknown) => ({ ...config, theme: { ...(config.theme as object), teaser: "Domande?", teaserDelay: 0 }, paused });
+
+  it("with the chat hidden: no button and no hint, but ready, and the page can still open the chat", async () => {
+    sessionStorage.clear();
+    const ready = vi.fn();
+    (g.MAiA as unknown) = [["on", "ready", ready]];
+    config = withTeaser({ mode: "hide" });
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    expect(launcher().hidden).toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(teaser()).toBeNull();
+    expect(app.ctx()).toBeUndefined();
+    // The page's own button: the chat UI says it is paused.
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+  });
+
+  it("with the notice, an older server (no field) and a widget that runs: the button and the hint as before", async () => {
+    for (const paused of [{ mode: "notice" }, undefined, null]) {
+      api()?.destroy();
+      document.head.innerHTML = "";
+      // The hint shows once per tab.
+      sessionStorage.clear();
+      config = withTeaser(paused);
+      await load({ "data-widget-id": "wgt_1" });
+      expect(launcher().hidden, JSON.stringify(paused)).toBe(false);
+      await vi.waitFor(() => expect(teaser()).not.toBeNull());
+    }
+  });
+
+  it("with the chat hidden and a request for a person still open: the chat UI loads to follow the replies", async () => {
+    const items = new Map([["m-ai-a:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
+    config = { ...config, paused: { mode: "hide" } };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    // The chat UI shows the button again for it (app.test.ts).
+    expect(app.ctx().launcher).toBe(launcher());
   });
 });

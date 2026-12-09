@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ReadinessItem, Role } from "@embed-assistant/protocol";
+import type { ReadinessItem, Role } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
@@ -41,6 +41,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, disclaimers: {}, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
     dataFlows: { models: ["k-main", "k-search"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },

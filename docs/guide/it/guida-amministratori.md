@@ -25,7 +25,7 @@ Dall'alto verso il basso trovi:
    - **Domande senza risposta**: domande per cui non sono stati trovati contenuti;
    - **Valutazioni positive**: la quota di valutazioni favorevoli.
 3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
-4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili. Ogni riga porta alla pagina in cui intervenire.
+4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, widget sospesi. Ogni riga porta alla pagina in cui intervenire.
 5. **Stato e previsioni**: vedi sotto.
 6. **Consumi e prestazioni** (chiuso per impostazione predefinita): token, tempi di risposta ed elenco degli alias dei modelli. Interessa soprattutto l'assistenza tecnica.
 
@@ -142,7 +142,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 ## Widget
 
-**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Rigenera il segreto** ed **Elimina** (**Elimina** solo per il **Proprietario**).
+**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Sospendi** (**Riprendi** mentre è sospeso, vedi [Sospendere la chat](#sospendere-la-chat)), **Rigenera il segreto** ed **Elimina** (**Elimina** solo per il **Proprietario**).
 
 ### Creare un widget
 
@@ -188,12 +188,32 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 
 **Che cosa dovresti vedere.** Ogni widget pubblicato ha almeno un sito autorizzato; **Prova** mostra la chat con l'aspetto scelto e risposte corredate di fonti.
 
+### Sospendere la chat
+
+Per fermare subito la chat, per esempio durante un problema, mentre una fonte della base di conoscenza dà risposte sbagliate o finché non è risolto un problema di un modello di IA, premi **Sospendi** nella riga del widget (o in cima a **Modifica**). Solo un **Proprietario** o un **Amministratore** può sospendere e riprendere. La sospensione ferma solo questo widget: gli altri widget dello stesso assistente, e gli strumenti di IA che usano una chiave **Contenuti per strumenti di IA (MCP)**, continuano a ricevere risposte, quindi sospendi ogni widget che deve fermarsi. Scegli che cosa vedono i visitatori:
+
+- **Nascondi la chat** (la scelta predefinita): le pagine aperte da quel momento non mostrano il pulsante della chat (entro un minuto). Se il sito apre la chat da un suo pulsante o link, il visitatore legge «L'assistente è sospeso per il momento. Riprova più tardi.» nella sua lingua.
+- **Mostra un avviso**: il pulsante resta e la chat mostra la stessa frase al posto della casella di testo. Sceglilo quando i visitatori devono sapere dove trovare aiuto.
+
+In entrambi i casi la chat sospesa mostra anche l'**Avviso** e i **Link nella schermata iniziale** del widget: scrivi lì il motivo e gli altri canali (il telefono di un ufficio, un modulo di contatto) prima di sospendere.
+
+Mentre il widget è sospeso:
+
+- L'assistente non risponde a nessuno: le nuove domande vengono rifiutate subito, anche in una chat già aperta (alla domanda successiva mostra che è sospesa) e nelle pagine che mostrano ancora il pulsante. Anche la ricerca e il centro assistenza sono chiusi (se il server gira in più istanze, le altre si adeguano entro circa 5 secondi).
+- Dal momento in cui la sospensione è salvata (nel giro di millisecondi), per i visitatori di questo widget non parte più niente: niente viene inviato a un modello di IA (nemmeno a un modello di riserva quando uno non risponde), nessuno strumento viene eseguito (una ricerca nella base di conoscenza, un'azione come l'annullamento di un ordine, un passaggio nella pagina del visitatore) e un'azione che il visitatore conferma dopo non viene eseguita. Una risposta che il modello di IA sta già scrivendo quando premi **Sospendi** viene completata: di solito non le serve altro e il visitatore la riceve per intero; se poi le servisse uno strumento, si ferma lì. Una domanda che aveva già mostrato qualcosa al visitatore (del testo, o un passaggio completato) lo conserva: la risposta risulta interrotta e sotto compaiono l'avviso di sospensione, l'**Avviso** e i link del widget. Una che non aveva ancora mostrato niente (in attesa del suo turno quando il server è molto occupato, o ancora in preparazione) si chiude senza risposta, e il visitatore vede l'avviso di sospensione con la domanda ancora nella casella. Nessuna di queste conta come risposta non riuscita (né in **Panoramica** né altrove); **Conversazioni** le segna come «interrotta dalla sospensione», sulla risposta iniziata o, se non c'era, sulla domanda del visitatore.
+- Le conversazioni già seguite da una persona del team, o in attesa di una persona, continuano in **Richieste all'operatore**, e da lì il team può ancora prendere in carico una conversazione: il visitatore la vede al posto dell'avviso di sospensione. Una richiesta di parlare con una persona in una conversazione già iniziata arriva comunque al team, senza il riassunto dell'IA.
+- Gli strumenti di IA del tuo team continuano a funzionare: **Bozza con l'IA** in **Richieste all'operatore** e i riepiloghi per argomento in **Analisi** non sono la chat dei visitatori.
+- La riga mostra **Sospeso**, da quando e chi l'ha sospeso. **Panoramica → Da controllare** e la verifica prima della pubblicazione (un **Consiglio** che nessuno può confermare) te lo ricordano finché non riprendi.
+- Salvare il modulo del widget non lo riprende e non cambia il modo della sospensione. Per passare da «chat nascosta» ad «avviso» o viceversa, apri **Modifica** e premi **Cambia cosa vedono i visitatori**: la chat resta sospesa. Se nel frattempo qualcun altro ha ripreso il widget, il modulo dice chi e quando e non lo sospende di nuovo.
+
+**Riprendi** chiede una conferma. Domande, ricerca e centro assistenza funzionano di nuovo da subito, su ogni istanza del server; le pagine aperte da quel momento mostrano di nuovo la chat entro un minuto, e un visitatore che ha ancora sullo schermo l'avviso di sospensione vede la chat quando la riapre, almeno un minuto dopo che l'avviso è comparso. Sospensione e ripresa sono registrate nel **Registro delle attività** con chi le ha fatte e che cosa vedevano i visitatori.
+
 ### Verifica prima della pubblicazione
 
 Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel sito. Per questo **Incorpora** mostra anche la **Verifica prima della pubblicazione**: che cosa è pronto e che cosa manca, ciascun punto con l'indicazione di che cosa fare e un pulsante che apre la pagina in cui farlo. La verifica compare anche dopo il salvataggio di un widget o di un assistente, se resta aperto qualcosa di bloccante (una volta sola: di nuovo solo se manca qualcos'altro o se lo stesso punto è aperto per un altro motivo), al termine della **Configurazione rapida** e nella **Panoramica**.
 
 - **Da fare** (in rosso): non pubblicare la chat senza averlo completato. Per esempio: nessun sito autorizzato, nessun indirizzo dell'informativa privacy, conversazioni conservate senza limiti di tempo, passaggio a un operatore attivo senza nessuno che riceva le richieste, base di conoscenza non aggiornata.
-- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); una domanda suggerita a cui la base di conoscenza non risponde, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, oppure un feed di domande suggerite la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (vedi [Domande suggerite e fonti](#domande-suggerite-e-fonti)).
+- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); una domanda suggerita a cui la base di conoscenza non risponde, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, oppure un feed di domande suggerite la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (vedi [Domande suggerite e fonti](#domande-suggerite-e-fonti)); il widget è sospeso (vedi [Sospendere la chat](#sospendere-la-chat)).
 - **Decide una persona**: il server non può saperlo, quindi non li segna mai come completati. La verifica del responsabile della protezione dei dati (DPO) sull'informativa privacy e sul trattamento dei dati degli utenti e, per i siti che possono usare anche i minorenni (servizi pubblici, scuole), la conferma che le protezioni sono attive e che le condizioni d'uso del modello di IA consentono questi utenti. Chi ha la risposta preme **Conferma…** e indica chi ha deciso e in base a quale documento; la console registra il nome e la data, e **Annulla la conferma** riapre il punto. La nota resta anche nel registro delle attività e parte con l'evento webhook `audit.recorded`, se inviate gli eventi del registro a un altro sistema.
 - **Conferma che è voluto…** compare su alcuni punti calcolati che possono essere una scelta: le risposte con sole citazioni (nessun modello di IA), un avviso scritto da te, in una qualsiasi delle lingue offerte dal widget, che dice con altre parole che le risposte vengono dall'IA (la verifica riconosce «intelligenza artificiale», «IA», «chatbot», «assistente virtuale» e gli stessi termini nelle altre lingue del widget; «automatico» da solo non indica l'IA), oppure una protezione del modello di partenza disattivata di proposito.
 - Una conferma vale per ciò che copriva: il testo dell'avviso (e quelli delle altre lingue), le protezioni e, per la verifica del DPO, le impostazioni che cambiano il trattamento dei dati personali dei visitatori: i siti autorizzati, i modelli e i servizi di IA che li ricevono, il mascheramento dei dati personali, la durata di conservazione delle conversazioni, la memoria, il passaggio a un operatore, i webhook, l'indirizzo dell'informativa privacy (anche quello proprio di una lingua) e la presa visione chiesta prima della prima domanda (attiva o no, i suoi testi, quando viene chiesta di nuovo), la cronologia delle conversazioni, i pulsanti di valutazione (il visitatore può aggiungere un commento), il riepilogo settimanale delle analisi, azioni e server MCP (anche un'azione che inizia a inoltrare l'identità dell'utente autenticato), allegati, voce e accesso riservato agli utenti autenticati. Testi, tono, fonti e aspetto non la riaprono, e nemmeno un modello o servizio di IA che non riceve più i dati: solo uno nuovo la riapre. Se uno di questi cambia, il punto si riapre e mostra chi lo aveva confermato: controllalo e conferma di nuovo. Una conferma vale per ciò che hai letto: se qualcuno salva una modifica del punto mentre lo stai confermando, non viene confermato nulla e la finestra mostra il punto com'è ora, da leggere prima di confermare.
@@ -456,29 +476,64 @@ Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gl
 
 ## Utenti e accesso
 
-**A che cosa serve.** Gestisce gli account personali della console, i ruoli e il single sign-on con il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak). La pagina è visibile solo a **Proprietario** e **Amministratore**.
+**A che cosa serve.** Gestisce gli account personali della console, i ruoli, il modo in cui ciascuno accede e il secondo fattore. La pagina è visibile solo a **Proprietario** e **Amministratore**.
 
-Senza single sign-on nessuno può accedere con un account personale: funzionano solo le chiavi di amministrazione, che hanno tutti i permessi. Configurarlo è il primo passo per dare a ciascuno il ruolo adatto.
+Si accede in due modi: con il **single sign-on**, tramite il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak), oppure con **una password propria della console**. Proprietari e amministratori che usano la password hanno bisogno anche di un **secondo fattore**: un'app di autenticazione sul telefono oppure una passkey (impronta, volto o PIN del dispositivo, o una chiave di sicurezza). Ogni organizzazione consente le password finché non configura il single sign-on. Le chiavi di amministrazione funzionano sempre.
+
+### Invitare una persona
+
+1. In **Invita**: **E-mail**, **Nome**, **Ruolo** → **Invita**.
+2. Se le password sono consentite, la console invia alla persona un link per impostare la password via e-mail. Se il server non può inviare e-mail, una finestra mostra il link una sola volta: **Copia** e consegnalo tu alla persona, in privato. Il link di invito vale 72 ore e si usa una sola volta.
+3. La persona apre il link e sceglie una password (da 15 a 128 caratteri: va bene una frase che ricorda). Un **Proprietario** o un **Amministratore** configura subito un secondo fattore (**App di autenticazione** o **Passkey**) e conserva i dieci **Codici di recupero** mostrati una sola volta (copia, scarica o stampa).
+4. Con il single sign-on, la persona sceglie **Accedi con single sign-on** con la stessa e-mail.
+
+La persona risulta «invitato» fino al primo accesso, poi «attivo». La colonna **Accesso** indica come accede ciascuno, **Secondo fattore** quale ha (o entro quando deve configurarlo).
+
+Solo il **Proprietario** invia il link a un Proprietario o a un Amministratore: quando un Amministratore ne invita uno, la console avvisa che il link lo invia un Proprietario.
+
+### Gestire le persone
+
+1. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte. Chi diventa Proprietario o Amministratore senza secondo fattore può rimandarlo per 7 giorni (**Più tardi**), poi deve configurarlo. Se la sua password era stata impostata con il link di un Amministratore, viene cancellata insieme al secondo fattore: invia un nuovo link.
+2. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+3. **Invia link per la password** (o **Copia link** senza e-mail): una nuova password per chi non può usare **Password dimenticata?**, oppure un nuovo invito. Per chi ha già una password il link vale 30 minuti. Un nuovo link annulla quelli precedenti.
+4. **Azzera secondo fattore**: per chi ha perso il telefono o la passkey e non ha più codici di recupero. App di autenticazione, passkey e codici di recupero vengono rimossi e la persona esce dalla console; un Proprietario o un Amministratore ne configura uno nuovo al prossimo accesso. La persona riceve un'e-mail.
+5. **Sblocca** compare quando la riga mostra **accesso sospeso** (molte password o codici sbagliati). Lascia passare subito i tentativi della persona; altrimenti la sospensione finisce da sola dopo 15 minuti (di più dopo codici sbagliati ripetuti).
+
+Per un Proprietario o un Amministratore, solo il **Proprietario** invia il link per la password o azzera il secondo fattore.
+
+### Il mio account
+
+Chi accede con la password trova **Il mio account** nel menu dell'account: **Cambia password**, configurazione o sostituzione dell'**App di autenticazione**, **Aggiungi una passkey**, **Genera nuovi codici di recupero** e **Sessioni** con **Esci dalle altre sessioni**. Proprietari e amministratori non possono rimuovere il loro ultimo secondo fattore.
 
 ### Configurare il single sign-on (con il tuo servizio informatico)
 
 Se ne occupa il **Proprietario** (anche per cambiare il provider o rimuoverlo).
 
-1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**).
+1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**). Chiedi di richiedere l'autenticazione a più fattori per questa applicazione: dopo il single sign-on la console non chiede un secondo fattore.
 2. Compila **URL dell'emittente**, **ID client** e **Segreto client** forniti dal servizio informatico.
 3. **Domini e-mail consentiti**: i domini della tua organizzazione.
 4. **Crea gli account al primo accesso**: **Disattivata: solo persone invitate** è la scelta più sicura.
-5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi esci e prova **Accedi con single sign-on**; la chiave di amministrazione continua a funzionare.
+5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi prova **Accedi con single sign-on** in una finestra privata del browser prima di uscire; la chiave di amministrazione continua a funzionare.
+6. Quando un Proprietario accede per la prima volta con il single sign-on, le password della tua organizzazione vengono disattivate: da quel momento tutti accedono con il single sign-on, e i Proprietari ricevono un'e-mail.
 
-### Invitare e gestire le persone
+### Password
 
-1. In **Invita**: **E-mail** (quella usata con il single sign-on), **Nome**, **Ruolo** → **Invita**. La persona risulta «invitato» fino al primo accesso, poi «attivo».
-2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
-3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+Il riquadro **Password** mostra se **Consenti le password in questa organizzazione** è selezionato. Lo cambia solo il **Proprietario**.
 
-**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche.
+- **Per consentire di nuovo le password**, selezionalo. Il riquadro elenca le persone che hanno ancora una password di prima: seleziona **Mantieni le loro password** per lasciargliela usare, altrimenti serve un nuovo link. I secondi fattori restano.
+- **Per disattivare le password**, il single sign-on deve essere attivo e un Proprietario deve avervi effettuato l'accesso dopo l'ultima modifica; se manca qualcosa, il riquadro lo dice. Chi ha effettuato l'accesso con la password esce dalla console e i link per la password smettono di funzionare.
+- **Con le password disattivate**, il single sign-on non si può disattivare, rimuovere o spostare su un altro provider, i suoi domini e-mail devono includere un Proprietario che vi accede, e l'ultimo di questi Proprietari non può essere declassato, disattivato o rimosso. Attiva prima le password. Dopo aver cambiato il segreto client, provalo in una finestra privata prima di uscire.
 
-**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on in sola lettura, con una riga che spiega perché.
+### Se qualcuno non riesce ad accedere
+
+- **Ha dimenticato la password**: **Password dimenticata?** nella pagina di accesso (presente quando il server può inviare e-mail), oppure inviagli un link per la password.
+- **Ha perso il telefono o la passkey**: **Usa un codice di recupero** all'accesso; se non ne ha più, **Azzera secondo fattore**.
+- **«E-mail o password errate, oppure troppi tentativi»**: controlla l'e-mail, attendi qualche minuto, oppure **Sblocca**.
+- **Nessuno riesce ad accedere** (l'unico Proprietario ha perso il secondo fattore, o il single sign-on ha smesso di funzionare con le password disattivate): accedi con una chiave di amministrazione (**Altri modi per accedere**), oppure chiedi a chi gestisce il server di usare il comando `console-access` ([documentazione tecnica](../../operations.md#console-access), in inglese).
+
+**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche. Mandare un link per la password a una casella o a un canale condiviso: chi lo apre per primo imposta la password.
+
+**Che cosa non fare.** **Rimuovi il single sign-on**: chi accede con il single sign-on esce subito dalla console (password e chiavi di amministrazione continuano a funzionare); con le password disattivate non è consentito. Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. L'ultimo proprietario non disattivato non può essere declassato, disattivato o rimosso, neppure con una chiave di amministrazione: prima rendi proprietario un'altra persona. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget, attiva o disattiva le password e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on e il riquadro Password in sola lettura, con una riga che spiega perché.
 
 ## Impostazioni
 
@@ -496,7 +551,7 @@ Premi **Salva**. I dati scaduti vengono eliminati definitivamente da un'attivit�
 
 Serve a dare alla console l'aspetto di uno strumento della tua organizzazione. Lo vede chiunque acceda, con qualsiasi ruolo; possono modificarlo solo **Proprietario** e **Amministratore**.
 
-- **Nome**: sostituisce «embed-assistant» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
+- **Nome**: sostituisce «m-ai-a» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
 - **Sottotitolo**: la riga sotto il nome. Se resta vuoto, compare «Console di amministrazione» nella lingua di ciascuno.
 - **Logo o icona**: **Scegli un'immagine…** (PNG, JPEG o WebP, fino a 200 KB; i file SVG non sono accettati). Compare accanto al nome e come icona della scheda del browser. È preferibile un'immagine quadrata; le altre forme vengono adattate su un riquadro bianco. **Rimuovi il logo** ripristina l'icona predefinita. Anche i widget possono mostrare questo logo sul pulsante e nell'intestazione (**Widget → Modifica → Icona del pulsante e dell'intestazione → Logo dell'organizzazione**).
 - **Colore principale**: pulsanti, link ed evidenziazioni. Il colore del testo sui pulsanti e una tonalità più chiara per il tema scuro vengono calcolati automaticamente. Se il colore è troppo chiaro per essere letto su fondo bianco, compare un avviso: scegli una tonalità più scura. **Predefinito** ripristina il blu standard.

@@ -5,7 +5,7 @@
  * English (the model answers in the visitor's language), unless a text has its own for
  * operators who will edit them in that language.
  */
-import { type AssistantTemplate, DEFAULT_HANDOFF_MESSAGE, type WidgetInput } from "@embed-assistant/protocol";
+import { type AssistantTemplate, DEFAULT_HANDOFF_MESSAGE, type WidgetInput } from "@m-ai-a/protocol";
 
 type Locale = "en" | "it" | "zh";
 type WidgetPreset = WidgetInput["theme"]["preset"];

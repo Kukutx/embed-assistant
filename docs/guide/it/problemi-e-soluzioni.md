@@ -62,6 +62,8 @@ Che cosa vede il visitatore: «Ecco cosa ho trovato nelle fonti disponibili:» s
 
 Altri messaggi che il visitatore può vedere: «La risposta ha richiesto troppo tempo. Riprova.» (modello troppo lento), «La risposta si è interrotta. Riprova.» (riavvio del server durante la risposta), «Hai inviato troppi messaggi in poco tempo…» (limite per visitatore, passa da solo), «Problema di rete…» (la connessione del visitatore).
 
+«L'assistente è sospeso per il momento. Riprova più tardi.»: qualcuno del team ha sospeso il widget. In **Widget** la riga mostra **Sospeso**, da quando e chi l'ha sospeso; **Riprendi** lo riattiva ([sospendere la chat](guida-amministratori.md#sospendere-la-chat)).
+
 ## Modelli e costi
 
 ### Modelli di riserva: risposte da un altro modello
@@ -107,11 +109,12 @@ L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha 
 
 | Causa probabile | Come verificarlo | Che cosa fare |
 | --- | --- | --- |
-| L'indirizzo del sito non è tra i **Siti autorizzati**, o è scritto in modo diverso (`http` invece di `https`, con o senza `www`, con un percorso) | Premi F12 nel browser, scheda **Console**: «[embed-assistant] widget unavailable on this site: config 403» | Aggiungi l'indirizzo esatto in **Widget → Modifica → Siti autorizzati**, attendi un minuto e ricarica la pagina |
+| Il widget è sospeso con **Nascondi la chat** | In **Widget** la sua riga mostra **Sospeso** (anche in **Panoramica → Da controllare**) | Premi **Riprendi** quando il problema che ha portato alla sospensione è risolto; le pagine mostrano di nuovo il pulsante entro un minuto ([sospendere la chat](guida-amministratori.md#sospendere-la-chat)) |
+| L'indirizzo del sito non è tra i **Siti autorizzati**, o è scritto in modo diverso (`http` invece di `https`, con o senza `www`, con un percorso) | Premi F12 nel browser, scheda **Console**: «[m-ai-a] widget unavailable on this site: config 403» | Aggiungi l'indirizzo esatto in **Widget → Modifica → Siti autorizzati**, attendi un minuto e ricarica la pagina |
 | Identificativo del widget sbagliato nel codice, oppure widget eliminato | Lo stesso messaggio con 404 | Copia di nuovo il codice da **Widget → Incorpora** |
 | Il codice non è presente in quella pagina | Visualizza il sorgente della pagina e cerca `loader.js` | Chiedi al gruppo web di inserirlo nel modello comune |
 | La Content Security Policy del sito lo blocca | Messaggi nella console che citano «Content Security Policy» | Gruppo web: vedi [integrazione nel sito](integrazione-sito.md#content-security-policy) |
-| Il pulsante è nascosto da un altro elemento o fuori dallo schermo | La chat si apre scrivendo `EmbedAssistant.open()` nella console | Imposta **Livello di sovrapposizione (z-index)** o le distanze in **Widget → Modifica** |
+| Il pulsante è nascosto da un altro elemento o fuori dallo schermo | La chat si apre scrivendo `MAiA.open()` nella console | Imposta **Livello di sovrapposizione (z-index)** o le distanze in **Widget → Modifica** |
 | La pagina è in cache (una versione vecchia senza il codice) | Compare dopo un ricaricamento forzato (Ctrl+F5) | Chiedi al gruppo web di svuotare la cache del sito |
 | Il codice contiene `data-launcher="false"` | La chat si apre solo dal pulsante del sito | È il comportamento previsto: controlla quel pulsante |
 
@@ -124,7 +127,7 @@ Se la chat si apre ma dice «L'assistente non è disponibile in questa pagina.»
 | Causa probabile | Che cosa fare |
 | --- | --- |
 | Il widget è impostato su **Solo chi ha effettuato l'accesso** e il visitatore non ha effettuato l'accesso | È il comportamento previsto. Se la chat deve essere aperta a tutti, scegli **Tutti i visitatori** in **Widget → Modifica** |
-| Il visitatore ha effettuato l'accesso, ma il sito non lo comunica alla chat | Gruppo web: la pagina deve chiamare `EmbedAssistant.identify(…)` ([integrazione nel sito](integrazione-sito.md#utenti-autenticati)) |
+| Il visitatore ha effettuato l'accesso, ma il sito non lo comunica alla chat | Gruppo web: la pagina deve chiamare `MAiA.identify(…)` ([integrazione nel sito](integrazione-sito.md#utenti-autenticati)) |
 | Il token del sito viene rifiutato: il segreto di identità è stato rigenerato, oppure il token dura più di un'ora | Gruppo web: usare il segreto attuale (dopo **Rigenera il segreto**) e una scadenza di al massimo un'ora |
 
 ### La chat copre il banner dei cookie, o un menu copre la chat

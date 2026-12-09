@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, type ReadinessItem } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, type ReadinessItem } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -53,6 +53,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: {
       id: "ast_1",

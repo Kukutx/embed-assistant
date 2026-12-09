@@ -4,7 +4,7 @@
  * acknowledgement of the current version; a text-only client gets everything it must show in the refusal.
  */
 import { createHash } from "node:crypto";
-import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@embed-assistant/protocol";
+import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@m-ai-a/protocol";
 import { widgetTextsOf, type ConversationRow, type WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
 import { defaultLanguage } from "../i18n/messages.js";

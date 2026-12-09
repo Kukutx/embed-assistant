@@ -13,7 +13,7 @@ import {
   EvalSuiteInput,
   EvalSuiteList,
   EvalSuitePatch,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { getVersion } from "../../assistants/versions.js";
 import { getAssistant } from "../../db/store.js";
 import {

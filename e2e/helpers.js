@@ -17,7 +17,7 @@ export async function storeUnreadableSecret(table, column, id) {
   const server = join(import.meta.dirname, "..", "apps", "server");
   const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
   const { deriveKey, encrypt } = await import(pathToFileURL(join(server, "dist", "lib", "crypto.js")).href);
-  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/m_ai_a_e2e", { max: 1, onnotice: () => {} });
   try {
     const sealed = encrypt(deriveKey("another-server-key-only-for-e2e-0123456789", "widget-secret-encryption"), "saved elsewhere");
     await sql`UPDATE ${sql(table)} SET ${sql(column)} = ${sealed}, updated_at = now() WHERE id = ${id}`;
@@ -30,7 +30,7 @@ export async function storeUnreadableSecret(table, column, id) {
 export async function withTestDatabase(fn) {
   const server = join(import.meta.dirname, "..", "apps", "server");
   const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
-  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/m_ai_a_e2e", { max: 1, onnotice: () => {} });
   try {
     return await fn(sql);
   } finally {
@@ -61,14 +61,26 @@ export const test = base.extend({
 });
 export { expect };
 
+/**
+ * The admin key form of the sign-in page, in any language: under "Other ways to sign in" when the page
+ * also offers a password or single sign-on (it is opened here), otherwise the page itself.
+ */
+export async function adminKeyForm(page) {
+  await expect(page.locator(".login .loading")).toHaveCount(0);
+  const other = page.locator(".login details.other-ways");
+  if ((await other.count()) && (await other.getAttribute("open")) === null) await other.locator("summary").click();
+  return page.locator('.login form:has(input[placeholder="ga_admin_…"])');
+}
+
 /** Opens the console in English and signs in with the admin key the seed printed. */
 export async function signIn(page, { lang = "en" } = {}) {
   await page.addInitScript((l) => {
-    if (!localStorage.getItem("embed-assistant-admin-lang")) localStorage.setItem("embed-assistant-admin-lang", l);
+    if (!localStorage.getItem("m-ai-a-admin-lang")) localStorage.setItem("m-ai-a-admin-lang", l);
   }, lang);
   await page.goto("/admin/");
-  await page.locator('input[type="password"]').fill(adminKey());
-  await page.locator('form button[type="submit"]').last().click();
+  const form = await adminKeyForm(page);
+  await form.locator("input").fill(adminKey());
+  await form.locator('button[type="submit"]').click();
   await expect(title(page)).toBeVisible();
 }
 
@@ -84,7 +96,7 @@ export async function signInAs(page, role, { lang = "en" } = {}) {
   const server = join(import.meta.dirname, "..", "apps", "server");
   const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
   const { createLoginCode, redeemLoginCode } = await import(pathToFileURL(join(server, "dist", "auth", "console.js")).href);
-  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/m_ai_a_e2e", { max: 1, onnotice: () => {} });
   let token;
   try {
     token = (await redeemLoginCode(sql, await createLoginCode(sql, id), 1, { ip: null, userAgent: "e2e" })).token;
@@ -92,8 +104,8 @@ export async function signInAs(page, role, { lang = "en" } = {}) {
     await sql.end();
   }
   await page.addInitScript(([l, t]) => {
-    if (!localStorage.getItem("embed-assistant-admin-lang")) localStorage.setItem("embed-assistant-admin-lang", l);
-    sessionStorage.setItem("embed-assistant-admin-key", t);
+    if (!localStorage.getItem("m-ai-a-admin-lang")) localStorage.setItem("m-ai-a-admin-lang", l);
+    sessionStorage.setItem("m-ai-a-admin-key", t);
   }, [lang, token]);
   await page.goto("/admin/");
   await expect(title(page)).toBeVisible();
@@ -145,7 +157,7 @@ export async function addOverlays(page, boxes) {
 }
 
 /** Whether the widget is the topmost element at that point (its Shadow DOM shows as the host). */
-export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-embed-assistant") ?? false, [x, y]);
+export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-m-ai-a") ?? false, [x, y]);
 
 /**
  * A widget with texts in more than one language (1.0.43): Italian main texts and an English version, on an assistant

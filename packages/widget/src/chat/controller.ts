@@ -2,7 +2,7 @@
  * The conversation and its answers: loading it, asking a question and streaming the answer, stopping it,
  * approvals and the page's own tools. No DOM: what the visitor sees goes through ChatView.
  */
-import type { ClientToolDef, PageContext, RunEvent } from "@embed-assistant/protocol";
+import type { ClientToolDef, PageContext, RunEvent } from "@m-ai-a/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
 import type { Strings } from "../i18n/types.js";
@@ -45,6 +45,13 @@ export interface ChatView {
   cleared(focus: boolean): void;
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
+  /**
+   * The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person;
+   * `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
+   */
+  paused(keep?: boolean): void;
+  /** The server took a question: a pause the widget assumed from a refusal or a stopped answer is over. */
+  taken(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
   /** The visitor acknowledged this version of the notice in this browser, recently enough (`days`: that version's, from the server). */
@@ -585,6 +592,13 @@ export class ChatController {
       }
       user.id = created.userMessage.id;
       run.runId = created.run.id;
+      // Taken, so not paused (now): what an earlier pause left under a stopped answer goes.
+      for (const m of this.messages)
+        if (m.paused) {
+          m.paused = false;
+          view.changed(m);
+        }
+      view.taken();
       if (abort.signal.aborted) {
         // Stopped before the run was known: it is stopped on the server too, so the next question is taken.
         await client.cancelRun(created.run.id).catch(() => {});
@@ -597,7 +611,31 @@ export class ChatController {
       // runs (also after the visitor left the conversation). Without Web Locks (or refused) it runs them at once.
       run.held = !navigator.locks;
       this.claim(run, run.runId, true);
-      await client.streamRun(created.run.id, (e) => this.onEvent(vm, e, false, run), abort.signal, (lost) => this.connection(vm, lost));
+      // Paused after the question was taken: stopped before its next model call or tool.
+      let paused = false;
+      await client.streamRun(
+        created.run.id,
+        (e) => {
+          if (e.type === "run.cancelled" && e.data.reason === "widget_paused" && vm.status !== "complete") paused = true;
+          this.onEvent(vm, e, false, run);
+        },
+        abort.signal,
+        (lost) => this.connection(vm, lost),
+      );
+      if (paused && !left()) {
+        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: as
+        // for a question refused when asked, the question (and its files) wait in the box, behind the paused screen.
+        if (vm.content || vm.tools.some((x) => x.state !== "stopped")) {
+          vm.paused = true;
+          view.paused(true);
+          return;
+        }
+        this.remove(user);
+        this.remove(vm);
+        back();
+        view.paused();
+        return;
+      }
       if (abort.signal.aborted && vm.status === "streaming") vm.status = "cancelled";
     } catch (err) {
       if (left()) return; // nothing to report for a question left behind
@@ -615,6 +653,14 @@ export class ChatController {
         this.remove(vm);
         view.restore(content);
         view.signIn();
+        return;
+      }
+      if (err instanceof ApiError && err.code === "widget_paused") {
+        // Nothing was asked: the question (and its files) wait in the box, behind the paused screen.
+        this.remove(user);
+        this.remove(vm);
+        back();
+        view.paused();
         return;
       }
       if (err instanceof UploadFailed) {
@@ -694,17 +740,25 @@ export class ChatController {
           // Events this browser already handled only rebuild the answer (no host events or read-outs).
           const seen = this.seen(run.runId);
           let first = true;
+          let paused = false;
           try {
             await client.streamRun(
               run.runId,
               (e) => {
                 if (first) Object.assign(vm, { content: "", tools: [] });
                 first = false;
+                if (e.type === "run.cancelled" && e.data.reason === "widget_paused" && vm.status !== "complete") paused = true;
                 this.onEvent(vm, e, e.seq <= seen, run);
               },
               abort.signal,
               (lost) => this.connection(vm, lost),
             );
+            // Stopped by a pause: the answer stays, stopped, the pause's notice under it (asked before the reload, the
+            // question is not put back in the box).
+            if (paused && !left()) {
+              vm.paused = true;
+              view.paused(true);
+            }
             return;
           } catch (err) {
             // A run this session cannot follow: checked like an answer written elsewhere.
@@ -823,6 +877,9 @@ export class ChatController {
         vm.status = "cancelled";
         vm.phase = null;
         vm.confirm = null;
+        // A step waiting for the visitor was not done; nor one under way when a pause stopped it (the server ends the
+        // run before it starts). Stopped by the visitor or a person taking over, a step under way may have been done.
+        for (const x of vm.tools) if (x.state === "waiting" || (x.state === "running" && e.data.reason === "widget_paused")) x.state = "stopped";
         break;
       case "tool.started":
         vm.tools.push({ callId: e.data.callId, title: this.stepTitle(e.data.name, e.data.title), state: "running" });
@@ -967,7 +1024,8 @@ export class ChatController {
     try {
       await client.toolResult(c.runId, { callId: c.callId, approved });
       const chip = vm.tools.find((x) => x.callId === c.callId);
-      if (chip) chip.state = approved ? "running" : "declined";
+      // Unless the answer was stopped meanwhile (e.g. by a pause): the step then stays stopped.
+      if (chip && vm.status !== "cancelled") chip.state = approved ? "running" : "declined";
       vm.confirm = null;
       view.announce(approved ? env.t.approved : env.t.declined);
     } catch (err) {
@@ -1122,7 +1180,7 @@ export class ChatController {
       this.markCall(runId, body.callId, "a");
     } catch (err) {
       // 409: answered already, or the run no longer waits for it.
-      if (!(err instanceof ApiError && err.status === 409)) console.warn("[embed-assistant] could not send tool result", err);
+      if (!(err instanceof ApiError && err.status === 409)) console.warn("[m-ai-a] could not send tool result", err);
     }
   }
 }

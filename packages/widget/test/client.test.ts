@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.stubGlobal("sessionStorage", new MemoryStorage());
 });
 
-const KEY = (name: string) => `embed-assistant:wgt_1:${name}`;
+const KEY = (name: string) => `m-ai-a:wgt_1:${name}`;
 const configWith = (features: object) =>
   vi.fn(async () => new Response(JSON.stringify({ widgetId: "wgt_1", theme: {}, features }), { status: 200, headers: { "content-type": "application/json" } }));
 
@@ -49,14 +49,14 @@ describe("client storage", () => {
   it("session: sessionStorage only, and what the widget left in localStorage is deleted", () => {
     window.localStorage.setItem(KEY("conversation"), "conv_previous_visitor");
     window.localStorage.setItem(KEY("anon"), "a".repeat(24));
-    window.localStorage.setItem("embed-assistant:wgt_2:conversation", "other widget");
+    window.localStorage.setItem("m-ai-a:wgt_2:conversation", "other widget");
     const c = new Client("https://a.example", "wgt_1", "it", "session");
     expect(c.get("conversation")).toBeNull();
     c.set("conversation", "conv_1");
     expect(window.sessionStorage.getItem(KEY("conversation"))).toBe("conv_1");
     expect(window.localStorage.getItem(KEY("conversation"))).toBeNull();
     expect(window.localStorage.getItem(KEY("anon"))).toBeNull();
-    expect(window.localStorage.getItem("embed-assistant:wgt_2:conversation")).toBe("other widget");
+    expect(window.localStorage.getItem("m-ai-a:wgt_2:conversation")).toBe("other widget");
   });
 
   it("session: the marks of page tools started stay in localStorage (short-lived ids, see the controller)", () => {

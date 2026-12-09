@@ -15,7 +15,7 @@ reverse proxy (`TRUST_PROXY=true` there).
 the server and Caddy (automatic certificates), opens the firewall and
 schedules daily backups with one command.
 
-**Kubernetes**: the Helm chart in [`deploy/helm/embed-assistant`](../deploy/helm/embed-assistant)
+**Kubernetes**: the Helm chart in [`deploy/helm/m-ai-a`](../deploy/helm/m-ai-a)
 runs the server with a hardened pod (non-root, read-only root filesystem, no
 capabilities, no service account token), startup/liveness/readiness probes,
 a rolling update that never drops below the desired replicas, a
@@ -23,16 +23,20 @@ PodDisruptionBudget, optional HPA, Ingress, NetworkPolicy, ServiceMonitor, a
 models config as a ConfigMap and a separate worker Deployment if you want one.
 
 ```bash
-kubectl create secret generic embed-assistant-env \
+kubectl create secret generic m-ai-a-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/m_ai_a?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ga deploy/helm/embed-assistant \
-  --set existingSecret=embed-assistant-env \
+helm install ga deploy/helm/m-ai-a \
+  --set existingSecret=m-ai-a-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
   --set 'ingress.hosts[0].paths[0].path=/' --set 'ingress.hosts[0].paths[0].pathType=Prefix'
 ```
+
+A release installed before 1.0.45 sets `nameOverride` to the chart's name then, `embed-assistant`, to keep
+its resource names: see the [chart's README](../deploy/helm/m-ai-a/README.md), which also has the steps to go
+back below 1.0.45.
 
 The chart does not run Postgres. Use a managed Postgres 15+ with the
 `pgvector` extension, or your Postgres operator.
@@ -119,16 +123,21 @@ a certificate from your organization's own authority: run the check with
   has its own lane, so a long crawl never delays webhooks. Dedicate instances
   with `RUN_WORKER=false` on the web tier and `worker.separate=true` in Helm.
 - **Database**: size the pool with `DATABASE_POOL_MAX` per instance. Each
-  instance also keeps one connection for live events (`LISTEN`) and opens one
-  more while a maintenance task runs, so plan for `DATABASE_POOL_MAX + 2` per
-  instance; the sum over all instances must stay below the server's
+  instance also keeps one connection for live events (`LISTEN`), one for
+  announcing them while answers stream (closed after 30 idle seconds), and
+  opens one more while a maintenance task runs, so plan for
+  `DATABASE_POOL_MAX + 3` per instance; the sum over all instances must stay below the server's
   `max_connections`. A pooler such as PgBouncer must run in **session** mode:
   transaction mode breaks `LISTEN` (streams on other instances would stop
   receiving events) and the session lock taken while the vector index is
   built. Each open chat stream holds no
   connection; it waits on a shared notification channel. Each event of an
-  answer is stored and announced in one statement, and its content travels
-  in the notification (up to 7.5 KB), so a stream on any instance reads the
+  answer is stored and announced with its content in the notification (up to
+  7.5 KB). Postgres commits transactions that notify one at a time across the
+  database server, so an instance has one statement that notifies in flight
+  at a time, on that connection of its own so it never waits behind a slow
+  query of the pool: events stored meanwhile are announced together right
+  after, a few milliseconds later. A stream on any instance reads the
   table only to start or resume (`Last-Event-ID`), after a missed
   notification, or for a larger event. While nothing arrives, a stream
   checks the run every 2 seconds; if the run ended without its final event
@@ -157,17 +166,18 @@ On SIGTERM (a rolling update, `docker compose stop`, a node drain) an instance:
    (default 25 seconds);
 3. stops the rest: they end with `run.failed` and the code `executor_lost`
    ("the answer was interrupted, try again" in the visitor's language), the
-   same as when an instance is lost;
-4. closes the database pool (up to 5 seconds) and exits.
+   same as when an instance is lost (up to 5 seconds);
+4. sends the last run events to the other instances and closes the database
+   (up to 10 seconds, when the database does not answer), and exits.
 
 The orchestrator must wait longer than that, or it kills the process first
 and those answers are only marked failed about 12 seconds later
-(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 10 seconds below its limit:
+(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 20 seconds below its limit (steps 3 and 4 take up to 15 seconds, and a few to spare):
 
 | Runs on | Its limit | With the default 25 s |
 | --- | --- | --- |
-| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `45000` fits too |
-| Kubernetes defaults | 30 seconds | lower it to `15000`, or raise the grace period |
+| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `35000` fits too |
+| Kubernetes defaults | 30 seconds | lower it to `10000`, or raise the grace period |
 | Docker Compose | `stop_grace_period` (60 s in `docker-compose.yml`; Docker's own default is 10 s) | fits |
 
 An answer from a slow local model can take a minute or more: raise both
@@ -199,8 +209,9 @@ stream), so scale out with replicas and give Postgres its own machine. The
 model provider's rate limits usually bind long before this.
 
 Since 1.0.41 streamed text is written at once for the first words, then every
-150 ms or 400 characters, in one statement that stores the event and
-announces it with its content, and streams no longer read each event back.
+150 ms or 400 characters (since 1.0.45 every 250 ms after the answer's first
+second), and each event is announced with its content, so streams no longer
+read each event back.
 In the test suite (`test/streaming.test.ts`, the same stand-in answer: 60
 chunks over 1.2 s) one answer costs about 44 queries in all, against 165
 before (131 before when the stream is read on another instance; 45 now):
@@ -215,6 +226,57 @@ OLLAMA_BASE_URL=http://localhost:9912 DEFAULT_DAILY_TOKEN_BUDGET=0 \
   RATE_LIMIT_SESSIONS_PER_HOUR_IP=1000000 node apps/server/dist/main.js &
 BASE=http://localhost:8787 WIDGET=wgt_... VUS=400 QUESTIONS=3 node scripts/loadtest/run.mjs
 ```
+
+### Measured again for 1.0.45
+
+The table above was measured on 2026-11-20 on another machine, before the
+streaming changes of 1.0.41 and 1.0.45: it is kept for comparison, and so is
+the figure of about 400 visitors. Measure on a Linux server like yours before
+quoting how many visitors one instance serves.
+
+On 2026-12-08 1.0.43 and 1.0.45 ran the same load in turns on a Windows 11 PC
+(Intel Core Ultra 7 355, 8 cores, 32 GB; Node.js 26; Postgres 18.7 in Docker
+with 8 CPUs and 7.8 GB, shared with other test databases) that was also busy
+with other work: one instance with `DATABASE_POOL_MAX=10`. A stand-in model
+streams 60 words 30 ms apart; each visitor, from an IP address of its own,
+opens a conversation and asks 3 questions in a row, with query rewriting and
+follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.45; no errors.
+
+| Visitors at once | First words | Whole answer |
+| --- | --- | --- |
+| 100 | 0.7 / 1.4 → 0.4 / 1.0 | 3.1 / 4.0 → 2.5 / 3.1 |
+| 200 | 4.5 / 8.6 → 2.4 / 3.5 | 10.5 / 38.6 → 4.9 / 5.6 |
+| 100, default limits, the PC 87–100 % busy | 4.0 / 5.8 → 0.7 / 1.6 | 11.4 / 30.0 → 2.9 / 3.7 |
+| 100, default limits, the PC 77–87 % busy | 2.0 / 3.3 → 1.6 / 3.7 | 4.8 / 6.4 → 3.9 / 5.7 |
+
+The first two rows ran with `MAX_CONCURRENT_RUNS=1000`, so every answer was
+written at once, while the PC was 40–90 % busy. The last two ran with the
+default limits, one pair each, at different times: the gain is large while
+the machine is short of processor time and small while it is not. With the
+default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once wait for a place
+(first words about 4.5 s with either version), and at 50 the two versions
+differ by less than the noise. With 1.0.43 Postgres spent
+most of its waiting on the lock that puts commits with `NOTIFY` in line;
+with 1.0.45 that wait is gone and writes wait for the disk (the WAL), the
+next limit. The server's event store alone (pool of 10, another instance
+listening) took about 520 to 630 events a second on 1.0.43 whether 10, 50
+or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.45, each one
+reaching the other instance in order with its content. Measured again on
+2026-12-09 with announcements on their own connection: the same within the
+noise of the busy PC (490 to 1,230 events a second, against 120 to 370 on
+1.0.43), and with 9 of the pool's 10 connections held by slow queries each
+event reached the other instance at most 150 ms after it was stored (up to
+1.6 s while announcements shared the pool). 50 streams dropped
+twice and resumed at once ended complete, with no gaps or repeats.
+
+Visitors behind one IP address, with the default limits: on 1.0.43, of 25
+and 50 visitors asking at once 60 % and 80 % of the questions were refused
+as busy, and each refusal used up the hourly allowance; on 1.0.45 none of
+25 and 20 to 23 % of 50 (past `MAX_ACTIVE_RUNS_PER_IP`, 40), without using
+it up.
+
+These figures compare the two versions on one PC; they do not size a
+server.
 
 ## Capacity and forecast
 
@@ -297,7 +359,7 @@ What to keep:
 | Item | Why |
 | --- | --- |
 | The Postgres database | Everything: configuration, knowledge, conversations, audit log. |
-| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets) are encrypted with it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
+| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets, people's authenticator apps) are encrypted with it, and console recovery codes are checked with a key derived from it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
 | `models.json` and your environment | To recreate the deployment. |
 
 **Recommended**: continuous archiving with point-in-time recovery (managed
@@ -313,7 +375,7 @@ the `vector` extension available, then start the server with the same
 `SECRET_KEY`:
 
 ```bash
-createdb embed_assistant
+createdb m_ai_a
 pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
@@ -338,6 +400,12 @@ missing until someone enters it again; nothing else is lost:
 | API source headers | The source is not updated | Knowledge: Edit, enter the headers |
 | Webhook signing secret | Nothing is delivered (deliveries are retried for about 4 hours) | Webhooks: Rotate secret, then give the new one to the receiving side |
 | Single sign-on client secret | Single sign-on stops; admin API keys still sign in | Team and sign-in: enter the client secret |
+| A person's authenticator app | Their codes cannot be checked; the sign-in page asks for a recovery code | Team and sign-in: Reset second factor (or [`console-access`](#console-access)) |
+
+Console recovery codes are not encrypted but checked with a key derived
+from `SECRET_KEY`: under another key they stop working too. People who have
+neither a readable authenticator app nor a working code need a reset of their
+second factor; a person who also used passkeys signs in with one.
 
 The server says which ones: at start the log has one warning per secret
 (`a saved secret cannot be read`, with its kind in `secret`, its `id` and
@@ -370,7 +438,12 @@ indexes by hand first with `CREATE INDEX CONCURRENTLY`, or upgrade in a short
 maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
-not rolled back.
+not rolled back. Going back below 1.0.45 needs one step first: ten minutes after it starts,
+1.0.45 moves the stored secrets to a key that earlier versions cannot read. Move
+them back with the 1.0.45 image while no 1.0.45 server runs: `upgrade.sh` of
+1.0.45 or later does it; otherwise follow the steps for
+[a single server](../deploy/single-server/README.md#going-back-to-a-version-before-1045) (also Docker
+Compose by hand, SSH deploy and Oracle Cloud) or [Helm](../deploy/helm/m-ai-a/README.md#going-back-to-a-version-before-1045).
 
 ### The database image
 
@@ -383,9 +456,9 @@ so indexes on text columns built under one may be out of order under the other. 
 the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
-The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
+The commands below run in the install directory (`/opt/m-ai-a`) with `sudo`,
 since `.env` is readable by root only, and act on the bundled database service and its
-database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+database `m_ai_a`, as `backup.sh` does. A block in parentheses stops at the
 first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
 server, its OS and pgvector are managed there and none of this applies. If the Deploy
 workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
@@ -429,7 +502,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   sudo chmod +x upgrade.sh
   ```
 - **Another collation version** (the query above shows a value other than 2.36, or
-  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  Postgres logs `database "m_ai_a" has a collation version mismatch`): go back
   to the default OS, which CI tests, with the server stopped until every index is
   rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
   rebuilds every index, which takes a while on a large database.
@@ -438,7 +511,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   created on the new image already has pgvector 1.0: if
 
   ```sh
-  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  sudo docker compose exec -T db psql -tA -U postgres -d m_ai_a -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
   ```
 
   prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
@@ -478,7 +551,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
     sudo ./backup.sh
     sudo docker compose stop server
     sudo docker compose up -d --wait db
-    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d m_ai_a -c "ALTER EXTENSION vector UPDATE"
     sudo docker compose start server
   )
   ```
@@ -502,11 +575,16 @@ schedule. No downtime, no lost sessions:
    It reports, per table, how many values were re-encrypted, and exits with
    code 2 if a value cannot be decrypted with any configured key (see
    [restored under another key](#restored-under-another-key)).
-3. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
+3. Recovery codes cannot be re-encrypted (only a keyed hash of each is
+   stored). They keep working while the old key is in `SECRET_KEY_PREVIOUS`:
+   ask the people who sign in with a password to make new ones in **My
+   account** (**Make new recovery codes**) before you remove it.
+4. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
    default), remove `SECRET_KEY_PREVIOUS` and redeploy.
 
 Single sign-on attempts in progress during the switch (a few minutes) may
-need to be retried. Rotating `SECRET_KEY` does not change widget identity
+need to be retried, and held sign-in attempts start over (they are keyed with
+`SECRET_KEY`). Rotating `SECRET_KEY` does not change widget identity
 secrets, admin keys or webhook signing secrets themselves; rotate those
 individually in the console or API if they may have leaked.
 
@@ -546,6 +624,49 @@ Keep the platform token out of tenant hands: it controls every tenant. Put
 the platform API behind your internal network if you can (it lives under
 `/v1/platform/`).
 
+## Console access
+
+People sign in to the console with single sign-on or with a password of the
+console's own ([access.md](access.md)). For the e-mails that passwords need
+(set-password links, forgot password, notices), set `SMTP_URL` and
+`MAIL_FROM` ([configuration](configuration.md#data)); without them, admins copy
+links and hand them over. Behind a reverse proxy, set `TRUST_PROXY`: sign-in
+attempts are held per client address, and without it every person shares the
+proxy's.
+
+### The `console-access` command
+
+When nobody can get into an organization's console (its only owner lost
+their second factor, or single sign-on stopped working while its passwords
+are off), whoever runs the server can let people back in. It adds no power:
+they already hold `SECRET_KEY` and the database. It only works typed by a
+person in a terminal: it asks for the e-mail (or the organization id) again
+before it changes anything, has no `--yes`, and does nothing when it is not
+run interactively.
+
+```bash
+# In the image (docker compose exec allocates a terminal; with kubectl use exec -it):
+docker compose exec server node dist/cli/consoleAccess.js list --tenant ten_…
+# From a source checkout:
+pnpm --filter @m-ai-a/server console-access list --tenant ten_…
+```
+
+| Command | What it does |
+| --- | --- |
+| `list --tenant <id>` | The organization's people: role, how they sign in, second factors, and whether passwords are allowed. |
+| `password-link --tenant <id> --email <e-mail>` | Prints a set-password link once (an invitation for someone without a password, else a reset); a new link ends older ones. Refused while the organization's passwords are off, and for a disabled person. |
+| `reset-second-factor --tenant <id> --email <e-mail>` | Removes the person's authenticator app, passkeys and recovery codes and signs them out; they are told by e-mail, and an owner or admin sets up a new factor at the next sign-in. |
+| `unlock --tenant <id> --email <e-mail>` | Lets the e-mail's held sign-in attempts through again, also when it has accounts in other organizations. |
+| `passwords-on --tenant <id> [--keep-passwords]` | Turns the organization's passwords back on: the way in when single sign-on stopped working while they were off. Without `--keep-passwords` the passwords people had are cleared, so follow with `password-link`. |
+
+The organization id (`ten_…`) is `tenantId` in `GET /v1/admin/me` (with an
+admin key of that organization), or in the platform API's tenant list. The
+link is printed only on the terminal: it is never logged or stored, and it is
+as good as the password it sets, so hand it over safely. Every run for an
+existing organization, refused ones included, is written to that
+organization's audit log as `auth.recovery-cli`, by actor type `system` named
+`server command line (<user>@<host>)`, with the command and the e-mail.
+
 ## Readiness check
 
 The product has no publish step: a widget answers as soon as a site has its code. The readiness check
@@ -570,6 +691,7 @@ services and education).
 | `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
 | `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
 | `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
+| `paused` | advice, not confirmable | the widget is paused (`paused`; `params`: `since`, `by`, `mode`): it answers nobody until it is resumed ([pausing a widget](api.md#pausing-a-widget)); only while it lasts | Widgets → Resume |
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
 | `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
@@ -671,19 +793,21 @@ names tenants and connections: keep its output out of logs that others can read.
 `/healthz` (process alive) and `/readyz` (database reachable, and not
 shutting down) for probes; `/metrics` in Prometheus format. Without
 `METRICS_TOKEN`, `/metrics` is public (in production a warning is logged at
-start): set the token, or block the path at the proxy. Useful alerts:
+start): set the token, or block the path at the proxy. Until 1.0.48 at the earliest every metric
+is also served under its name before 1.0.45 (`ea_runs_total` for `ga_runs_total`...), so dashboards and
+alerts keep working while you switch them to the `ga_` names. Useful alerts:
 
 | Signal | Metric |
 | --- | --- |
-| Answers failing | `rate(ea_runs_total{status="failed"}[5m])` relative to all runs |
-| Slow first token | `histogram_quantile(0.95, rate(ea_time_to_first_token_ms_bucket[5m]))` |
-| Model provider trouble | `rate(ea_model_failovers_total[5m]) > 0` |
-| Model deployment paused after failures | `increase(ea_model_circuit_open_total[15m]) > 0` |
-| Daily token budget used up (answers in extractive mode) | `increase(ea_budget_extractive_runs_total[1h]) > 0` |
-| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ea_queued_runs > 0`, `rate(ea_rejected_total[5m])` by `reason` |
-| Webhooks failing | `rate(ea_webhook_deliveries_total{status="error"}[15m])` |
-| Guardrail classifier unavailable | `rate(ea_guardrail_checks_total{result="error"}[15m])` |
-| Spend | `increase(ea_model_tokens_total[1d])` by deployment |
+| Answers failing | `rate(ga_runs_total{status="failed"}[5m])` relative to all runs |
+| Slow first token | `histogram_quantile(0.95, rate(ga_time_to_first_token_ms_bucket[5m]))` |
+| Model provider trouble | `rate(ga_model_failovers_total[5m]) > 0` |
+| Model deployment paused after failures | `increase(ga_model_circuit_open_total[15m]) > 0` |
+| Daily token budget used up (answers in extractive mode) | `increase(ga_budget_extractive_runs_total[1h]) > 0` |
+| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ga_queued_runs > 0`, `rate(ga_rejected_total[5m])` by `reason` |
+| Webhooks failing | `rate(ga_webhook_deliveries_total{status="error"}[15m])` |
+| Guardrail classifier unavailable | `rate(ga_guardrail_checks_total{result="error"}[15m])` |
+| Spend | `increase(ga_model_tokens_total[1d])` by deployment |
 
 Traces go to any OpenTelemetry backend ([configuration.md](configuration.md#tracing-opentelemetry)),
 and every log line is JSON with a request id that also appears in error
@@ -692,7 +816,8 @@ responses and in the widget's `error` event.
 **One line per answer.** When an answer ends the server logs `run ended`
 (`info`, or `warn` when it failed) with `requestId` (of the question's
 request), `tenantId`, `runId`, `status`, the failure `code` (`model_error`,
-`timeout`, `internal_error`, `executor_lost`, `cancelled`, or `taken_over`
+`timeout`, `internal_error`, `executor_lost`, `cancelled`, `widget_paused`
+(status `cancelled`: cut off by a pause of the widget), or `taken_over`
 when another instance had already ended it), `modelAlias`, `model` (the
 deployment that answered) and `timings`:
 

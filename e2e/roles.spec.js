@@ -137,7 +137,7 @@ test("saves a visitor's question copied from Insights with personal data masked"
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
   const saved = await page.evaluate(async () => {
-    const auth = { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}` };
+    const auth = { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}` };
     const sources = await (await fetch("/v1/admin/sources", { headers: auth })).json();
     const answers = await Promise.all(sources.filter((s) => s.type === "answers").map(async (s) => (await fetch(`/v1/admin/sources/${s.id}/answers`, { headers: auth })).json()));
     return answers.flat().map((a) => a.question);

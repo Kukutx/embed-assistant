@@ -9,8 +9,9 @@
  *   composer.ts                         input, attachments, dictation, footer notice
  *   views/home.ts, help.ts, history.ts  start screen, help center, conversation list
  *   views/signin.ts                     sign-in screen (widgets for signed-in users only)
+ *   views/paused.ts                     paused screen (the widget is paused)
  */
-import type { PublicWidgetConfig } from "@embed-assistant/protocol";
+import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
@@ -45,6 +46,7 @@ import { applyTheme, resolveTheme, setStyle } from "./theme.js";
 import { HelpView } from "./views/help.js";
 import { showHistory } from "./views/history.js";
 import { linkList, welcome, type HomeDeps } from "./views/home.js";
+import { pausedScreen } from "./views/paused.js";
 import { signInScreen, signInText } from "./views/signin.js";
 
 /** Languages written right to left: the panel mirrors for them. */
@@ -52,7 +54,7 @@ const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"
 /** When the panel fills the screen (phones, short or zoomed windows). Same media query as in styles.ts. */
 const FULLSCREEN = "(max-width: 640px), (max-height: 500px)";
 /** Key of the history entry added while the full-screen chat is open (Back closes the chat). */
-const HISTORY_KEY = "embedAssistantChat";
+const HISTORY_KEY = "mAiAChat";
 /**
  * The folder this file was loaded from, as the loader loads it (the language files are in its `i18n/`); null when no
  * script element loaded it. Only a real script element: a page element named "currentScript" must not choose it.
@@ -100,6 +102,12 @@ class App {
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
   private raw: PublicWidgetConfig | null = null;
+  /** The element in the panel that had the focus last, while the visitor did not move it out of the panel. */
+  private lastFocus: HTMLElement | null = null;
+  /** The pause this widget assumed when the server refused something (its cached settings did not say so yet). */
+  private assumedPause: PublicWidgetConfig["paused"] = null;
+  /** When the settings were read, or a question refused because the widget is paused (ms). */
+  private settingsAt = 0;
   /** Interface texts by language (English here, the others fetched when first used). */
   private readonly langs: StringsStore;
   /** The language in use (shared.ts chooseLanguage), a code the widget ships. */
@@ -203,7 +211,7 @@ class App {
     this.lang = lang;
     // The button's name and the host's language follow (the loader set them in the language it chose).
     this.ctx.host.lang = lang;
-    this.ctx.launcher?.setAttribute("data-ea-name", LAUNCHER_TEXTS[lang as Locale][0]);
+    this.ctx.launcher?.setAttribute("data-ga-name", LAUNCHER_TEXTS[lang as Locale][0]);
     this.env.cfg = this.raw && localized(this.raw, lang);
     Object.assign(this.env, texts(this.ctx.options, t ?? en, t ? lang : "en", this.chosen() !== undefined));
     this.client.setLocale(this.asked());
@@ -215,6 +223,7 @@ class App {
     else if (v === "chat") {
       if (!this.chat.messages.length && !this.chat.running) this.renderChat();
     } else if (v === "signin") this.showSignIn(true);
+    else if (v === "paused") this.showPaused(true);
     else if (v === "history") void showHistory(this.screen, this.chat, false);
     else if (v === "help") void this.help.show();
     else if (v === "article") void this.help.article(this.help.shown, this.help.from, false);
@@ -236,6 +245,8 @@ class App {
     ask: (q) => {
       this.open();
       void this.ready().then(async () => {
+        // Paused: the paused screen (open) says so; nothing is asked.
+        if (this.pausedNow()) return;
         if (!this.client.signInOnly || (await this.allowed())) await this.chat.send(q);
       });
     },
@@ -252,7 +263,7 @@ class App {
       this.open();
       void this.ready().then(async () => {
         // Without the help center there is nothing to show beyond the chat itself.
-        if (!tabsOn(this.env) || (this.client.signInOnly && !(await this.allowed()))) return;
+        if (!tabsOn(this.env) || this.pausedNow() || (this.client.signInOnly && !(await this.allowed()))) return;
         if (o?.articleId) return void this.help.article(o.articleId, "help");
         this.help.open((o?.query ?? "").trim().slice(0, 500));
       });
@@ -294,8 +305,14 @@ class App {
         this.composer.syncPlaceholder();
         this.syncHandoff();
         this.composer.syncAttach();
+        // A person joined while the paused screen was shown: their conversation goes on.
+        if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
       },
       signIn: () => this.showSignIn(),
+      paused: (keep) => this.pausedByServer(keep),
+      taken: () => {
+        if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
+      },
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -380,6 +397,7 @@ class App {
       .config()
       .then(async (cfg) => {
         this.raw = cfg;
+        this.settingsAt = Date.now();
         this.env.cfg = localized(cfg, this.lang);
         // The config says how answers are written now, until the next answer says otherwise.
         delete this.env.answers;
@@ -412,13 +430,28 @@ class App {
     chat.human.look(!document.hidden);
     // The host page may have changed its colours since the last time.
     this.applyTheme();
-    this.panel.classList.add("ea-open");
+    this.panel.classList.add("ga-open");
     this.panel.setAttribute("aria-hidden", "false");
     this.syncLauncher();
     this.pushHistory();
     this.ctx.emit("open");
+    // Paused: the settings are read again at an open a minute later (they are cached for a minute), so a resume shows the chat.
+    if (this.raw?.paused && Date.now() - this.settingsAt > 60e3) this.configPromise = null;
     this.ready()
       .then(async () => {
+        // Paused: the stored conversation is read first. A person may handle it (it goes on, shown now), and it is
+        // followed meanwhile, so a person taking it over replaces the paused screen with it.
+        if (this.pausedNow() && chat.conversationId && !chat.messages.length) await chat.load(chat.conversationId, () => !this.pausedNow() && nav.view === "chat");
+        // Paused: nothing can be asked (the screen says so and links where to get help); focus moves on.
+        if (this.pausedNow()) {
+          this.showPaused(true);
+          return this.focusIfIdle(desktop);
+        }
+        // Resumed since: back to the chat, the focus in it (the paused text it had is gone).
+        if (nav.view === "paused") {
+          this.renderChat();
+          this.focusIfIdle(desktop);
+        }
         // Signed-in users only: the sign-in screen hides the input, so focus moves on.
         if (this.client.signInOnly && !(await this.checkAccess(true))) return this.focusIfIdle(desktop);
         if (tabsOn(this.env) && nav.view === "chat" && !chat.messages.length && !chat.running) {
@@ -455,10 +488,16 @@ class App {
     if (desktop && this.opened && (!active || active === this.composer.input || active === this.ctx.launcher)) this.focusView();
   }
 
-  /** Focus on a desktop open: the input if shown, else the view's search box or first control, else the close button. */
+  /**
+   * Focus on a desktop open: the input if shown, else the paused screen's text (read first, before its links), the view's
+   * search box or first control, else the close button.
+   */
   private focusView() {
     const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>(".ea-search-input") ?? this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ?? this.closeBtn)
+      ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
+        this.body.querySelector<HTMLElement>(".ga-search-input") ??
+        this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
+        this.closeBtn)
       : this.composer.input;
     el.focus({ preventScroll: true });
   }
@@ -469,7 +508,7 @@ class App {
     this.chat.human.look(false);
     this.composer.recognition?.abort();
     this.closeMenu(false);
-    this.panel.classList.remove("ea-open");
+    this.panel.classList.remove("ga-open");
     this.panel.setAttribute("aria-hidden", "true");
     this.syncLauncher();
     this.popHistory();
@@ -526,8 +565,8 @@ class App {
     // Also sets aria-expanded and the button's name (which never changes).
     renderLauncher(l, resolveLook(this.ctx.options, this.env.cfg?.theme), this.opened);
     // Replies from a person not seen yet: a badge on the launcher.
-    if (this.unread && !this.opened) l.appendChild(h("span", { class: "ea-badge", "aria-hidden": "true", text: this.unread > 9 ? "9+" : String(this.unread) }));
-    if (this.unread && !this.opened) l.setAttribute("aria-describedby", "ea-unread");
+    if (this.unread && !this.opened) l.appendChild(h("span", { class: "ga-badge", "aria-hidden": "true", text: this.unread > 9 ? "9+" : String(this.unread) }));
+    if (this.unread && !this.opened) l.setAttribute("aria-describedby", "ga-unread");
     else l.removeAttribute("aria-describedby");
     // Full screen: the panel has its own close button.
     l.style.display = this.opened && full ? "none" : "";
@@ -546,7 +585,7 @@ class App {
     this.chat.human.keep({ u: n || undefined });
     if (n) {
       setStyle(this.ctx.root, "unread", UNREAD_STYLES);
-      if (!this.ctx.root.getElementById("ea-unread")) this.ctx.root.appendChild(h("div", { class: "ea-unread-sr", id: "ea-unread", "aria-live": "polite" }));
+      if (!this.ctx.root.getElementById("ga-unread")) this.ctx.root.appendChild(h("div", { class: "ga-unread-sr", id: "ga-unread", "aria-live": "polite" }));
     }
     this.syncLauncher();
   }
@@ -555,7 +594,7 @@ class App {
   private addUnread() {
     if (this.opened || this.ctx.options.inline) return;
     this.setUnread(this.unread + 1);
-    const live = this.ctx.root.getElementById("ea-unread");
+    const live = this.ctx.root.getElementById("ga-unread");
     if (!live) return;
     live.textContent = "";
     setTimeout(() => (live.textContent = this.env.t.personUnread), 50);
@@ -573,6 +612,8 @@ class App {
     let shown = false;
     void this.ready()
       .then(() => {
+        // Paused with the chat hidden (loader.ts): the button stays for the visitor's request, so the replies can be read.
+        if (this.ctx.launcher) this.ctx.launcher.hidden = false;
         // Not before the page says who the visitor is, where the request needs it (identify() may come later).
         if (this.client.awaitsIdentity) return void (this.watching === abort && (this.watching = null));
         return this.client.followConversation(
@@ -620,25 +661,25 @@ class App {
     setStyle(ctx.root, "base", STYLES, true);
 
     const title = (this.titleText = h("h2", { text: "" }));
-    this.subtitle = h("p", { class: "ea-subtitle", hidden: true });
+    this.subtitle = h("p", { class: "ga-subtitle", hidden: true });
     // Read out when the chat opens: an AI assistant. Not shown in the header, where a person may be answering;
     // every AI answer carries the visible tag (EU AI Act, art. 50).
-    this.aiDesc = h("span", { class: "ea-sr", id: "ea-ai" });
-    this.titleSub = h("div", { class: "ea-title-sub" }, this.subtitle);
-    this.avatar = h("div", { class: "ea-avatar" });
-    this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
-    this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
+    this.aiDesc = h("span", { class: "ga-sr", id: "ga-ai" });
+    this.titleSub = h("div", { class: "ga-title-sub" }, this.subtitle);
+    this.avatar = h("div", { class: "ga-avatar" });
+    this.backBtn = h("button", { class: "ga-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
+    this.handoffBtn = h("button", { class: "ga-icon-btn", type: "button", html: I.person, hidden: true });
     // "More" menu: new conversation, history and the language, so the title keeps its room.
-    this.newBtn = h("button", { class: "ea-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.compose }, h("span"));
-    this.historyBtn = h("button", { class: "ea-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.history }, h("span"));
-    this.langGroup = h("div", { class: "ea-menu-group", role: "group", hidden: true });
-    this.menu = h("div", { class: "ea-menu", role: "menu", id: "ea-menu", hidden: true }, this.newBtn, this.historyBtn, this.langGroup);
-    this.menuBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.more, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "ea-menu" });
-    this.expandBtn = h("button", { class: "ea-icon-btn ea-expand", type: "button", html: I.expand });
-    const closeBtn = (this.closeBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.close }));
+    this.newBtn = h("button", { class: "ga-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.compose }, h("span"));
+    this.historyBtn = h("button", { class: "ga-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.history }, h("span"));
+    this.langGroup = h("div", { class: "ga-menu-group", role: "group", hidden: true });
+    this.menu = h("div", { class: "ga-menu", role: "menu", id: "ga-menu", hidden: true }, this.newBtn, this.historyBtn, this.langGroup);
+    this.menuBtn = h("button", { class: "ga-icon-btn", type: "button", html: I.more, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "ga-menu" });
+    this.expandBtn = h("button", { class: "ga-icon-btn ga-expand", type: "button", html: I.expand });
+    const closeBtn = (this.closeBtn = h("button", { class: "ga-icon-btn", type: "button", html: I.close }));
     closeBtn.dataset.role = "close";
 
-    const body = (this.body = h("div", { class: "ea-body", role: "log", "aria-live": "off", tabindex: "-1" }));
+    const body = (this.body = h("div", { class: "ga-body", role: "log", "aria-live": "off", tabindex: "-1" }));
     this.bannerSlot = h("div");
     this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
       if (this.nav.view === "chat") this.composer.input.focus();
@@ -654,21 +695,21 @@ class App {
       labels: () => this.applyLabels(),
       isOpen: () => this.opened || !!ctx.options.inline,
     }));
-    this.live = h("div", { class: "ea-sr", "aria-live": "polite", "aria-atomic": "true" });
-    const tabBtn = (icon: string) => h("button", { class: "ea-tab", type: "button", html: icon }, h("span"));
+    this.live = h("div", { class: "ga-sr", "aria-live": "polite", "aria-atomic": "true" });
+    const tabBtn = (icon: string) => h("button", { class: "ga-tab", type: "button", html: icon }, h("span"));
     this.tabBtns = { home: tabBtn(I.home), messages: tabBtn(I.chat), help: tabBtn(I.help) };
-    this.tabBar = h("nav", { class: "ea-tabs", hidden: true }, this.tabBtns.home, this.tabBtns.messages, this.tabBtns.help);
+    this.tabBar = h("nav", { class: "ga-tabs", hidden: true }, this.tabBtns.home, this.tabBtns.messages, this.tabBtns.help);
 
     this.panel = h(
       "div",
-      { class: "ea-panel", role: "dialog", "aria-hidden": "true", "aria-describedby": "ea-ai" },
+      { class: "ga-panel", role: "dialog", "aria-hidden": "true", "aria-describedby": "ga-ai" },
       h(
         "div",
-        { class: "ea-header" },
+        { class: "ga-header" },
         this.backBtn,
-        h("div", { class: "ea-title" }, this.avatar, h("div", { class: "ea-title-text" }, title, this.titleSub, this.aiDesc)),
+        h("div", { class: "ga-title" }, this.avatar, h("div", { class: "ga-title-text" }, title, this.titleSub, this.aiDesc)),
         this.handoffBtn,
-        h("div", { class: "ea-menu-wrap" }, this.menuBtn, this.menu),
+        h("div", { class: "ga-menu-wrap" }, this.menuBtn, this.menu),
         this.expandBtn,
         closeBtn,
       ),
@@ -681,12 +722,19 @@ class App {
     // A name cut by CSS (title, subtitle, the name under a message) is shown whole on hover; nothing more is read out.
     this.panel.addEventListener("pointerover", (ev) => {
       const e = ev.target as HTMLElement;
-      if (e.matches("h2,.ea-subtitle,.ea-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
+      if (e.matches("h2,.ga-subtitle,.ga-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
+    });
+    // What has the focus in the panel; none once the visitor moves it out (what had it is still there, see showPaused).
+    // Checked once the change is over: Chromium tells the removal of what had it as a focusout too.
+    this.panel.addEventListener("focusin", (e) => (this.lastFocus = e.target as HTMLElement));
+    this.panel.addEventListener("focusout", (e) => {
+      const t = e.target as HTMLElement;
+      if (!this.panel.contains(e.relatedTarget as Node | null)) queueMicrotask(() => t.isConnected && this.lastFocus === t && (this.lastFocus = null));
     });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {
       // Part of the page: no dialog semantics, no close or expand.
-      this.panel.classList.add("ea-inline");
+      this.panel.classList.add("ga-inline");
       this.panel.setAttribute("role", "region");
       closeBtn.hidden = true;
       this.expandBtn.hidden = true;
@@ -744,7 +792,7 @@ class App {
     for (const [tab, b] of Object.entries(this.tabBtns)) b.addEventListener("click", () => this.showTab(tab as Tab));
     this.expandBtn.addEventListener("click", () => {
       this.expanded = !this.expanded;
-      this.panel.classList.toggle("ea-expanded", this.expanded);
+      this.panel.classList.toggle("ga-expanded", this.expanded);
       this.applyLabels();
     });
     composer.dropZone(this.panel);
@@ -779,9 +827,9 @@ class App {
       group.replaceChildren(
         ...(many
           ? [
-              h("div", { class: "ea-menu-label", "aria-hidden": "true" }),
+              h("div", { class: "ga-menu-label", "aria-hidden": "true" }),
               ...offer.map((l) => {
-                const b = h("button", { class: "ea-menu-item", type: "button", role: "menuitemradio", tabindex: "-1", lang: l, html: I.selected }, h("span"));
+                const b = h("button", { class: "ga-menu-item", type: "button", role: "menuitemradio", tabindex: "-1", lang: l, html: I.selected }, h("span"));
                 b.addEventListener("click", () => this.pick(l));
                 return b;
               }),
@@ -856,14 +904,14 @@ class App {
     const cfg = env.cfg;
     const o = this.ctx.options;
     const position = o.position ?? cfg?.theme.position ?? "bottom-right";
-    this.panel.classList.toggle("ea-left", position === "bottom-left");
+    this.panel.classList.toggle("ga-left", position === "bottom-left");
     this.titleText.textContent = cfg?.assistant.name ?? "";
     const look = resolveLook(o, cfg?.theme);
     const ownImage = safeImageUrl(look.iconUrl, look.apiBase) !== null;
-    this.avatar.classList.toggle("ea-avatar-img", ownImage);
+    this.avatar.classList.toggle("ga-avatar-img", ownImage);
     // An image that cannot be loaded: the built-in icon on the coloured tile instead.
     const builtIn = () => {
-      this.avatar.classList.remove("ea-avatar-img");
+      this.avatar.classList.remove("ga-avatar-img");
       this.avatar.replaceChildren(lookIcon({ icon: look.icon }, 18));
     };
     this.avatar.replaceChildren(lookIcon(look, ownImage ? 28 : 18, builtIn));
@@ -882,7 +930,7 @@ class App {
 
   private applyTheme() {
     const state = resolveTheme(this.ctx.options, this.env.cfg?.theme, Boolean(this.mediaDark?.matches), DEFAULT_ACCENT);
-    this.panel.classList.toggle("ea-dark", state.dark);
+    this.panel.classList.toggle("ga-dark", state.dark);
     const before = this.env.vars;
     const v = (this.env.vars = applyTheme(this.ctx.root, state));
     // Variants that change what is drawn (not only how): draw the view again.
@@ -935,7 +983,7 @@ class App {
     const { human } = this.chat;
     const t = env.t;
     const v = this.nav.view;
-    const main = v === "chat" || v === "home" || v === "signin";
+    const main = v === "chat" || v === "home" || v === "signin" || v === "paused";
     const status = human.mode === "human" && human.agentName ? t.handoffWith.replace("{name}", human.agentName) : human.pending || human.mode === "human" ? t.handoffWaiting : null;
     const text = main ? (status ?? env.cfg?.theme?.subtitle?.trim() ?? "") : "";
     this.subtitle.textContent = text;
@@ -952,8 +1000,8 @@ class App {
     const v = nav.view;
     const st = help.st;
     const inCollection = help.inCollection();
-    // The sign-in screen offers nothing but signing in.
-    const gate = v === "signin";
+    // The sign-in screen offers nothing but signing in; the paused screen, nothing to ask.
+    const gate = v === "signin" || v === "paused";
     this.composer.footer.hidden = v !== "chat";
     this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
@@ -1018,8 +1066,55 @@ class App {
     this.chrome();
     // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page.
     if (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]")))
-      (this.body.querySelector<HTMLElement>(".ea-signin-btn") ?? this.body.querySelector<HTMLElement>(".ea-signin-text"))?.focus({ preventScroll: true });
+      (this.body.querySelector<HTMLElement>(".ga-signin-btn") ?? this.body.querySelector<HTMLElement>(".ga-signin-text"))?.focus({ preventScroll: true });
     if (!atOpen && was !== "signin" && this.opened) this.announce(signInText(this.env));
+  }
+
+  /**
+   * Paused for this visitor: the settings say so (or the server refused a question), unless the conversation is one
+   * a person handles or was asked for (that goes on).
+   */
+  private pausedNow(): boolean {
+    const { chat } = this;
+    if (!this.raw?.paused || chat.human.mode === "human") return false;
+    return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
+  }
+
+  /**
+   * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
+   * person; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view draws it).
+   */
+  private pausedByServer(keep?: boolean) {
+    // The server says so before the settings do (they are cached for a minute): kept until they are read again, or
+    // until the server takes a question again.
+    if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: (this.assumedPause = { mode: "notice" }) };
+    this.settingsAt = Date.now();
+    // Read out as the paused screen is.
+    if (keep) {
+      if (this.opened) this.announce(this.env.t.paused);
+    }
+    // Waiting for a person: the conversation stays, with the reason above the input.
+    else if (this.pausedNow()) this.showPaused();
+    else this.showBanner(this.env.t.paused);
+  }
+
+  /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
+  private showPaused(atOpen = false) {
+    if (!this.built) return;
+    const was = this.nav.view;
+    const active = this.ctx.root.activeElement;
+    this.nav.view = "paused";
+    // The screen says why: an error banner about it would repeat it.
+    this.clearBanner();
+    this.body.replaceChildren(pausedScreen(this.env));
+    this.body.scrollTop = 0;
+    this.chrome();
+    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page; so does focus the
+    // page got when what had it in the panel was removed (e.g. the approval card after a decision).
+    const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
+    if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
+      this.body.querySelector<HTMLElement>(".ga-signin-text")?.focus({ preventScroll: true });
+    if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }
 
   private showHome() {
@@ -1055,7 +1150,9 @@ class App {
     try {
       await this.chat.human.request();
     } catch (err) {
-      if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      // Paused, and no conversation to ask in yet (the server takes a request in one already started).
+      if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
+      else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
     } finally {
       this.syncHandoff();
     }
@@ -1065,8 +1162,8 @@ class App {
   private showBanner(text: string) {
     if (!this.built) return;
     const t = this.env.t;
-    const close = h("button", { class: "ea-icon-btn", type: "button", html: I.x, "aria-label": t.dismiss, title: t.dismiss });
-    const banner = h("div", { class: "ea-banner", role: "alert" }, h("span", { class: "ea-banner-text", text }), close);
+    const close = h("button", { class: "ga-icon-btn", type: "button", html: I.x, "aria-label": t.dismiss, title: t.dismiss });
+    const banner = h("div", { class: "ga-banner", role: "alert" }, h("span", { class: "ga-banner-text", text }), close);
     close.addEventListener("click", () => {
       banner.remove();
       if (this.nav.view === "chat") this.composer.input.focus();
@@ -1085,4 +1182,4 @@ class App {
   }
 }
 
-window.__embedAssistantMount = (ctx) => new App(ctx).handle;
+window.__mAiAMount = (ctx) => new App(ctx).handle;

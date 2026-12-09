@@ -46,6 +46,8 @@ export type ChatTurn =
 /** A retrieved passage, numbered as the model should cite it ([1], [2], ...). */
 export interface SourcePassage {
   index: number;
+  /** The chunk it comes from, when it comes from the index (a follow-up search leaves it out). */
+  chunkId?: string | undefined;
   documentId: string;
   title: string;
   url: string | null;
@@ -86,6 +88,11 @@ export interface ChatRequest {
   quotesMinSimilarity?: number;
   /** The text the keyword search used for `sources` (`question` when unset): what quotes are judged against. */
   quotesQuery?: string;
+  /**
+   * Awaited before the call goes on to another deployment after one failed (a failover). What it throws ends the call
+   * instead, so a caller can stop there (e.g. a run whose widget was paused meanwhile starts no other model).
+   */
+  beforeFailover?: () => Promise<void>;
 }
 
 export type ChatChunk =

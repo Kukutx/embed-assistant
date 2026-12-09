@@ -1,6 +1,7 @@
 // m-ai-a admin console: the shell (menu, header, account menu) and the router.
 // Plain ES modules, no build step; talks only to /v1/admin/*. Pages live in views/, shared code in lib/.
 import { allowed, finishSso, loginView, me, signedIn, signOut } from "./lib/auth.js";
+import { setPasswordView } from "./lib/signin.js";
 import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
@@ -201,6 +202,9 @@ function render(error) {
             { class: "account-menu" },
             field(tx("Language"), langSelect()),
             field(tx("Theme"), themeSelect()),
+            me.type === "user"
+              ? h("button", { class: "btn ghost", type: "button", onclick: () => (document.querySelector("details.account")?.removeAttribute("open"), (location.hash = "#/account")) }, icon("account"), tx("My account"))
+              : null,
             h("a", { class: "btn ghost", href: "/openapi.json", target: "_blank", rel: "noopener" }, icon("external"), tx("API reference (OpenAPI)")),
             h("button", { class: "btn ghost", type: "button", onclick: signOut }, icon("signout"), tx("Sign out")),
             supportLine(),
@@ -256,6 +260,12 @@ registerShell({ route, render });
 // Leaving a page (the menu, Back) with unsaved changes asks first; staying puts the address back.
 let leaving = null;
 window.addEventListener("hashchange", async (e) => {
+  // A set-password link opened in a tab that already shows the console (signed in or not).
+  if (location.hash.startsWith("#/set-password?")) {
+    if (await mayLeave()) void setPasswordView();
+    else history.pushState(null, "", e.oldURL);
+    return;
+  }
   if (!getKey() || !me) return;
   // Another change (Back, Forward) while the question is open: that answer decides.
   if (leaving) return;
@@ -270,5 +280,7 @@ window.addEventListener("hashchange", async (e) => {
   route();
 });
 if (location.hash.startsWith("#/login")) finishSso().then((error) => error !== undefined && render(error || undefined), (err) => render(errorText(err)));
+// A set-password link opens its own page, signed in or not (it is for one person's account).
+else if (location.hash.startsWith("#/set-password")) void setPasswordView();
 else render();
 

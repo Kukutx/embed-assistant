@@ -2,7 +2,7 @@
  * A person on the team: asking for one (handoff), following the conversation while they join and
  * answer, and sending them the visitor's messages. No DOM.
  */
-import type { Conversation, ConversationEvent } from "@embed-assistant/protocol";
+import type { Conversation, ConversationEvent } from "@m-ai-a/protocol";
 import { ApiError, needsSignIn, notTheirs } from "../client.js";
 import { errorText } from "../format.js";
 import { plainText } from "../markdown.js";
