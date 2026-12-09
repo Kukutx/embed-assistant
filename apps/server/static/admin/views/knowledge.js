@@ -1,7 +1,8 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, asMessage, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
+import { sentences } from "../lib/readiness.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -35,7 +36,7 @@ export async function knowledge(main) {
                     (s.config ?? s.feed)?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
+                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, syncNotes(s), shorterList(s)),
                   h(
                     "td",
                     { "data-label": tx("Documents") },
@@ -88,6 +89,258 @@ export async function knowledge(main) {
     list.length ? await searchTester() : null,
   ));
   if (list.some((s) => s.status === "queued" || s.status === "running")) refreshLater(() => route(), 3000);
+}
+
+/**
+ * Why the last sync of a crawled source read it only in part, and what to do (the source's `syncNotes`, and
+ * Overview's health): `said` and `todo`, for a code, the source's type and the note's figures (`limit`, `url`).
+ * `goneRemoved`: the read removed pages found gone (`gone_removed`), so the reasons say that nothing else went.
+ */
+export function partialRead(code, type, params = {}, goneRemoved = false) {
+  const n = fmtNumber(params.limit);
+  if (code === "gone_removed") {
+    return {
+      said: plural(
+        params.count,
+        tx("1 page found gone was removed (it no longer exists, or now asks for a sign-in)."),
+        tx("{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).", fmtNumber(params.count)),
+      ),
+    };
+  }
+  if (code === "sitemap_unread") {
+    return {
+      said: goneRemoved ? tx("A sitemap the site lists could not be read: nothing else was removed.") : tx("A sitemap the site lists could not be read: nothing was removed."),
+      todo: tx("Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap."),
+      url: params.url,
+    };
+  }
+  if (code === "sitemap_files") {
+    return {
+      said: goneRemoved
+        ? tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing else was removed.", n)
+        : tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n),
+      todo: tx("Add the sitemap files you need as sources of their own."),
+    };
+  }
+  if (code === "pages_unread") {
+    const count = fmtNumber(params.count);
+    return {
+      said: goneRemoved
+        ? plural(
+            params.count,
+            tx("A page could not be read, so the pages linked only from it were not reached: nothing else was removed."),
+            tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing else was removed.", count),
+          )
+        : plural(
+            params.count,
+            tx("A page could not be read, so the pages linked only from it were not reached: nothing was removed."),
+            tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.", count),
+          ),
+      todo: tx("Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open."),
+    };
+  }
+  if (code === "start_unread") {
+    return {
+      said: goneRemoved ? tx("The start page could not be read: nothing else was removed.") : tx("The start page could not be read: nothing was removed."),
+      todo: tx("Check the start address (Edit); if the site moved the page, enter its new address."),
+      url: params.url,
+    };
+  }
+  if (code !== "page_limit") return null;
+  if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
+  if (type === "website") {
+    return {
+      said: goneRemoved
+        ? tx("The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.", n)
+        : tx("The last sync stopped at the page limit ({0}) with more pages found: nothing was removed.", n),
+      todo: tx("Raise Max pages or narrow the start address."),
+    };
+  }
+  return {
+    said: goneRemoved
+      ? tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.", n)
+      : tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing was removed.", n),
+    todo: tx("Raise Max pages."),
+  };
+}
+
+/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
+function syncNotes(s) {
+  const notes = s.syncNotes ?? [];
+  const goneRemoved = notes.some((n) => n.code === "gone_removed");
+  const lines = notes.map((n) => partialRead(n.code, s.type, n.params, goneRemoved)).filter(Boolean);
+  return lines.length
+    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, address(l.url)) : null)))
+    : null;
+}
+
+/** The words of a refused list, by what the server says lists it (`listedBy`): an API's items, a sitemap's or llms.txt's pages. */
+export function listWords(l) {
+  const n = (v) => fmtNumber(v);
+  if (l.listedBy === "llms_txt") {
+    return {
+      // Measured against the documents the source holds (`held`), or the pages of its last complete sync.
+      lists: (l) =>
+        l.held
+          ? plural(l.items, tx("llms.txt lists 1 page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} pages; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("llms.txt lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("llms.txt no longer lists any page; the source holds 1 document: nothing was removed."), tx("llms.txt no longer lists any page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+          : plural(l.lastComplete, tx("llms.txt no longer lists any page (there was 1): nothing was removed."), tx("llms.txt no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) =>
+        l.held
+          ? plural(l.items, tx("llms.txt now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("llms.txt now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("llms.txt now lists no pages; the source holds 1 document. The next sync removes every document of this source."), tx("llms.txt now lists no pages; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+          : tx("llms.txt now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
+      exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
+    };
+  }
+  if (l.listedBy === "sitemap") {
+    return {
+      // Measured against the documents the source holds (`held`), or the pages of its last complete sync.
+      lists: (l) =>
+        l.held
+          ? plural(l.items, tx("The sitemap lists 1 page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} pages; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("The sitemap lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("The sitemap no longer lists any page; the source holds 1 document: nothing was removed."), tx("The sitemap no longer lists any page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+          : plural(l.lastComplete, tx("The sitemap no longer lists any page (there was 1): nothing was removed."), tx("The sitemap no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) =>
+        l.held
+          ? plural(l.items, tx("The sitemap now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("The sitemap now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("The sitemap now lists no pages; the source holds 1 document. The next sync removes every document of this source."), tx("The sitemap now lists no pages; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+          : tx("The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
+      exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
+    };
+  }
+  // Measured against the documents the source holds (`held`), or the items of its last complete sync.
+  return {
+    lists: (l) =>
+      l.held
+        ? plural(l.items, tx("The API lists 1 item; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("The API lists {0} items; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+        : plural(l.items, tx("The API lists 1 of {0} items: nothing was removed.", n(l.lastComplete)), tx("The API lists {0} of {1} items: nothing was removed.", n(l.items), n(l.lastComplete))),
+    none: (l) =>
+      l.held
+        ? plural(l.lastComplete, tx("The API no longer lists any item; the source holds 1 document: nothing was removed."), tx("The API no longer lists any item; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+        : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", n(l.lastComplete))),
+    now: (l) =>
+      l.held
+        ? plural(l.items, tx("The API now lists 1 item; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The API now lists {0} items; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+        : plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+    nowNone: (l) =>
+      l.held
+        ? plural(l.lastComplete, tx("The API now lists no items; the source holds 1 document. The next sync removes every document of this source."), tx("The API now lists no items; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+        : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+    why: () => tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
+    exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full."),
+  };
+}
+
+/**
+ * Under a list the last sync refused (much shorter, or empty): what it listed and what it was measured against
+ * (the items of the last complete sync, or the documents the source holds), since the status alone reads as up to
+ * date, and the action that accepts it, for those who may sync.
+ */
+function shorterList(s) {
+  const l = s.shorterList;
+  if (!l || s.status === "queued" || s.status === "running") return null;
+  const w = listWords(l);
+  const said = l.items ? w.lists(l) : w.none(l);
+  return h(
+    "div",
+    { class: "status-line" },
+    h("div", { class: "small", text: said }),
+    canEdit() ? h("button", { class: "btn small status-line", type: "button", text: tx("Accept the shorter list"), onclick: () => acceptShorterList(s) }) : null,
+  );
+}
+
+/** Ties each acceptance dialog to its headline (aria-describedby). */
+let acceptDialogs = 0;
+
+/**
+ * Asks with the numbers the refused sync saw, then syncs once with that list accepted, by its id: that sync removes
+ * exactly the documents counted here, or none (the server checks it). When another sync refused another list
+ * meanwhile, or is under way, this acceptance is not sent: the dialog says so calmly and shows the list as it is now.
+ * A sync under way may be someone else's accepted one, which removes these documents: it never says none were.
+ */
+function acceptShorterList(s) {
+  let shown = s.shorterList;
+  let reload = false;
+  const id = `accept-list-${++acceptDialogs}`;
+  const headline = h("p", { id });
+  const details = h("div");
+  const msg = h("div", { "aria-live": "polite" });
+  const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
+  const show = (l) => {
+    shown = l;
+    const w = listWords(l);
+    headline.textContent = l.items ? w.now(l) : w.nowNone(l);
+    details.replaceChildren(
+      h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
+      l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : "",
+      h("p", { class: "small", text: w.why() }),
+      h("p", { class: "small muted", text: w.exactly() }),
+    );
+  };
+  const accept = async () => {
+    try {
+      // The list shown, by its id: when another sync refused another list since, or is under way, nothing is accepted (409).
+      await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { id: shown.id } });
+    } catch (err) {
+      if (err?.status !== 409) return void msg.replaceChildren(errorNotice(err));
+      reload = true;
+      const now = await api("GET", `/sources/${s.id}`).catch(() => null);
+      // Unread: the conflict itself, and the list is shown as it is now when this closes.
+      if (!now) return void msg.replaceChildren(errorNotice(err));
+      const running = err.details?.reason === "already_running" || now.status === "queued" || now.status === "running";
+      if (!running && now.shorterList) {
+        // Another list now: shown instead, to read before accepting it.
+        show(now.shorterList);
+        msg.replaceChildren(notice(tx("The list changed meanwhile: your acceptance was not sent. Check the new one.")));
+        cancel.focus();
+        return;
+      }
+      // Nothing to accept now: a sync under way decides again (it may carry someone else's acceptance), or no list is
+      // refused any more (someone else's accepted sync may have removed it). A message now: its own title, one Close.
+      headline.remove();
+      details.remove();
+      buttons.remove();
+      dlg.setAttribute("aria-describedby", msg.id);
+      msg.replaceChildren(
+        notice(
+          running
+            ? tx("Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.")
+            : tx("The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now."),
+        ),
+      );
+      asMessage(dlg, running ? tx("A sync is already under way") : tx("No list to accept"));
+      return;
+    }
+    reload = true;
+    dlg.close();
+  };
+  const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
+  const act = h("button", { class: "btn danger-solid", type: "button", text: tx("Accept and sync"), onclick: safely(accept) });
+  const buttons = h("div", { class: "row end" }, cancel, act);
+  msg.id = `${id}-msg`;
+  show(shown);
+  const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, headline, details, msg, buttons));
+  // Screen readers read the headline with the dialog's name when focus lands on Cancel, which has it (Enter does not act).
+  dlg.setAttribute("aria-describedby", id);
+  dlg.classList.add("narrow");
+  // The list behind shows what happened (a sync queued, or the list as it is now).
+  dlg.addEventListener("close", () => reload && route());
+  cancel.focus();
 }
 
 /** Question topics: the latest analysis, and a button to run one for the selected period. */

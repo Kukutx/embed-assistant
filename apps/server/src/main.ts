@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfigOrExit } from "./config.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
-import { embedStale, failSourceSync, ingestSource, repairVectorIndexes, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, ingestGaveUp, ingestJob, repairVectorIndexes, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
@@ -41,7 +41,7 @@ s.connections.start();
 
 const worker = cfg.RUN_WORKER
   ? new JobWorker(sql, log, {
-      ingest_source: (job) => ingestSource(s.ingest, job.tenant_id, String(job.payload.sourceId)),
+      ingest_source: ingestJob(s.ingest),
       deliver_webhook: (job) =>
         deliverWebhook({ sql, key: s.secretsKey, log, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS }, job).then(
           () => metrics.webhooks.inc({ status: "ok" }),
@@ -56,7 +56,7 @@ const worker = cfg.RUN_WORKER
     }, undefined, undefined, {
       maxRunMs: cfg.JOB_MAX_RUN_MS,
       gaveUp: {
-        ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error),
+        ingest_source: ingestGaveUp(s.ingest),
         run_eval: (job, error) => failEvalRun(sql, String(job.payload.runId), error),
         analyze_topics: (job, error) => failTopicReport(sql, String(job.payload.reportId), error),
       },

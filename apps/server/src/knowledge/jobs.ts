@@ -22,6 +22,9 @@ export const STOPPED_ERROR = "stopped without finishing: its worker stopped, or 
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
 
+/** Whether this run of a job is its last attempt: a failure is not tried again. */
+export const isLastAttempt = (job: Pick<JobRow, "type" | "attempts">): boolean => job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
+
 /**
  * The job, while it is still this attempt's: no later attempt has claimed it (each claim counts one more) and it has
  * not ended. A job reset as stale but not claimed again is still this attempt's to end; one claimed again, or failed
@@ -111,7 +114,7 @@ export class JobWorker {
       if (ended) await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${held(this.sql, job)}`;
     } catch (err) {
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
-      const final = job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
+      const final = isLastAttempt(job);
       this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, err: message }, "job failed");
       await this.sql`
         UPDATE jobs SET status = ${final ? "failed" : "queued"}, last_error = ${message}, locked_at = NULL,

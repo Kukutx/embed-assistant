@@ -26,6 +26,7 @@ import {
   KnowledgeSource,
   KnowledgeSourceInput,
   KnowledgeSourcePatch,
+  SourceSyncInput,
   FileUploadResult,
   ConversationSort,
   HandoffState,
@@ -89,9 +90,10 @@ import {
   updatedStyle,
   updateWidget,
   originOf,
+  queueSourceSync,
 } from "../../db/store.js";
-import { enqueueJob } from "../../knowledge/jobs.js";
-import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
+import { isListSource, refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
+import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
@@ -512,11 +514,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
-      if (!isPushedSource(src.type)) {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
-        src.status = "queued";
-      }
+      if (!isPushedSource(src.type) && (await queueSourceSync(sql, tid(c), src.id))) src.status = "queued";
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
@@ -527,15 +525,50 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey));
     });
 
-  route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
-    async (c) => {
+  route(app, {
+      method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
+      description:
+        "Without a body, or with one not sent as JSON, one that does not parse or one not a JSON object, an ordinary sync (nothing happens while one is queued or running). " +
+        "`api` and `sitemap` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused, by the `id` of the source's `shorterList` as it was read: " +
+        "409 `changed` when the source refuses no list or another one by then, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
+      auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
+    },
+    async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
       if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
-      if (src.status !== "queued" && src.status !== "running") {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
+      const accept = body.acceptShorterList;
+      const running = () => conflictBecause("a sync of this source is queued, running or waiting to be tried again: accept the shorter list when it has ended", "already_running");
+      let acceptShorterList: ShorterListAcceptance | undefined;
+      if (accept) {
+        if (!isListSource(src.type)) {
+          throw badRequest("only api and sitemap sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api and sitemap sources refuse a shorter list", code: "custom" }]);
+        }
+        if (src.status === "queued" || src.status === "running") throw running();
+        // The admin accepts the list they read (its id), and only while it is the one the last sync refused: a
+        // sync since may have refused another one. What the accepted sync would remove and the settings it read
+        // with come from that refusal, never from the request: it removes exactly those documents, under those
+        // settings, or nothing.
+        const refused = refusedState(src);
+        if (!refused || shorterListId(src.id, refused) !== accept.id) {
+          throw conflictBecause("the last sync of this source refused no list, or another one than this id names: there is nothing to accept (read the source again)", "changed");
+        }
+        const actor = c.get("actor");
+        acceptShorterList = {
+          items: refused.items,
+          toRemove: refused.toRemove,
+          digest: refused.digest,
+          scope: refused.scope,
+          actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name },
+          requestId: c.get("requestId") ?? null,
+        };
+      }
+      // An acceptance is not queued while another sync job of the source waits (a failed attempt to be tried again may carry one).
+      if (await queueSourceSync(sql, tid(c), src.id, acceptShorterList ? { acceptShorterList } : {}, !!acceptShorterList)) {
         src.status = "queued";
+        src.last_error = null;
+      } else if (accept) {
+        throw running();
       }
       return c.json(toSource(src, s.secretsKey), 202);
     });
