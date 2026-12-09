@@ -22,11 +22,13 @@ import { compactRunEvents } from "../src/lib/retention.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { answerOnce } from "../src/runs/answer.js";
-import { RunEventInbox, type RunAnnouncement } from "../src/runs/events.js";
+import { RunEventBus, RunEventInbox, type RunAnnouncement } from "../src/runs/events.js";
 import { noteFailover } from "../src/runs/timings.js";
-import { createServices } from "../src/services.js";
+import { closeDatabase, createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
+/** The connection an instance announces run events on, in its trace of statements. */
+const ANNOUNCER = -1;
 const ORIGIN = "https://comune.example";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Measurements go to this file when set (vitest keeps the console output of passing tests to itself). */
@@ -95,8 +97,11 @@ interface Instance {
   sql: Sql;
   s: Services;
   app: ReturnType<typeof createApp>;
-  queries: { n: number };
+  /** Statements sent, and those that sent notifications. */
+  queries: { n: number; notify: number; trace: [connection: number, query: string][] | null };
   logs: Record<string, any>[];
+  /** Its announcing connection: its application_name, and how many were opened. */
+  announcer: { name: string; opened: number };
 }
 
 type Ev = { seq: number; runId: string; type: string; data: Record<string, any>; ts: string };
@@ -110,31 +115,43 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
   let A: Instance;
   let B: Instance;
 
-  /** One server instance with its own pool, like a replica; it counts its queries and keeps its log lines. */
-  async function instance(): Promise<Instance> {
-    const queries = { n: 0 };
+  /**
+   * One server instance with its own pool, like a replica; it counts its queries and keeps its log lines.
+   * `serverAnnouncer`: the announcing connection createServices opens itself (not counted or traced).
+   */
+  async function instance(opts: { serverAnnouncer?: boolean } = {}): Promise<Instance> {
+    const queries: Instance["queries"] = { n: 0, notify: 0, trace: null };
     const logs: Record<string, any>[] = [];
-    const sql = postgres(DB!, {
-      max: 5,
-      onnotice: () => {},
-      transform: { undefined: null },
-      infer: true,
-      debug: () => {
-        queries.n++;
-      },
-    }) as unknown as Sql;
+    const announcer = { name: `test-announcer-${instances.length}-${Date.now()}`, opened: 0 };
+    const client = (max: number, tag?: number, name?: string) =>
+      postgres(DB!, {
+        max,
+        onnotice: () => {},
+        ...(name ? { connection: { application_name: name } } : {}),
+        transform: { undefined: null },
+        infer: true,
+        debug: (connection: number, query: string) => {
+          queries.n++;
+          if (query.includes("pg_notify(")) queries.notify++;
+          queries.trace?.push([tag ?? connection, query]);
+        },
+      }) as unknown as Sql;
+    const sql = client(5);
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { onFailover: (from, err, helper) => noteFailover(from, err, helper ? "helper" : "answer") });
     models.register(new StreamModel("stream", 60, 20), ["stream", "flaky"]);
     models.register(new DownModel("down", true), ["flaky"]);
     models.register(new DownModel("rejects", false), ["broken"]);
     models.register(new StreamModel("slow", 400, 20), ["slow"]);
+    models.register(new StreamModel("steady", 120, 20), ["steady"]);
     models.register(new StreamModel("long", 1, 0, () => "lungo ".repeat(1500)), ["long"]);
     models.register(new ScriptModel([["Prima ", 20], ["parte ", 600], ["e fine.", 0]]), ["script"]);
     const log = pino({ level: "info" }, { write: (line: string) => void logs.push(JSON.parse(line) as Record<string, any>) });
-    const s = createServices(cfg, { sql, log, models });
+    // Its announcing connection is counted too, marked ANNOUNCER in the trace.
+    const own = () => (announcer.opened++, client(1, ANNOUNCER, announcer.name));
+    const s = createServices(cfg, { sql, log, models, ...(opts.serverAnnouncer ? {} : { announcer: own }) });
     await s.bus.listen();
-    const inst = { sql, s, app: createApp(s), queries, logs };
+    const inst = { sql, s, app: createApp(s), queries, logs, announcer };
     instances.push(inst);
     return inst;
   }
@@ -205,6 +222,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
   afterAll(async () => {
     for (const i of instances) {
       await i.s.executor.shutdown(1000);
+      await i.s.bus.close();
       await i.sql.end({ timeout: 5 });
     }
   });
@@ -290,6 +308,314 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(at(deltas[2]!) - at(deltas[1]!)).toBeGreaterThan(300);
   });
 
+  it("sends text often in the answer's first second, then less often", async () => {
+    await useModel("steady");
+    const token = await session(A, "steady-visitor-abcdefghijk");
+    const conv = await conversation(A, token);
+    const r = await ask(A, token, conv, "Come richiedo la carta d'identità?");
+    const evs = await events(A, token, r.run.id);
+    expectWellFormed(evs);
+    const at = evs.filter((e) => e.type === "message.delta").map((e) => Date.parse(e.ts));
+    const gaps = at.slice(1).map((t, i) => ({ from: at[i]! - at[0]!, gap: t - at[i]! }));
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+    const early = gaps.filter((g) => g.from < 800).map((g) => g.gap);
+    const later = gaps.filter((g) => g.from > 1200).map((g) => g.gap);
+    report(`steady answer: gaps in the first second ${early.join(",")} ms; later ${later.join(",")} ms`);
+    expect(early.length).toBeGreaterThanOrEqual(3);
+    expect(later.length).toBeGreaterThanOrEqual(3);
+    // About 150 ms while the first lines come, about 250 ms after.
+    expect(median(early)).toBeLessThan(200);
+    expect(median(later)).toBeGreaterThanOrEqual(230);
+  });
+
+  it("announces the events stored while a notification is sent together, complete and in order on another instance", async () => {
+    const token = await session(A, "batch-visitor-abcdefghijkl");
+    const conv = await conversation(A, token);
+    const runIds = Array.from({ length: 40 }, (_, k) => `run_batch_${Date.now()}_${k}`);
+    for (const id of runIds) {
+      await A.sql`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, heartbeat_at)
+        VALUES (${id}, ${tenantId}, ${conv}, ${widgetId}, 'msg_none', 'running', 'stream', 1, now())`;
+    }
+    const got = { a: new Map<string, RunAnnouncement[]>(), b: new Map<string, RunAnnouncement[]>() };
+    const keep = (into: Map<string, RunAnnouncement[]>, x: RunAnnouncement) => into.set(x.runId, [...(into.get(x.runId) ?? []), x]);
+    const offs = runIds.flatMap((id) => [A.s.bus.subscribe(id, (x) => keep(got.a, x)), B.s.bus.subscribe(id, (x) => keep(got.b, x))]);
+    const PER_RUN = 5;
+    const seqs = Array.from({ length: PER_RUN }, (_, i) => i + 1);
+    const total = runIds.length * PER_RUN;
+    try {
+      const before = A.queries.notify;
+      // Each run appends its events one after another, as its executor does; the runs at the same time.
+      await Promise.all(
+        runIds.map(async (id) => {
+          for (const seq of seqs) await A.s.bus.append(id, seq, "message.delta", { messageId: "msg_x", text: `${id}:${seq} ` });
+        }),
+      );
+      await A.s.bus.flush();
+      const statements = A.queries.notify - before;
+      report(`${total} events announced in ${statements} statements`);
+      // One statement at a time sends notifications: the events stored meanwhile leave together in the next one.
+      expect(statements).toBeLessThan(total / 2);
+      for (let n = 0; n < 100 && [...got.b.values()].reduce((sum, x) => sum + x.length, 0) < total; n++) await sleep(30);
+      for (const id of runIds) {
+        expect(got.a.get(id)?.map((x) => x.seq)).toEqual(seqs);
+        // On the other instance: every event once, in order, with its content.
+        expect(got.b.get(id)?.map((x) => [x.seq, (x.event as unknown as Ev | null)?.data.text])).toEqual(seqs.map((s) => [s, `${id}:${s} `]));
+      }
+      expect(got.b.get(runIds[7]!)!.map((x) => x.event)).toEqual(await B.s.bus.since(runIds[7]!, 0));
+    } finally {
+      offs.forEach((off) => off());
+      await A.sql`UPDATE runs SET status = 'failed', finished_at = now() WHERE id IN ${A.sql(runIds)}`;
+    }
+  });
+
+  /** Runs to append events to by hand, in A's conversation of `visitor`. */
+  const handRuns = async (visitor: string, prefix: string, n: number) => {
+    const conv = await conversation(A, await session(A, visitor));
+    const ids = Array.from({ length: n }, (_, k) => `run_${prefix}_${Date.now()}_${k}`);
+    for (const id of ids) {
+      await A.sql`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, heartbeat_at)
+        VALUES (${id}, ${tenantId}, ${conv}, ${widgetId}, 'msg_none', 'running', 'stream', 1, now())`;
+    }
+    return ids;
+  };
+  const endRuns = (ids: string[]) => A.sql`UPDATE runs SET status = 'failed', finished_at = now() WHERE id IN ${A.sql(ids)}`;
+
+  it("announces on a connection of its own, so slow queries on the pool do not hold announcements back", async () => {
+    const runIds = await handRuns("slow-pool-visitor-abcdefgh", "slowpool", 12);
+    const PER_RUN = 10;
+    const seqs = Array.from({ length: PER_RUN }, (_, i) => i + 1);
+    const stored = new Map<string, number>();
+    const received = new Map<string, number>();
+    const got = new Map<string, number[]>();
+    const offs = runIds.map((id) =>
+      B.s.bus.subscribe(id, (x) => {
+        got.set(id, [...(got.get(id) ?? []), x.seq ?? -1]);
+        received.set(`${id}:${x.seq}`, Date.now());
+      }),
+    );
+    // Meanwhile slow queries take 3 of the pool's 5 connections, again and again (a heavy report, say).
+    let slowing = true;
+    const slow = Array.from({ length: 3 }, async () => {
+      while (slowing) await A.sql`SELECT pg_sleep(2)`;
+    });
+    await sleep(100);
+    A.queries.trace = [];
+    let trace: [number, string][] = [];
+    try {
+      await Promise.all(
+        runIds.map(async (id) => {
+          for (const seq of seqs) {
+            await A.s.bus.append(id, seq, "message.delta", { messageId: "msg_x", text: `${seq} ` });
+            stored.set(`${id}:${seq}`, Date.now());
+            await sleep(40);
+          }
+        }),
+      );
+      await A.s.bus.flush();
+      for (let n = 0; n < 100 && received.size < stored.size; n++) await sleep(30);
+    } finally {
+      trace = A.queries.trace ?? [];
+      A.queries.trace = null;
+      slowing = false;
+      await Promise.all(slow);
+      offs.forEach((off) => off());
+      await endRuns(runIds);
+    }
+    for (const id of runIds) expect(got.get(id)).toEqual(seqs);
+    // Each announcement reached the other instance soon after its event was stored, never a slow query later
+    // (2 s); the bound leaves room for a busy machine, the trace below is the exact check.
+    const delays = [...stored].map(([k, t]) => Math.max(0, received.get(k)! - t));
+    report(`slow pool: ${delays.length} announcements, delay max ${Math.max(...delays)} ms`);
+    expect(Math.max(...delays)).toBeLessThan(1000);
+    // Every statement that notifies went over the announcing connection, and nothing else did.
+    const notifies = trace.filter(([, q]) => q.includes("pg_notify("));
+    expect(notifies.length).toBeGreaterThan(0);
+    expect(notifies.filter(([c]) => c !== ANNOUNCER)).toEqual([]);
+    expect(trace.filter(([c, q]) => c === ANNOUNCER && !q.includes("pg_notify("))).toEqual([]);
+  });
+
+  /** Another transaction holds a run's row: storing an event of that run waits until `release`. */
+  const holdRow = async (runId: string) => {
+    const blocker = postgres(DB!, { max: 1, onnotice: () => {} });
+    let release = () => {};
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holding = blocker.begin(async (tx) => {
+      await tx`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`;
+      await new Promise<void>((r) => ((release = r), locked()));
+    });
+    await Promise.race([isLocked, holding]);
+    return {
+      release: () => release(),
+      end: async () => {
+        release();
+        await holding.catch(() => {});
+        await blocker.end({ timeout: 5 });
+      },
+    };
+  };
+  /** Waits up to `ms` until no connection named `name` is open on the database server; returns how many are. */
+  const closedWithin = async (name: string, ms: number) => {
+    let n = 0;
+    for (const until = Date.now() + ms; Date.now() < until; await sleep(50)) {
+      [{ n }] = await A.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = ${name}`;
+      if (n === 0) break;
+    }
+    return n;
+  };
+  /** Waits up to `ms` for `n` announcements: soon after their commit, they are there. */
+  const atLeast = async (got: RunAnnouncement[], n: number, ms: number) => {
+    for (const until = Date.now() + ms; got.length < n && Date.now() < until; ) await sleep(10);
+  };
+
+  it("sends the announcements still waiting before the database closes, waiting for them up to a limit", async () => {
+    const C = await instance();
+    const [held, ...others] = await handRuns("closing-visitor-abcdefghij", "closing", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    const row = await holdRow(held!);
+    try {
+      // The statement that stores and announces the held run's event waits; the others are stored meanwhile.
+      const first = C.s.bus.append(held!, 1, "run.started", { modelAlias: "stream" });
+      await sleep(100);
+      for (const id of others) await C.s.bus.append(id, 1, "run.started", { modelAlias: "stream" });
+      // Waiting for them has a time limit, and says they are not all sent.
+      const t0 = Date.now();
+      expect(await C.s.bus.flush(150)).toBe(false);
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(got).toEqual([]);
+      setTimeout(row.release, 1000);
+      // As when the server stops: the database closes once they are sent, so nothing is left to send after it...
+      await C.s.executor.shutdown(0);
+      await closeDatabase(C.s);
+      expect(await C.s.bus.flush(0)).toBe(true);
+      // ...and the other instance has them at once, not only when the row is let go a second later.
+      await atLeast(got, all.length, 300);
+      expect(got.map((x) => x.runId).sort()).toEqual([...all].sort());
+      expect(got.every((x) => x.event?.type === "run.started")).toBe(true);
+      await first;
+      // Its connection is closed too.
+      expect(C.announcer.opened).toBe(1);
+      expect(await closedWithin(C.announcer.name, 2000)).toBe(0);
+    } finally {
+      await row.end();
+      offs.forEach((off) => off());
+      await endRuns(all);
+    }
+  });
+
+  it("when the database does not answer, gives up on the announcements after the limit and closes within 10 seconds", async () => {
+    const D = await instance();
+    const [held, ...others] = await handRuns("stuck-visitor-abcdefghijklm", "stuck", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    // The held run's row stays locked the whole time: its statement, on the announcing connection, never ends.
+    const row = await holdRow(held!);
+    try {
+      const first = D.s.bus.append(held!, 1, "run.started", { modelAlias: "stream" });
+      const failed = first.then(() => false, () => true);
+      await sleep(100);
+      for (const id of others) await D.s.bus.append(id, 1, "run.started", { modelAlias: "stream" });
+      const t0 = Date.now();
+      await D.s.executor.shutdown(0);
+      await closeDatabase(D.s);
+      const took = Date.now() - t0;
+      report(`closing with the database stuck: ${took} ms`);
+      // 5 seconds for the announcements, then the announcing connection is dropped at once, then the pool closes.
+      expect(took).toBeGreaterThanOrEqual(4900);
+      expect(took).toBeLessThan(8000);
+      // The statement that waited is dropped; the announcements that waited behind it went through the pool
+      // before it closed, without opening another announcing connection.
+      expect(await failed).toBe(true);
+      await atLeast(got, others.length, 1000);
+      expect(got.map((x) => x.runId).sort()).toEqual([...others].sort());
+      expect(D.announcer.opened).toBe(1);
+      // Once the row is let go, the server ends that connection's session too.
+      await row.end();
+      expect(await closedWithin(D.announcer.name, 3000)).toBe(0);
+    } finally {
+      await row.end();
+      offs.forEach((off) => off());
+      await endRuns(all);
+    }
+  }, 30_000);
+
+  it("the server announces on a connection of its own by default", async () => {
+    const E = await instance({ serverAnnouncer: true });
+    const [runId] = await handRuns("default-announcer-visitor-ab", "defaultann", 1);
+    const got: RunAnnouncement[] = [];
+    const off = B.s.bus.subscribe(runId!, (x) => got.push(x));
+    E.queries.trace = [];
+    try {
+      // The second is stored while the first is announced, so through the pool.
+      await Promise.all([
+        E.s.bus.append(runId!, 1, "run.started", { modelAlias: "stream" }),
+        E.s.bus.append(runId!, 2, "message.delta", { messageId: "msg_x", text: "ciao " }),
+      ]);
+      expect(await E.s.bus.flush()).toBe(true);
+      await atLeast(got, 2, 1000);
+      expect(got.map((x) => x.seq)).toEqual([1, 2]);
+      // Stored through the pool, announced elsewhere: no statement on the pool notifies.
+      expect(E.queries.trace.some(([, q]) => q.includes("INSERT INTO run_events"))).toBe(true);
+      expect(E.queries.trace.filter(([, q]) => q.includes("pg_notify("))).toEqual([]);
+    } finally {
+      E.queries.trace = null;
+      off();
+      await endRuns([runId!]);
+    }
+  });
+
+  it("without a connection of its own, sends the announcements still waiting before the pool ends", async () => {
+    // Announcements on the pool: one issued once the pool is ending would be refused.
+    const pool = postgres(DB!, { max: 4, onnotice: () => {}, transform: { undefined: null }, infer: true }) as unknown as Sql;
+    const bus = new RunEventBus(pool);
+    const [held, ...others] = await handRuns("closing-pool-visitor-abcdefg", "closingpool", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    const row = await holdRow(held!);
+    try {
+      const first = bus.append(held!, 1, "run.started", { modelAlias: "stream" });
+      await sleep(100);
+      for (const id of others) await bus.append(id, 1, "run.started", { modelAlias: "stream" });
+      expect(await bus.flush(0)).toBe(false);
+      setTimeout(row.release, 500);
+      expect(await bus.close()).toBe(true);
+      await pool.end({ timeout: 5 });
+      await atLeast(got, all.length, 300);
+      expect(got.map((x) => x.runId).sort()).toEqual([...all].sort());
+      await first;
+    } finally {
+      await row.end();
+      await pool.end({ timeout: 5 });
+      offs.forEach((off) => off());
+      await endRuns(all);
+    }
+  });
+
+  it("streams answers given at the same time, on the answering instance and on another, complete and in order", async () => {
+    await useModel("stream");
+    const asked = await Promise.all(
+      Array.from({ length: 8 }, async (_, k) => {
+        const token = await session(A, `together-visitor-${k}-abcdefghij`);
+        const conv = await conversation(A, token);
+        const r = await ask(A, token, conv, "Come richiedo la carta d'identità?");
+        return { token, runId: r.run.id as string, reader: k % 2 ? B : A };
+      }),
+    );
+    const streams = await Promise.all(asked.map((x) => events(x.reader, x.token, x.runId)));
+    for (const evs of streams) {
+      expectWellFormed(evs);
+      expect(evs.at(-1)?.type).toBe("run.completed");
+      const text = evs.filter((e) => e.type === "message.delta").map((e) => e.data.text).join("");
+      expect(text).toBe(evs.find((e) => e.type === "message.completed")!.data.message.content);
+    }
+  });
+
   it("delivers another instance's events with their content, and ignores its own echo", async () => {
     const token = await session(A, "bus-visitor-abcdefghijklmn");
     const conv = await conversation(A, token);
@@ -355,6 +681,30 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     }
   });
 
+  it("announces the events stored meanwhile on the old channel too, in order (alias until 1.0.48)", async () => {
+    const heard: { s: number; n: unknown; text?: string }[] = [];
+    const listener = postgres(DB!, { max: 1, onnotice: () => {} });
+    const [runId] = await handRuns("old-batch-visitor-abcdefghij", "oldbatch", 1);
+    try {
+      await listener.listen("ea_run_events", (p) => { // alias until 1.0.48
+        const m = JSON.parse(p) as { r: string; s: number; n: unknown; e: Ev | null };
+        if (m.r === runId) heard.push({ s: m.s, n: m.n, text: m.e?.data.text });
+      });
+      // The first statement notifies; the next ones, one after another as an executor appends, are stored
+      // while a statement that notifies is in flight (the second always), and announced together.
+      const delta = (seq: number) => A.s.bus.append(runId!, seq, "message.delta", { messageId: "msg_x", text: `${seq} ` });
+      const first = delta(1);
+      for (const seq of [2, 3, 4]) await delta(seq);
+      await first;
+      expect(await A.s.bus.flush()).toBe(true);
+      for (let n = 0; n < 30 && heard.length < 4; n++) await sleep(20);
+      expect(heard).toEqual([1, 2, 3, 4].map((s) => ({ s, n: 1, text: `${s} ` })));
+    } finally {
+      await listener.end({ timeout: 1 });
+      await endRuns([runId!]);
+    }
+  });
+
   it("ends a stream whose run ended without its final event, instead of letting the widget wait", async () => {
     await useModel("stream");
     const token = await session(A, "abandoned-visitor-abcdefgh");
@@ -375,6 +725,14 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(evs).toHaveLength(left + 1);
     expect(evs.at(-1)).toMatchObject({ seq: left + 1, type: "run.failed", data: { code: "executor_lost" } });
     expect(evs.at(-1)!.data.message).toMatch(/interrott/);
+    // Cut off by a pause of the widget (1.0.45): stopped for that reason, in the question's language.
+    await A.sql`UPDATE runs SET status = 'cancelled', error_code = 'widget_paused' WHERE id = ${r.run.id}`;
+    const paused = await events(B, token, r.run.id);
+    expect(paused.at(-1)).toMatchObject({ seq: left + 1, type: "run.cancelled", data: { reason: "widget_paused" } });
+    expect(paused.at(-1)!.data.message).toMatch(/sospeso/);
+    // Stopped by the visitor: no reason.
+    await A.sql`UPDATE runs SET error_code = 'cancelled' WHERE id = ${r.run.id}`;
+    expect((await events(B, token, r.run.id)).at(-1)).toEqual(expect.objectContaining({ type: "run.cancelled", data: {} }));
   });
 
   it("stops a run that another instance marked lost, and writes nothing after it", async () => {

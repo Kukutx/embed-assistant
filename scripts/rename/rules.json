@@ -187,7 +187,7 @@
       "id": "alias-tests",
       "pattern": "ea_oidc|ea_cs_|ea_admin_|ea_run_events|ea_conversation_events|ea_active_runs|\"ea_\"|embed-assistant:(?:old-lock|digests)|embed-assistant\\.d\\.ts|embed_assistant",
       "line": "alias(?:es)? until 1\\.0\\.48|before 1\\.0\\.45",
-      "count": { "apps/server/test/api.test.ts": 2, "apps/server/test/locks.test.ts": 2, "apps/server/test/smoke.test.ts": 1, "apps/server/test/sso.test.ts": 7, "apps/server/test/startup.test.ts": 5, "apps/server/test/streaming.test.ts": 8 },
+      "count": { "apps/server/test/api.test.ts": 2, "apps/server/test/locks.test.ts": 2, "apps/server/test/smoke.test.ts": 1, "apps/server/test/sso.test.ts": 7, "apps/server/test/startup.test.ts": 5, "apps/server/test/streaming.test.ts": 9 },
       "files": ["apps/server/test/sso.test.ts", "apps/server/test/locks.test.ts", "apps/server/test/streaming.test.ts", "apps/server/test/startup.test.ts", "apps/server/test/api.test.ts", "apps/server/test/smoke.test.ts"],
       "examples": ["ea_oidc", "'embed-assistant:digests'", "ea_run_events", "/widget/embed-assistant.d.ts"],
       "ref": "aliases 7, 10, 11, 12, 14 and 16, removed in 1.0.48 at the earliest",

@@ -17,6 +17,7 @@ import type {
   KnowledgeDocument,
   KnowledgeSource,
   Message,
+  PauseMode,
   SuggestionFeedSettings,
   SuggestionSources,
   Widget,
@@ -181,8 +182,18 @@ export interface WidgetRow {
   sign_in_message: string | null;
   /** Visitor texts per language (1.0.43); read through widgetTextsOf(). */
   texts?: Record<string, WidgetTextVersion> | null;
+  /** 046: paused since (null = it runs), by whom, and what visitors see; read through pauseOf(). Absent on rows built by older code. */
+  paused_at?: Date | null;
+  paused_by?: string | null;
+  pause_mode?: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** A widget's pause, or null while it runs. A mode this version does not know reads as `notice` (the chat stays, says it is paused). */
+export function pauseOf(r: Pick<WidgetRow, "paused_at" | "paused_by" | "pause_mode">): { at: Date; by: string | null; mode: PauseMode } | null {
+  if (!r.paused_at) return null;
+  return { at: r.paused_at, by: r.paused_by ?? null, mode: r.pause_mode === "hide" ? "hide" : "notice" };
 }
 
 export interface ConversationRow {
@@ -310,6 +321,12 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   updatedAt: iso(r.updated_at),
 });
 
+/** The pause as the admin API shows it (and the readiness check reads it). */
+export function pausedOf(r: WidgetRow): Widget["paused"] {
+  const p = pauseOf(r);
+  return p && { ...p, at: iso(p.at) };
+}
+
 /** `key` reads the identity secret, to say when it cannot be read. */
 export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   id: r.id,
@@ -325,6 +342,7 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   signInMessage: r.sign_in_message,
   texts: widgetTextsOf(r),
   identitySecretUnreadable: isUnreadable(key, r.identity_secret),
+  paused: pausedOf(r),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -707,6 +725,39 @@ export async function setWidgetSecret(sql: Tx, tenantId: string, id: string, enc
   const rows = await sql`UPDATE widgets SET identity_secret = ${encrypted}, updated_at = now()
                          WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
   return rows.length > 0;
+}
+
+/**
+ * Pauses a widget, or changes what visitors see while it is paused (since when and who paused it stay). Only its own
+ * columns, not updated_at: a form open meanwhile is not "saved by someone else", and its save cannot undo the pause.
+ * A new question reads the row FOR SHARE (routes/chat.ts), so once this has returned no question is taken.
+ */
+export async function pauseWidget(sql: Tx, tenantId: string, id: string, mode: PauseMode, by: string | null, whilePaused = false): Promise<WidgetRow | null> {
+  // whilePaused: only a pause that still holds changes (null when the widget runs, as when it does not exist).
+  const rows = await sql<WidgetRow[]>`
+    UPDATE widgets SET paused_at = coalesce(paused_at, now()), paused_by = CASE WHEN paused_at IS NULL THEN ${by} ELSE paused_by END,
+      pause_mode = ${mode}
+    WHERE tenant_id = ${tenantId} AND id = ${id} ${whilePaused ? sql`AND paused_at IS NOT NULL` : sql``}
+    RETURNING *`;
+  return rows[0] ?? null;
+}
+
+/**
+ * Whether a widget is paused now, read on the database: what a server instance has cached may be a few seconds old
+ * (a resume on another instance, a pause behind a run's back).
+ */
+export async function widgetPausedNow(sql: Tx, tenantId: string, id: string): Promise<boolean> {
+  const [w] = await sql<{ paused: boolean }[]>`SELECT paused_at IS NOT NULL AS paused FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  return w?.paused === true;
+}
+
+/** Ends a pause (nothing to do when it runs); as pauseWidget, updated_at stays. */
+export async function resumeWidget(sql: Tx, tenantId: string, id: string): Promise<WidgetRow | null> {
+  const rows = await sql<WidgetRow[]>`
+    UPDATE widgets SET paused_at = NULL, paused_by = NULL, pause_mode = NULL
+    WHERE tenant_id = ${tenantId} AND id = ${id}
+    RETURNING *`;
+  return rows[0] ?? null;
 }
 
 export async function deleteWidget(sql: Tx, tenantId: string, id: string): Promise<boolean> {

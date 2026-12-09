@@ -33,14 +33,8 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   const quotesNote = quotes ? (langs?.[env.lang] ?? langs?.[cfg?.mainLocale ?? ""])?.quotesNotice : undefined;
   if (quotesNote) box.appendChild(h("div", { class: "ga-notice", role: "note", html: I.info }, h("span", { class: "ga-notice-text", text: quotesNote })));
   // An announcement (service status, holiday hours…) comes first, so nobody asks about it in vain.
-  if (full && theme?.notice) {
-    const url = webUrl(theme.noticeUrl);
-    const body = h("span", { class: "ga-notice-text", text: theme.notice });
-    const notice = url ? link(t, url, "card", { class: "ga-notice" }, body) : h("div", { class: "ga-notice", role: "note" }, body);
-    notice.insertAdjacentHTML("afterbegin", I.info);
-    // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
-    box.appendChild(url ? h("div", { role: "note" }, notice) : notice);
-  }
+  const notice = full ? noticeCard(env) : null;
+  if (notice) box.appendChild(notice);
   const greeting = cfg?.assistant.greeting ?? "";
   // Long greetings get a smaller size, so the suggestions stay in view.
   box.appendChild(h("h2", { text: greeting, class: greeting.length > 70 ? "ga-long" : undefined }));
@@ -80,6 +74,18 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   const links = full ? linkList(env) : null;
   if (links) box.appendChild(section(theme?.linksTitle?.trim() || t.servicesTitle, links));
   return box;
+}
+
+/** The widget's notice (theme.notice), a link when it has an address; null without one. */
+export function noticeCard(env: Env): HTMLElement | null {
+  const theme = env.cfg?.theme;
+  if (!theme?.notice) return null;
+  const url = webUrl(theme.noticeUrl);
+  const body = h("span", { class: "ga-notice-text", text: theme.notice });
+  const notice = url ? link(env.t, url, "card", { class: "ga-notice" }, body) : h("div", { class: "ga-notice", role: "note" }, body);
+  notice.insertAdjacentHTML("afterbegin", I.info);
+  // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
+  return url ? h("div", { role: "note" }, notice) : notice;
 }
 
 /** The start-screen links (theme.links), or null when there are none. */

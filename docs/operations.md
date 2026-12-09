@@ -123,16 +123,21 @@ a certificate from your organization's own authority: run the check with
   has its own lane, so a long crawl never delays webhooks. Dedicate instances
   with `RUN_WORKER=false` on the web tier and `worker.separate=true` in Helm.
 - **Database**: size the pool with `DATABASE_POOL_MAX` per instance. Each
-  instance also keeps one connection for live events (`LISTEN`) and opens one
-  more while a maintenance task runs, so plan for `DATABASE_POOL_MAX + 2` per
-  instance; the sum over all instances must stay below the server's
+  instance also keeps one connection for live events (`LISTEN`), one for
+  announcing them while answers stream (closed after 30 idle seconds), and
+  opens one more while a maintenance task runs, so plan for
+  `DATABASE_POOL_MAX + 3` per instance; the sum over all instances must stay below the server's
   `max_connections`. A pooler such as PgBouncer must run in **session** mode:
   transaction mode breaks `LISTEN` (streams on other instances would stop
   receiving events) and the session lock taken while the vector index is
   built. Each open chat stream holds no
   connection; it waits on a shared notification channel. Each event of an
-  answer is stored and announced in one statement, and its content travels
-  in the notification (up to 7.5 KB), so a stream on any instance reads the
+  answer is stored and announced with its content in the notification (up to
+  7.5 KB). Postgres commits transactions that notify one at a time across the
+  database server, so an instance has one statement that notifies in flight
+  at a time, on that connection of its own so it never waits behind a slow
+  query of the pool: events stored meanwhile are announced together right
+  after, a few milliseconds later. A stream on any instance reads the
   table only to start or resume (`Last-Event-ID`), after a missed
   notification, or for a larger event. While nothing arrives, a stream
   checks the run every 2 seconds; if the run ended without its final event
@@ -161,17 +166,18 @@ On SIGTERM (a rolling update, `docker compose stop`, a node drain) an instance:
    (default 25 seconds);
 3. stops the rest: they end with `run.failed` and the code `executor_lost`
    ("the answer was interrupted, try again" in the visitor's language), the
-   same as when an instance is lost;
-4. closes the database pool (up to 5 seconds) and exits.
+   same as when an instance is lost (up to 5 seconds);
+4. sends the last run events to the other instances and closes the database
+   (up to 10 seconds, when the database does not answer), and exits.
 
 The orchestrator must wait longer than that, or it kills the process first
 and those answers are only marked failed about 12 seconds later
-(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 10 seconds below its limit:
+(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 20 seconds below its limit (steps 3 and 4 take up to 15 seconds, and a few to spare):
 
 | Runs on | Its limit | With the default 25 s |
 | --- | --- | --- |
-| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `45000` fits too |
-| Kubernetes defaults | 30 seconds | lower it to `15000`, or raise the grace period |
+| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `35000` fits too |
+| Kubernetes defaults | 30 seconds | lower it to `10000`, or raise the grace period |
 | Docker Compose | `stop_grace_period` (60 s in `docker-compose.yml`; Docker's own default is 10 s) | fits |
 
 An answer from a slow local model can take a minute or more: raise both
@@ -203,8 +209,9 @@ stream), so scale out with replicas and give Postgres its own machine. The
 model provider's rate limits usually bind long before this.
 
 Since 1.0.41 streamed text is written at once for the first words, then every
-150 ms or 400 characters, in one statement that stores the event and
-announces it with its content, and streams no longer read each event back.
+150 ms or 400 characters (since 1.0.45 every 250 ms after the answer's first
+second), and each event is announced with its content, so streams no longer
+read each event back.
 In the test suite (`test/streaming.test.ts`, the same stand-in answer: 60
 chunks over 1.2 s) one answer costs about 44 queries in all, against 165
 before (131 before when the stream is read on another instance; 45 now):
@@ -219,6 +226,57 @@ OLLAMA_BASE_URL=http://localhost:9912 DEFAULT_DAILY_TOKEN_BUDGET=0 \
   RATE_LIMIT_SESSIONS_PER_HOUR_IP=1000000 node apps/server/dist/main.js &
 BASE=http://localhost:8787 WIDGET=wgt_... VUS=400 QUESTIONS=3 node scripts/loadtest/run.mjs
 ```
+
+### Measured again for 1.0.45
+
+The table above was measured on 2026-11-20 on another machine, before the
+streaming changes of 1.0.41 and 1.0.45: it is kept for comparison, and so is
+the figure of about 400 visitors. Measure on a Linux server like yours before
+quoting how many visitors one instance serves.
+
+On 2026-12-08 1.0.43 and 1.0.45 ran the same load in turns on a Windows 11 PC
+(Intel Core Ultra 7 355, 8 cores, 32 GB; Node.js 26; Postgres 18.7 in Docker
+with 8 CPUs and 7.8 GB, shared with other test databases) that was also busy
+with other work: one instance with `DATABASE_POOL_MAX=10`. A stand-in model
+streams 60 words 30 ms apart; each visitor, from an IP address of its own,
+opens a conversation and asks 3 questions in a row, with query rewriting and
+follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.45; no errors.
+
+| Visitors at once | First words | Whole answer |
+| --- | --- | --- |
+| 100 | 0.7 / 1.4 → 0.4 / 1.0 | 3.1 / 4.0 → 2.5 / 3.1 |
+| 200 | 4.5 / 8.6 → 2.4 / 3.5 | 10.5 / 38.6 → 4.9 / 5.6 |
+| 100, default limits, the PC 87–100 % busy | 4.0 / 5.8 → 0.7 / 1.6 | 11.4 / 30.0 → 2.9 / 3.7 |
+| 100, default limits, the PC 77–87 % busy | 2.0 / 3.3 → 1.6 / 3.7 | 4.8 / 6.4 → 3.9 / 5.7 |
+
+The first two rows ran with `MAX_CONCURRENT_RUNS=1000`, so every answer was
+written at once, while the PC was 40–90 % busy. The last two ran with the
+default limits, one pair each, at different times: the gain is large while
+the machine is short of processor time and small while it is not. With the
+default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once wait for a place
+(first words about 4.5 s with either version), and at 50 the two versions
+differ by less than the noise. With 1.0.43 Postgres spent
+most of its waiting on the lock that puts commits with `NOTIFY` in line;
+with 1.0.45 that wait is gone and writes wait for the disk (the WAL), the
+next limit. The server's event store alone (pool of 10, another instance
+listening) took about 520 to 630 events a second on 1.0.43 whether 10, 50
+or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.45, each one
+reaching the other instance in order with its content. Measured again on
+2026-12-09 with announcements on their own connection: the same within the
+noise of the busy PC (490 to 1,230 events a second, against 120 to 370 on
+1.0.43), and with 9 of the pool's 10 connections held by slow queries each
+event reached the other instance at most 150 ms after it was stored (up to
+1.6 s while announcements shared the pool). 50 streams dropped
+twice and resumed at once ended complete, with no gaps or repeats.
+
+Visitors behind one IP address, with the default limits: on 1.0.43, of 25
+and 50 visitors asking at once 60 % and 80 % of the questions were refused
+as busy, and each refusal used up the hourly allowance; on 1.0.45 none of
+25 and 20 to 23 % of 50 (past `MAX_ACTIVE_RUNS_PER_IP`, 40), without using
+it up.
+
+These figures compare the two versions on one PC; they do not size a
+server.
 
 ## Capacity and forecast
 
@@ -633,6 +691,7 @@ services and education).
 | `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
 | `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
 | `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
+| `paused` | advice, not confirmable | the widget is paused (`paused`; `params`: `since`, `by`, `mode`): it answers nobody until it is resumed ([pausing a widget](api.md#pausing-a-widget)); only while it lasts | Widgets → Resume |
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
 | `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
@@ -757,7 +816,8 @@ responses and in the widget's `error` event.
 **One line per answer.** When an answer ends the server logs `run ended`
 (`info`, or `warn` when it failed) with `requestId` (of the question's
 request), `tenantId`, `runId`, `status`, the failure `code` (`model_error`,
-`timeout`, `internal_error`, `executor_lost`, `cancelled`, or `taken_over`
+`timeout`, `internal_error`, `executor_lost`, `cancelled`, `widget_paused`
+(status `cancelled`: cut off by a pause of the widget), or `taken_over`
 when another instance had already ended it), `modelAlias`, `model` (the
 deployment that answered) and `timings`:
 

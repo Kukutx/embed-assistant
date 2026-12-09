@@ -15,10 +15,13 @@ import {
   ModelConnectionInput,
   ModelConnectionPatch,
   ModelConnectionListQuery,
+  Overview,
+  PauseWidgetInput,
   PublicWidgetConfig,
   ReadinessConfirmInput,
   ReadinessQuery,
   ReadinessWithdrawInput,
+  RunCancelReason,
   RunEvent,
   Widget,
   WidgetInput,
@@ -416,5 +419,42 @@ describe("texts per language (1.0.43)", () => {
     expect(PublicWidgetConfig.parse(old)).not.toHaveProperty("texts");
     const now = { ...old, mainLocale: "it", texts: { en: { greeting: "Hello", links: [{ label: "A", url: "https://example.com", description: null }] } }, languages: { it: { name: "Italiano" }, en: { name: "English" } } };
     expect(PublicWidgetConfig.parse(now)).toMatchObject({ mainLocale: "it", texts: { en: { greeting: "Hello" } } });
+  });
+});
+
+describe("pausing a widget (1.0.45)", () => {
+  const config = { widgetId: "wgt_1", assistant: { name: "A", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null }, theme: {}, defaultLocale: null, features: { feedback: true, sources: true, history: true }, protocolVersion: "1" };
+
+  it("reads a public config with and without the pause (an older server sends none)", () => {
+    expect(PublicWidgetConfig.parse(config).paused).toBeUndefined();
+    expect(PublicWidgetConfig.parse({ ...config, paused: null }).paused).toBeNull();
+    expect(PublicWidgetConfig.parse({ ...config, paused: { mode: "hide" } }).paused).toEqual({ mode: "hide" });
+    expect(PublicWidgetConfig.parse({ ...config, paused: { mode: "notice" } }).paused).toEqual({ mode: "notice" });
+  });
+
+  it("reads a widget and an overview from an older server as not paused", () => {
+    expect(Widget.shape.paused.parse(undefined)).toBeNull();
+    const paused = { at: "2026-12-08T10:00:00.000Z", by: "Ada", mode: "notice" };
+    expect(Widget.shape.paused.parse(paused)).toEqual(paused);
+    expect(Widget.shape.paused.safeParse({ ...paused, mode: "off" }).success).toBe(false);
+    const attention = Overview.shape.attention;
+    const older = { waitingHandoffs: 0, knowledgeGaps: 0, downvoted: 0, failedAnswers: 0, failedSources: [], failedMcpServers: [], expiringModels: [] };
+    expect(attention.safeParse(older).success, JSON.stringify(attention.safeParse(older).error?.issues)).toBe(true);
+    expect(attention.parse(older).pausedWidgets).toBeUndefined();
+  });
+
+  it("reads a run stopped by a pause, and one stopped without a reason (the visitor, a person, an older server)", () => {
+    const at = { seq: 3, runId: "run_1", ts: "2026-12-08T10:00:00Z", type: "run.cancelled" } as const;
+    const paused = RunEvent.parse({ ...at, data: { reason: RunCancelReason.WidgetPaused, message: "The assistant is paused for now." } });
+    expect(paused.type === "run.cancelled" && paused.data).toEqual({ reason: "widget_paused", message: "The assistant is paused for now." });
+    const plain = RunEvent.parse({ ...at, data: {} });
+    expect(plain.type === "run.cancelled" && plain.data).toEqual({});
+  });
+
+  it("needs a mode to pause, and names the refusal", () => {
+    expect(PauseWidgetInput.safeParse({}).success).toBe(false);
+    expect(PauseWidgetInput.safeParse({ mode: "off" }).success).toBe(false);
+    expect(PauseWidgetInput.parse({ mode: "hide" })).toEqual({ mode: "hide" });
+    expect(ErrorCode.WidgetPaused).toBe("widget_paused");
   });
 });

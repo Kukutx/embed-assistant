@@ -13,6 +13,8 @@ export interface Messages {
   extractiveNothing: string;
   refusal: string;
   failed: Record<FailureCode, string>;
+  /** run.cancelled of a question cut off by a pause of the widget (reason `widget_paused`): not a failure. */
+  paused: string;
   /** Defaults of assistant settings, used when the assistant keeps the English default. */
   handoff: string;
   guardrailRefusal: string;

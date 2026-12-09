@@ -88,6 +88,11 @@ export interface ChatRequest {
   quotesMinSimilarity?: number;
   /** The text the keyword search used for `sources` (`question` when unset): what quotes are judged against. */
   quotesQuery?: string;
+  /**
+   * Awaited before the call goes on to another deployment after one failed (a failover). What it throws ends the call
+   * instead, so a caller can stop there (e.g. a run whose widget was paused meanwhile starts no other model).
+   */
+  beforeFailover?: () => Promise<void>;
 }
 
 export type ChatChunk =
