@@ -31,6 +31,7 @@ Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-
 | **Topic reports** | Groups of similar questions with a few examples | Follow the retention period |
 | **Staff data** | Console users' name, e-mail, role and sign-ins; the audit log with each person's changes and IP address | Data of your staff |
 | **Technical counters** | Limits per visitor and per IP address are counted under a one-way code, not the address itself | Kept at most 2 days |
+| **Usage totals** | Per widget and day: the model tokens used and the number of answers | Numbers only: no text, no visitor id. They stay when a conversation is deleted, so the daily token budget and the usage figures still count it |
 | **Server logs** | Technical logs of the server, which may contain IP addresses | Kept as decided by whoever runs the server |
 
 Not collected: no cookies, no tracking across sites, no advertising profiles. IP addresses are not stored with conversations.
@@ -97,6 +98,7 @@ To see which model provider answers: **AI models** in the console, table **Which
 | Conversations, messages, attachments | The number of days you choose, counted from the last message. Empty: kept until deleted (or the server default, if technical support set one) | **Settings → Delete conversations after (days)** (an **Owner** changes it) |
 | Long-term memory | The same period, counted from the fact's last use | As above |
 | Searches and topic reports | The same period | As above |
+| Usage totals | The same period, in whole days | As above |
 | Attachments uploaded but never sent | 24 hours | Fixed |
 | Pieces of an answer kept while it is being written | 1 hour after the answer ends | Fixed |
 | Audit log | 400 days by default | Server setting |

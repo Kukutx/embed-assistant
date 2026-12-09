@@ -59,6 +59,7 @@
 "Answer only from knowledge sources (recommended for support)": "只依据来源回答（推荐）",
 "Answered from knowledge": "依据来源回答",
 "Answers": "回答",
+"Answers (deleted ones too)": "回答（含已删除的）",
 "Answers rated not helpful": "被评为没帮助的回答",
 "API settings": "API 设置",
 "Arguments (JSON)": "参数（JSON）",
