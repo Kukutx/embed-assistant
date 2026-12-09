@@ -185,7 +185,7 @@ describe.skipIf(!DB)("stored secrets move to the salt of 1.0.45 (postgres)", () 
   it("the server's step waits while a server before 1.0.45 is connected, says so once, then moves", async () => {
     await asBefore(foreign);
     const lines: string[] = [];
-    const log = { info: (_: object, msg: string) => void lines.push(msg) };
+    const log = { info: (_: object, msg: string) => void lines.push(msg), warn: (_: object, msg: string) => void lines.push(msg) };
     const step = secretSaltMover(sql, key, log as never);
 
     // This server's connections carry its name; a server before 1.0.45 kept the driver's default.
@@ -201,7 +201,7 @@ describe.skipIf(!DB)("stored secrets move to the salt of 1.0.45 (postgres)", () 
 
     expect(await olderServers(sql)).toBe(0);
     await step();
-    expect(lines.at(-1)).toBe("stored secrets moved to the new key");
+    expect(lines.at(-1)).toBe("stored secrets moved to the new key, which versions before 1.0.45 cannot read: to go back to one, stop this server, then run node dist/cli/rotateSecrets.js --before-1.0.45 with this version (upgrade.sh does both)");
     const after = await stored();
     for (const [id, v] of Object.entries(after)) if (id !== foreign) expect(isCurrent(key, v), id).toBe(true);
     // Done: it reads nothing more.

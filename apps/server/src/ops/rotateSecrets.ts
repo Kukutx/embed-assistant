@@ -171,7 +171,7 @@ async function anyOldSalt(sql: Sql, key: Buffer): Promise<boolean> {
  * The periodic step (see SALT_MOVE_AFTER_MS): moves the stored secrets once it is safe, says once
  * why it waits, and does nothing more once none is left under the old salt.
  */
-export function secretSaltMover(sql: Sql, key: Buffer, log: Pick<Logger, "info">): () => Promise<void> {
+export function secretSaltMover(sql: Sql, key: Buffer, log: Pick<Logger, "info" | "warn">): () => Promise<void> {
   let settled = false;
   let told = false;
   return async () => {
@@ -187,7 +187,7 @@ export function secretSaltMover(sql: Sql, key: Buffer, log: Pick<Logger, "info">
       return;
     }
     const moved = (await moveSecretsSalt(sql, key, "new")).reduce((n, m) => n + m.moved, 0);
-    log.info({ moved }, "stored secrets moved to the new key");
+    log.warn({ moved }, "stored secrets moved to the new key, which versions before 1.0.45 cannot read: to go back to one, stop this server, then run node dist/cli/rotateSecrets.js --before-1.0.45 with this version (upgrade.sh does both)");
     settled = true;
   };
 }
