@@ -31,6 +31,8 @@ export interface MessageDeps {
   start(): HTMLElement;
   /** The start-screen links, offered when an answer fails (null: none). */
   links(): HTMLElement | null;
+  /** The focus to the input box, without scrolling the page. */
+  focusInput(): void;
 }
 
 export class MessageView {
@@ -310,8 +312,24 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
   }
   const allow = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: t.allow, disabled: c.busy });
   const deny = h("button", { class: "ga-btn", type: "button", text: t.deny, disabled: c.busy });
-  allow.addEventListener("click", () => void d.chat.decide(vm, true));
-  deny.addEventListener("click", () => void d.chat.decide(vm, false));
+  // The card goes away (drawn first with both buttons off), which would drop the focus to the page. It moves on without
+  // scrolling the page: to the input box, or after a tap to the answer itself, so a phone opens no keyboard over it and
+  // a screen reader keeps its place.
+  let touch = false;
+  for (const [b, approved] of [[allow, true], [deny, false]] as const) {
+    b.addEventListener("pointerdown", (e) => (touch = e.pointerType === "touch" || e.pointerType === "pen"));
+    b.addEventListener("keydown", () => (touch = false));
+    b.addEventListener("click", () => {
+      const answer = b.closest<HTMLElement>(".ga-msg");
+      if (!touch) d.focusInput();
+      else if (answer) {
+        answer.tabIndex = -1;
+        answer.addEventListener("blur", () => answer.removeAttribute("tabindex"), { once: true });
+        answer.focus({ preventScroll: true });
+      }
+      void d.chat.decide(vm, approved);
+    });
+  }
   return h(
     "div",
     { class: "ga-confirm", role: "group", "aria-label": t.approvalNeeded },
