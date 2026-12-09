@@ -11,8 +11,8 @@
       "why": "This tool: its rules and notes name the old names on purpose."
     },
     {
-      "files": ["e2e/legacy-embed.spec.js"],
-      "why": "The end-to-end guard of the aliases: a page with the old snippet (old names on purpose) must still work, so the rename never edits it."
+      "files": ["e2e/legacy-embed.spec.js", "apps/server/test/wireNames.test.ts", "packages/widget/test/wireNames.test.ts"],
+      "why": "The guards of the names on the wire: each new name and each alias of an old one is written out by hand (old names on purpose), so the rename never edits them."
     }
   ],
   "keepScopes": [
@@ -156,6 +156,14 @@
       "examples": ["DEFAULT_DATABASES = [\"m_ai_a\", \"embed_assistant\"]", "Installs before 1.0.45 keep embed_assistant", "${POSTGRES_DB:-embed_assistant}"],
       "ref": "alias 12, removed in 1.0.48 at the earliest",
       "why": "Installs before 1.0.45 keep their database embed_assistant (the compose default stays it, POSTGRES_DB=m_ai_a only in .env.example for new installs; scripts/dev.sh follows the same default). When the configured database is missing but one of the default names exists on the same server, start-up says to point DATABASE_URL or POSTGRES_DB at it instead of creating an empty one."
+    },
+    {
+      "id": "alias-tests",
+      "pattern": "ea_oidc|ea_cs_|ea_admin_|ea_run_events|ea_conversation_events|ea_active_runs|\"ea_\"|embed-assistant:(?:old-lock|digests)|embed-assistant\\.d\\.ts|embed_assistant",
+      "files": ["apps/server/test/sso.test.ts", "apps/server/test/locks.test.ts", "apps/server/test/streaming.test.ts", "apps/server/test/startup.test.ts", "apps/server/test/api.test.ts", "apps/server/test/smoke.test.ts"],
+      "examples": ["ea_oidc", "'embed-assistant:digests'", "ea_run_events", "/widget/embed-assistant.d.ts"],
+      "ref": "aliases 7, 10, 11, 12, 14 and 16, removed in 1.0.48 at the earliest",
+      "why": "Tests of the aliases where they work against Postgres or over HTTP (old keys, sessions and sign-in cookie; both locks; both notify channels; the old database name; old metric names; the old type declarations address). They name the old names on purpose and go with the aliases."
     }
   ],
   "moves": [

@@ -8,6 +8,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant, updateSource } from "../src/db/store.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
 import { createLogger } from "../src/lib/log.js";
+import { scheduleDigests } from "../src/insights/topics.js";
 import { withMaintenanceLock } from "../src/lib/maintenance.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -46,6 +47,27 @@ describe.skipIf(!DB)("locks (postgres)", () => {
     } finally {
       await one.end({ timeout: 1 });
     }
+  });
+
+  it("leaves a periodic task to an instance before 1.0.45 that holds its old lock (alias until 1.0.48)", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let taken!: () => void;
+    const ready = new Promise<void>((r) => (taken = r));
+    const old = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended('embed-assistant:old-lock', 0)), pg_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0))`;
+      taken();
+      await held;
+    });
+    await ready;
+    try {
+      expect(await withMaintenanceLock(sql, "old-lock", async () => 1)).toBeNull();
+      expect(await scheduleDigests(sql)).toBe(0);
+    } finally {
+      release();
+      await old;
+    }
+    expect(await withMaintenanceLock(sql, "old-lock", async () => 1)).toBe(1);
   });
 
   it("keeps headers re-encrypted by a rotation that ran during a source change", async () => {

@@ -1,8 +1,12 @@
-// Names on the wire: sites, their backends, MCP clients, monitoring and installed servers already use them,
-// and they are not updated with this server, so none of them may change (decision of 2026-12-07; the rename
-// m-ai-a -> m-ai-a keeps them, see scripts/rename/INVENTORY.md; the rename script never edits this file).
-// Every expected value is written out here on purpose: never derive it from the code under test.
-// The widget's names (page API, data-* attributes, CSS tokens, parts, storage keys) are in packages/widget/test/wireNames.test.ts.
+// Names on the wire: sites, their backends, MCP clients, monitoring and installed servers use them, and they are
+// not updated with this server. Since 1.0.45 they carry the new names (m-ai-a, short name ga); each old name
+// (embed-assistant, ea) that something outside may still send or read stays as an alias until 1.0.48 at the
+// earliest, and is tested here next to its new name (scripts/rename/INVENTORY.md, the alias table; the rename
+// script never edits this file). Every expected value is written out on purpose: never derive it from the code.
+// Aliases tested where they work, against Postgres: old keys, sessions and the sign-in cookie (sso.test.ts), both
+// locks (locks.test.ts), both notify channels (streaming.test.ts), the database name (startup.test.ts), old metric
+// names (api.test.ts), the old type declarations address (smoke.test.ts).
+// The widget's names (page API, data-* attributes, CSS tokens, classes, storage keys) are in packages/widget/test/wireNames.test.ts.
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,13 +14,13 @@ import { WebhookEventType } from "@m-ai-a/protocol";
 import { SignJWT } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { callAction, type ActionRow } from "../src/actions/actions.js";
-import { ADMIN_KEY_PREFIX, MCP_KEY_PREFIX, generateAdminKey } from "../src/auth/adminKey.js";
+import { ADMIN_KEY_PREFIX, MCP_KEY_PREFIX, generateAdminKey, hasKeyPrefix, isApiKey } from "../src/auth/adminKey.js";
 import { CONSOLE_SESSION_PREFIX } from "../src/auth/console.js";
 import { SessionSigner } from "../src/auth/session.js";
 import { loadConfig } from "../src/config.js";
-import { CRAWLER_AGENT, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
+import { CRAWLER_AGENT, OLD_CRAWLER_AGENT, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { extractPage } from "../src/knowledge/html.js";
-import type { SafeFetchOptions } from "../src/knowledge/safeFetch.js";
+import { DEFAULT_USER_AGENT, type SafeFetchOptions } from "../src/knowledge/safeFetch.js";
 import { deriveKey } from "../src/lib/crypto.js";
 import { metrics } from "../src/lib/metrics.js";
 import { maskSecrets } from "../src/lib/secrets.js";
@@ -49,18 +53,27 @@ describe("session tokens", () => {
     expect(payload).toMatchObject({ iss: "m-ai-a", aud: "m-ai-a:chat" });
   });
 
-  it("issued before the rename stay valid", async () => {
-    const key = new Uint8Array(32).fill(7);
+  /** A token as another issuer signed it: embed-assistant signed them before 1.0.45. */
+  const tokenOf = async (key: Uint8Array, iss: string, aud: string) => {
     const now = Math.floor(Date.now() / 1000);
-    const old = await new SignJWT({ tid: "ten_1", wid: "wgt_1", aid: "ast_1", knd: "anonymous", nam: null, acc: ["public"] })
+    return new SignJWT({ tid: "ten_1", wid: "wgt_1", aid: "ast_1", knd: "anonymous", nam: null, acc: ["public"] })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setSubject("anon_1")
-      .setIssuer("m-ai-a")
-      .setAudience("m-ai-a:chat")
+      .setIssuer(iss)
+      .setAudience(aud)
       .setIssuedAt(now)
       .setExpirationTime(now + 600)
       .sign(key);
-    await expect(new SessionSigner(key, 600).verify(old)).resolves.toMatchObject({ tenantId: "ten_1", widgetId: "wgt_1" });
+  };
+
+  it("issued before the rename (embed-assistant, embed-assistant:chat) stay valid until they expire (alias until 1.0.48)", async () => {
+    const key = new Uint8Array(32).fill(7);
+    const signer = new SessionSigner(key, 600);
+    await expect(signer.verify(await tokenOf(key, "m-ai-a", "m-ai-a:chat"))).resolves.toMatchObject({ tenantId: "ten_1", widgetId: "wgt_1" });
+    await expect(signer.verify(await tokenOf(key, "embed-assistant", "embed-assistant:chat"))).resolves.toMatchObject({ tenantId: "ten_1", widgetId: "wgt_1" });
+    // Only those two names.
+    await expect(signer.verify(await tokenOf(key, "someone-else", "m-ai-a:chat"))).rejects.toThrow();
+    await expect(signer.verify(await tokenOf(key, "m-ai-a", "someone-else:chat"))).rejects.toThrow();
   });
 });
 
@@ -84,7 +97,7 @@ describe("action calls", () => {
     updated_at: new Date(),
   };
 
-  it("are signed with GA-Signature over <t>.<METHOD>.<url>.<GA-User-Id>.<body> and carry the GA-User-* headers", async () => {
+  it("are signed with GA-Signature over <t>.<METHOD>.<url>.<GA-User-Id>.<body> and carry the GA-User-* headers, also under the old EA- names", async () => {
     const secret = "ga_whs_wire_names_test_secret";
     await callAction(action, { order: "A-42" }, {
       key: Buffer.alloc(32),
@@ -103,6 +116,10 @@ describe("action calls", () => {
     });
     const [, t, mac] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(h["ga-signature"] ?? "")!;
     expect(mac).toBe(createHmac("sha256", secret).update(`${t}.POST.${url}.user_7.${opts.body}`).digest("hex"));
+    // Sites built before 1.0.45 read the ea- headers: the same values under both names (alias until 1.0.48).
+    for (const name of ["user-id", "user-email", "user-name", "user-groups", "conversation-id", "signature"]) {
+      expect(h[`ea-${name}`], `ea-${name}`).toBe(h[`ga-${name}`]);
+    }
     expect(opts.userAgent).toBe("m-ai-a-action/1.0");
   });
 });
@@ -145,6 +162,12 @@ describe("keys and secrets", () => {
     expect(maskSecrets("echo ga_admin_abcdef123456 and ga_mcp_abcdef123456")).toBe("echo [hidden] and [hidden]");
   });
 
+  it("made before the rename (ea_admin_, ea_mcp_, ea_cs_) are still accepted and masked (alias until 1.0.48)", () => {
+    expect([isApiKey("ea_admin_abc"), isApiKey("ea_mcp_abc"), isApiKey("ga_mcp_abc"), isApiKey("xa_admin_abc")]).toEqual([true, true, true, false]);
+    expect([hasKeyPrefix("ea_cs_abc", CONSOLE_SESSION_PREFIX), hasKeyPrefix("ga_cs_abc", CONSOLE_SESSION_PREFIX), hasKeyPrefix("ea_admin_abc", CONSOLE_SESSION_PREFIX)]).toEqual([true, true, false]);
+    expect(maskSecrets("echo ea_admin_abcdef123456 and ea_mcp_abcdef123456")).toBe("echo [hidden] and [hidden]");
+  });
+
   it("derive the same keys from SECRET_KEY, so stored secrets stay readable", () => {
     // HKDF over SECRET_KEY with the salt "m-ai-a": this value was computed on 2026-12-07.
     expect(deriveKey(SECRET_KEY, "session").toString("hex")).toBe("dd7a4717e5216e98450e3f550c70af5ecbd7e214438c2c717dd83a92f57e452c");
@@ -156,6 +179,18 @@ describe("crawling", () => {
     expect(CRAWLER_AGENT).toBe("m-ai-a");
     expect(robotsAllows(parseRobots("User-agent: *\nAllow: /\n\nUser-agent: m-ai-a\nDisallow: /private"), "/private/a")).toBe(false);
     expect(extractPage('<html><head><meta name="m-ai-a" content="noindex"></head><body><p>x</p></body></html>', "https://www.example.com/").noindex).toBe(true);
+    expect(DEFAULT_USER_AGENT).toBe("m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)");
+  });
+
+  it("follows the rules sites wrote for embed-assistant (alias until 1.0.48)", () => {
+    expect(OLD_CRAWLER_AGENT).toBe("embed-assistant");
+    expect(robotsAllows(parseRobots("User-agent: *\nAllow: /\n\nUser-agent: embed-assistant\nDisallow: /private"), "/private/a")).toBe(false);
+    // Groups for either name are combined, and win over *.
+    const both = parseRobots("User-agent: *\nDisallow: /\n\nUser-agent: m-ai-a\nDisallow: /a\n\nUser-agent: embed-assistant\nDisallow: /b");
+    expect([robotsAllows(both, "/a"), robotsAllows(both, "/b"), robotsAllows(both, "/c")]).toEqual([false, false, true]);
+    expect(extractPage('<html><head><meta name="embed-assistant" content="noindex"></head><body><p>x</p></body></html>', "https://www.example.com/").noindex).toBe(true);
+    // The old name in the comment: firewall rules written for it still match.
+    expect(DEFAULT_USER_AGENT).toContain("embed-assistant-ingest");
   });
 });
 
@@ -205,21 +240,32 @@ const LITERALS: [file: string, literal: string, why: string][] = [
   ["apps/server/src/mcp/server.ts", 'realm="m-ai-a"', "MCP WWW-Authenticate realm"],
   ["apps/server/src/http/routes/admin.ts", "`ga_whs_${", "widget identity and webhook secret prefix"],
   ["apps/server/src/http/routes/auth.ts", 'STATE_COOKIE = "ga_oidc"', "sign-in state cookie"],
+  ["apps/server/src/http/routes/auth.ts", 'OLD_STATE_COOKIE = "ea_oidc"', "sign-in state cookie before 1.0.45 (alias)"],
   ["apps/server/src/runs/events.ts", 'CHANNEL = "ga_run_events"', "notify channel shared across versions"],
   ["apps/server/src/runs/events.ts", 'CONV_CHANNEL = "ga_conversation_events"', "notify channel shared across versions"],
+  ["apps/server/src/runs/events.ts", 'OLD_CHANNEL = "ea_run_events"', "notify channel of instances before 1.0.45 (alias)"],
+  ["apps/server/src/runs/events.ts", 'OLD_CONV_CHANNEL = "ea_conversation_events"', "notify channel of instances before 1.0.45 (alias)"],
   ["apps/server/src/insights/topics.ts", "'m-ai-a:digests'", "advisory lock shared across versions"],
+  ["apps/server/src/insights/topics.ts", "'embed-assistant:digests'", "advisory lock of instances before 1.0.45 (alias)"],
   ["apps/server/src/lib/maintenance.ts", "`m-ai-a:${task}`", "advisory lock shared across versions"],
+  ["apps/server/src/lib/maintenance.ts", "`embed-assistant:${task}`", "advisory lock of instances before 1.0.45 (alias)"],
   ["apps/server/src/http/routes/ops.ts", "ga_active_runs", "metric"],
   ["apps/server/src/http/routes/ops.ts", "ga_queued_runs", "metric"],
   ["apps/server/src/lib/log.ts", 'service: "m-ai-a"', "log service name"],
   ["apps/server/src/lib/telemetry.ts", 'getTracer("m-ai-a")', "tracer name"],
   ["apps/server/src/lib/telemetry.ts", 'OTEL_SERVICE_NAME || "m-ai-a"', "default service.name"],
   ["apps/server/src/runs/executor.ts", '"m_ai_a.run_id"', "span attribute"],
-  ["apps/server/src/knowledge/safeFetch.ts", '"m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a)"', "crawler user agent"],
+  ["apps/server/src/knowledge/safeFetch.ts", '"m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)"', "crawler user agent"],
   ["apps/server/src/auth/oidc.ts", '"m-ai-a-sso/1.0"', "SSO user agent"],
   ["apps/server/src/webhooks/webhooks.ts", '"m-ai-a-webhooks/1.0"', "webhook user agent"],
   ["apps/server/src/mcp/client.ts", "`m-ai-a-mcp/${", "MCP client user agent"],
   ["apps/server/src/http/app.ts", 'app.get("/widget/*"', "the loader's address, /widget/loader.js"],
+  ["apps/server/src/http/app.ts", 'rel === "embed-assistant.d.ts" ? "m-ai-a.d.ts"', "type declarations under the name before 1.0.45 (alias)"],
+  ["examples/php/m_ai_a.php", "function ga_widget(array $cfg, string $src, ?string $nonce = null): void", "PHP helper"],
+  ["examples/php/m_ai_a.php", "function ea_widget(array $cfg, string $src, ?string $nonce = null): void", "PHP helper under the name before 1.0.45 (alias)"],
+  ["examples/php/m_ai_a.php", "ga_widget($cfg, $src, $nonce);", "the old PHP helper calls the new one"],
+  ["apps/server/static/admin/lib/auth.js", 'key?.startsWith("ga_cs_") || key?.startsWith("ea_cs_")', "the console's sign-out ends a session made before 1.0.45 (alias)"],
+  ["apps/server/static/admin/theme.js", '"embed-assistant-admin-"', "console keys in the browser before 1.0.45, moved to m-ai-a-admin- (alias)"],
   ["apps/server/static/admin/lib/ui.js", '"m-ai-a-admin-key"', "console sign-in in the browser"],
   ["apps/server/static/admin/lib/ui.js", '"m-ai-a-admin-theme"', "console theme in the browser"],
   ["apps/server/static/admin/lib/i18n.js", '"m-ai-a-admin-lang"', "console language in the browser"],
