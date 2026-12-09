@@ -170,8 +170,9 @@ describe("MCP run tools (no database)", () => {
     const status = listed("status", "Order status.", { readOnlyHint: true });
     expect(runTools(row([status], [approval(status)]))[0]!.confirm).toBe(true);
     expect(runTools(row([status], [approval(status, { confirm: false })]))[0]!.confirm).toBe(false);
-    // The server's own switch still turns asking off for all of them.
+    // The server's own switch still turns asking off for all of them, and the list says so.
     expect(runTools(row([status], [approval(status)], { confirm: false }))[0]!.confirm).toBe(false);
+    expect(toolStatuses(row([status], [approval(status)], { confirm: false }))[0]!.current!.confirm).toBe(false);
   });
 
   it("still applies the allowed tools and the server switch", () => {
