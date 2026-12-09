@@ -391,7 +391,17 @@ export class SignIns {
       const due = account.second_factor_due_at;
       const postponable = due !== null && due.getTime() > Date.now();
       const pending = await this.createPending(tx, account.id, "setup", postponable);
-      return { next: "setup", pending, postponable, dueAt: postponable ? iso(due) : null };
+      // Reset by an owner or admin, and no factor added by the person since: the setup says why it is asked again.
+      // (Factors added in My account are recorded with the person as actor, not as target.)
+      const [r] = await tx<{ reset: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM audit_log r
+          WHERE r.tenant_id = ${account.tenant_id} AND r.target_id = ${account.id} AND r.action = 'users.second-factor-reset'
+            AND NOT EXISTS (
+              SELECT 1 FROM audit_log a
+              WHERE a.tenant_id = ${account.tenant_id} AND a.actor_id = ${account.id} AND a.action = 'auth.second-factor-added' AND a.at > r.at)
+        ) AS reset`;
+      return { next: "setup", pending, postponable, dueAt: postponable ? iso(due) : null, ...(r!.reset ? { afterReset: true } : {}) };
     }
     return this.openSession(tx, account, meta, null);
   }
@@ -409,7 +419,7 @@ export class SignIns {
    * The session at the end of a password sign-in, its `auth.login` entry in the same transaction, and a
    * fresh count for this address. `factor`: the second factor just checked (null: none needed or postponed).
    */
-  async openSession(tx: Tx, account: AccountRow, meta: RequestMeta, factor: SecondFactor | null, extra: { recoveryCodes?: string[] } = {}): Promise<SignInStep> {
+  async openSession(tx: Tx, account: AccountRow, meta: RequestMeta, factor: SecondFactor | null, extra: { recoveryCodes?: string[]; recoveryCodesLeft?: number } = {}): Promise<SignInStep> {
     const s = await createSession(tx, account.id, this.s.cfg.CONSOLE_SESSION_HOURS, { ip: meta.ip, userAgent: meta.userAgent }, "password", factor);
     await tx`UPDATE console_users SET last_login_at = now() WHERE id = ${account.id}`;
     await this.audit(tx, account, "auth.login", { method: "password", factor }, meta);

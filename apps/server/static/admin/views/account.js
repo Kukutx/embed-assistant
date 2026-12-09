@@ -3,7 +3,7 @@
 import { me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { route } from "../lib/nav.js";
-import { loadWebAuthn, passkeyCancelText, passkeyNameForm, passkeysAvailable, recoveryCodesPanel, signInErrorText, totpSetupPanel } from "../lib/signin.js";
+import { browserName, loadWebAuthn, passkeyCancelText, passkeyNameForm, passkeysAvailable, recoveryCodesPanel, signInErrorText, totpSetupPanel } from "../lib/signin.js";
 import { ApiError, announce, api, busySubmit, errorNotice, field, fmtDate, h, headRow, modal, notice, safely } from "../lib/ui.js";
 
 /** An error in words: the sign-in reasons first, then the console's usual texts. */
@@ -23,7 +23,7 @@ export async function account(main) {
   if (sec.password && sec.localPasswords) {
     main.append(passwordCard(), factorCard(sec));
   } else {
-    main.append(h("div", { class: "card" }, h("h2", { text: tx("Password and second factor") }), h("p", { text: tx("Your organization's sign-in service handles your password and second factor.") })));
+    main.append(h("div", { class: "card" }, h("h2", { text: tx("Password and two-step verification") }), h("p", { text: tx("Your organization's sign-in service handles your password and two-step verification.") })));
   }
   main.append(sessionsCard(sec));
 }
@@ -133,10 +133,10 @@ function factorCard(sec) {
   return h(
     "div",
     { class: "card" },
-    h("h2", { text: tx("Second factor") }),
+    h("h2", { text: tx("Two-step verification") }),
     missing
       ? notice(
-          sec.secondFactorDueAt ? tx("Owners and admins must use a second factor when they sign in with a password. Set one up by {0}.", fmtDate(sec.secondFactorDueAt)) : tx("Owners and admins must use a second factor when they sign in with a password."),
+          sec.secondFactorDueAt ? tx("Owners and admins must use two-step verification when they sign in with a password. Set it up by {0}.", fmtDate(sec.secondFactorDueAt)) : tx("Owners and admins must use two-step verification when they sign in with a password."),
           true,
         )
       : null,
@@ -238,28 +238,6 @@ function passkeysPart(sec, keepLast, showCodes) {
       ),
     ),
   );
-}
-
-/** "Chrome on Windows" from a browser's user agent; the whole text is kept for the tooltip. */
-function browserName(ua) {
-  if (!ua) return "—";
-  const browser = [
-    [/Edg\//, "Edge"],
-    [/OPR\/|Opera/, "Opera"],
-    [/Firefox\//, "Firefox"],
-    [/(Chrome|CriOS)\//, "Chrome"],
-    [/Safari\//, "Safari"],
-  ].find(([re]) => re.test(ua))?.[1];
-  const system = [
-    [/Android/, "Android"],
-    [/iPhone|iPad|iOS/, "iOS"],
-    [/Windows/, "Windows"],
-    [/Mac OS X|Macintosh/, "macOS"],
-    [/CrOS/, "ChromeOS"],
-    [/Linux/, "Linux"],
-  ].find(([re]) => re.test(ua))?.[1];
-  if (!browser) return ua.length > 40 ? `${ua.slice(0, 40)}…` : ua;
-  return system ? tx("{0} on {1}", browser, system) : browser;
 }
 
 function sessionsCard(sec) {
