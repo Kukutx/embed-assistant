@@ -124,6 +124,14 @@
       "examples": ["DEFAULT_DATABASES = [\"m_ai_a\", \"embed_assistant\"]", "Installs before 1.0.45 keep embed_assistant"],
       "ref": "alias 12, removed in 1.0.48 at the earliest",
       "why": "Installs before 1.0.45 keep their database embed_assistant (the compose default stays it, POSTGRES_DB=m_ai_a only in .env.example for new installs). When the configured database is missing but one of the default names exists on the same server, start-up says to point DATABASE_URL or POSTGRES_DB at it instead of creating an empty one."
+    },
+    {
+      "id": "alias-metrics",
+      "pattern": "read the ea_ names|\"\\$1ea_\"",
+      "files": ["apps/server/src/http/routes/ops.ts"],
+      "examples": ["\"$1ea_\""],
+      "ref": "alias 14, removed in 1.0.48 at the earliest",
+      "why": "Prometheus dashboards and alerts made before the rename query ea_runs_total, ea_active_runs and the other ea_ metrics: /metrics serves every metric under both names (one line, about 2 KB more per scrape) until operators switch."
     }
   ],
   "moves": [
