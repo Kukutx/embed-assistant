@@ -199,7 +199,7 @@ export function ensureVectorIndex(sql: Sql, dim: number | null | undefined, opts
       .then((done) => {
         if (done) indexedDims.add(dim);
       })
-      .catch((err: unknown) => opts.log?.warn({ dim, code: (err as { code?: unknown }).code, err: (err as Error).message }, "creating the vector index failed; will try again"))
+      .catch((err: unknown) => opts.log?.warn({ dim, code: (err as { code?: unknown } | null)?.code, err: (err as Error | null)?.message ?? String(err) }, "creating the vector index failed; will try again"))
       .finally(() => indexBuilds.delete(dim));
     indexBuilds.set(dim, build);
   }
