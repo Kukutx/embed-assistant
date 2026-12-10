@@ -197,6 +197,14 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
     // Another conversation of the same visitor is asked too: the widget sends the acknowledgement it keeps.
     const other = await newConversation(token);
     expect((await json(ask(token, other), 428)).error.code).toBe("privacy_ack_required");
+
+    // A data access request shows when, and which version of the notice, the person acknowledged in each conversation.
+    const [owner] = await sql<{ subject_id: string }[]>`SELECT subject_id FROM conversations WHERE id = ${conv}`;
+    const res = await req("GET", `/v1/admin/conversations/export?subjectId=${encodeURIComponent(owner!.subject_id)}`, { admin: true });
+    expect(res.status).toBe(200);
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.find((l) => l.id === conv)).toMatchObject({ privacyAcknowledgedAt: ok.acknowledgedAt, privacyAckVersion: cfg.privacyAck.version });
+    expect(lines.find((l) => l.id === other)).toMatchObject({ privacyAcknowledgedAt: null, privacyAckVersion: null });
   });
 
   it("asks again when the text or the notice address changes, in the visitor's language with every link", async () => {

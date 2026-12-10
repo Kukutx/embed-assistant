@@ -7,6 +7,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **Two deletes of one verified answer at the same moment no longer fail with a database error.** Deleting a verified answer from its list while the same answer was deleted from the source's documents list (or through the API by its document) could stop one of the two with a database error (a deadlock), and that person saw the delete fail. The delete from the documents list now waits for the other, then finds the answer already gone.
+- **The export for a data access request shows the person's acknowledgement of the privacy notice.** The export of one visitor's or user's conversations (`GET /v1/admin/conversations/export?subjectId=…`) and the console's 30-day export left out when the person acknowledged the widget's privacy notice in each conversation, and which version of the notice it was. Each conversation in the export now has `privacyAcknowledgedAt` and `privacyAckVersion` (both `null` when there was none).
 
 ## 1.0.45
 

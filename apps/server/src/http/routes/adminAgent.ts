@@ -457,7 +457,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, {
       method: "get", path: "/v1/admin/conversations/export", tag: A, summary: "Export conversations (NDJSON)",
       description:
-        "One JSON object per line: the conversation with all its messages. Covers conversations updated in the last `days` days, " +
+        "One JSON object per line: the conversation with all its messages, and when and which version of the widget's privacy notice " +
+        "the visitor acknowledged in it (`privacyAcknowledgedAt`, `privacyAckVersion`; null when not). Covers conversations updated in the last `days` days, " +
         "or, with `subjectId` (e.g. `user:123`), every conversation of that visitor or user, to answer a data access request.",
       auth: "admin", query: ExportQuery, response: { status: 200, description: "application/x-ndjson", contentType: "application/x-ndjson" },
     },
@@ -468,8 +469,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           try {
-            const cursor = sql<{ id: string; widget_id: string; assistant_id: string; subject_id: string; subject_kind: string; title: string | null; handoff_at: Date | null; created_at: Date; updated_at: Date }[]>`
-              SELECT id, widget_id, assistant_id, subject_id, subject_kind, title, handoff_at, created_at, updated_at
+            const cursor = sql<{ id: string; widget_id: string; assistant_id: string; subject_id: string; subject_kind: string; title: string | null; handoff_at: Date | null; privacy_ack_at: Date | null; privacy_ack_version: string | null; created_at: Date; updated_at: Date }[]>`
+              SELECT id, widget_id, assistant_id, subject_id, subject_kind, title, handoff_at, privacy_ack_at, privacy_ack_version, created_at, updated_at
               FROM conversations WHERE tenant_id = ${tenantId}
                 ${query.subjectId ? sql`AND subject_id = ${query.subjectId}` : sql`AND updated_at >= ${since}`}
               ORDER BY updated_at DESC`.cursor(50);
@@ -489,7 +490,12 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
                 byConv.set(m.conversation_id, list);
               }
               for (const b of batch) {
-                const line = { id: b.id, widgetId: b.widget_id, assistantId: b.assistant_id, subjectId: b.subject_id, subjectKind: b.subject_kind, title: b.title, handoffRequestedAt: isoOrNull(b.handoff_at), createdAt: iso(b.created_at), updatedAt: iso(b.updated_at), messages: byConv.get(b.id) ?? [] };
+                // The acknowledgement of the widget's privacy notice: when, and which version of the notice (null: none).
+                const line = {
+                  id: b.id, widgetId: b.widget_id, assistantId: b.assistant_id, subjectId: b.subject_id, subjectKind: b.subject_kind, title: b.title,
+                  handoffRequestedAt: isoOrNull(b.handoff_at), privacyAcknowledgedAt: isoOrNull(b.privacy_ack_at), privacyAckVersion: b.privacy_ack_version,
+                  createdAt: iso(b.created_at), updatedAt: iso(b.updated_at), messages: byConv.get(b.id) ?? [],
+                };
                 controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
               }
             }

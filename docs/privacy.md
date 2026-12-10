@@ -236,7 +236,7 @@ from the database stays in backups until those expire.
 
 | Request | How |
 | --- | --- |
-| Access or portability (Art. 15, 20) | `GET /v1/admin/conversations/export?subjectId=user:123` returns every conversation of that subject as NDJSON; `GET /v1/admin/subjects/{subjectId}/memories` returns what assistants remember. Signed-in users can see their memory in the widget |
+| Access or portability (Art. 15, 20) | `GET /v1/admin/conversations/export?subjectId=user:123` returns every conversation of that subject as NDJSON, with when and which version of the widget's privacy notice they acknowledged in it (`privacyAcknowledgedAt`, `privacyAckVersion`); `GET /v1/admin/subjects/{subjectId}/memories` returns what assistants remember. Signed-in users can see their memory in the widget |
 | Erasure (Art. 17) | `DELETE /v1/admin/subjects/{subjectId}` deletes all their conversations (with messages, attachments and events) and memories. Visitors can delete a conversation themselves in the widget, and users can erase their memory |
 | Rectification (Art. 16) | Users correct a remembered fact by telling the assistant, or delete it; conversation history is a record and is not edited |
 | Objection or restriction | Delete the subject's data, or stop sending their identity token so they chat anonymously |
