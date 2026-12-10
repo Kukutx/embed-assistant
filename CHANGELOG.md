@@ -7,6 +7,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **`pnpm rotate-secrets` reads the checkout's `.env`**, as `pnpm migrate`, `pnpm seed` and `pnpm console-access` do. In a source checkout it stopped with "Invalid configuration" unless `DATABASE_URL` and `SECRET_KEY` were set in the shell. Installed servers run `node dist/cli/rotateSecrets.js` and are not affected.
+- **The manuals and docs describe the sign-in and the pause of 1.0.45.** They still said that personal accounts need single sign-on and that everyone else signs in with the admin key, told admins to send a set-password link after inviting someone (which ended the link the invitation had just sent) and to have the chat's code removed to stop it for a while. They now describe e-mail and password first with the key under "Other ways to sign in", **Pause** and **Resume**, the console's "Two-step verification" and "Reset verification", and that an MCP server's tools wait for an owner's or admin's approval.
 
 ## 1.0.45
 
