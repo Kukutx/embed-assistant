@@ -288,7 +288,10 @@ class App {
   /** How the conversation reaches the panel. */
   private chatView(): ChatView {
     return {
-      added: (vm) => this.list.add(vm),
+      added: (vm) => {
+        this.list.add(vm);
+        this.syncPausedText();
+      },
       removed: (vm) => this.list.remove(vm),
       changed: (vm) => this.list.update(vm),
       showChat: () => this.renderChat(),
@@ -1129,6 +1132,26 @@ class App {
   }
 
   /**
+   * The paused text in the input's place: while a request for a person waits, that it stays in the queue and a person
+   * can still reply here (the usual text says to try again later), unless the notice just above says so (a hand-back's).
+   */
+  private pausedText(): string {
+    const { t } = this.env;
+    const { human, messages } = this.chat;
+    const last = messages.at(-1);
+    const told = last?.role === "notice" && last.content === t.handoffReleasedPaused;
+    return human.pending && human.mode !== "human" && !told ? t.handoffReleasedPaused : t.paused;
+  }
+
+  /** The paused text kept true as messages are added (a notice that the request ended or stays); not read out again. */
+  private syncPausedText() {
+    if (this.nav.view !== "paused") return;
+    const p = this.body.querySelector(":scope > .ga-paused-under #ga-paused-text");
+    const text = this.pausedText();
+    if (p && p.textContent !== text) p.textContent = text;
+  }
+
+  /**
    * Instead of the chat while the widget is paused; `quiet`: something else already tells (the opening of the panel, a
    * hand-back's notice). A conversation stays readable: the paused text, notice and links take the input's place,
    * under it.
@@ -1142,9 +1165,10 @@ class App {
     // The screen says why: an error banner about it would repeat it.
     this.clearBanner();
     let under: HTMLElement | null = null;
+    const said = this.chat.messages.length ? this.pausedText() : this.env.t.paused;
     if (this.chat.messages.length) {
       this.list.render();
-      under = b.appendChild(pausedScreen(this.env, true, true));
+      under = b.appendChild(pausedScreen(this.env, true, true, said));
     } else b.replaceChildren(pausedScreen(this.env));
     this.chrome();
     // From the top, or with the start of what replaces the input in view (the browser stops at the end).
@@ -1154,7 +1178,7 @@ class App {
     const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
     if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
       b.querySelector<HTMLElement>("#ga-paused-text")?.focus({ preventScroll: true });
-    if (!quiet && was !== "paused" && this.opened) this.announce(this.env.t.paused);
+    if (!quiet && was !== "paused" && this.opened) this.announce(said);
   }
 
   private showHome() {

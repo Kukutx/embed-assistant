@@ -1657,6 +1657,8 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(under.className).toBe("ga-paused-under");
     expect(under.previousElementSibling!.textContent).toBe(IT.handoffReleasedPaused);
     expect(w.$$(".ga-system").filter((n) => n.textContent === IT.handoffReleasedPaused)).toHaveLength(1);
+    // The notice says the request stays in the queue: the paused text under it does not say it again.
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
     await tick();
     expect(w.$(".ga-sr[aria-live=polite]")!.textContent).toBe(IT.handoffReleasedPaused);
     expect(said).toContain(IT.handoffReleasedPaused);
@@ -1669,6 +1671,43 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.agentJoined.replace("{name}", "Luca")));
+  });
+
+  it("a request waiting when a question is refused by a pause: the paused text says it stays in the queue, read out once (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    const w = mount(undefined, {}, (path, method, body, init) =>
+      path.endsWith("/runs") && method === "POST"
+        ? json({ error: { code: "widget_paused", message: "paused" } }, 403)
+        : path === "/v1/conversations/conv_1"
+          ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null })
+          : route(path, method, body, init),
+    );
+    w.handle.open();
+    await until(() => w.$(".ga-msg-user") && follows.length === 1);
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    const said: string[] = [];
+    new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+    // The settings still say running: the question is refused.
+    w.handle.ask("Quanto devo aspettare?");
+    await until(() => w.$("#ga-paused-text"));
+    // In the input's place: the request waits and a person can still reply here (not "try again later").
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    // Closed and opened again: the same text, not read out again.
+    w.handle.close();
+    w.handle.open();
+    await until(() => w.$("#ga-paused-text"));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(said.filter((s) => s === IT.handoffReleasedPaused)).toHaveLength(1);
+    expect(said).not.toContain(IT.paused);
+    // The request closed meanwhile: nothing waits any more, the usual paused text.
+    follows[0]!.push(
+      frame(10, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "resolved", mode: "assistant", agentName: null } }),
+    );
+    await until(() => w.$("#ga-paused-text")!.textContent === IT.paused);
   });
 
   it("a request waiting while paused, handed back once the pause is over: the chat and its input come back (1.0.46)", async () => {
@@ -2952,6 +2991,8 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     expect(w.$(".ga-footer")!.hidden).toBe(true);
     expect(w.$(".ga-banner")).toBeNull();
     expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
+    // The request is still pending: the paused text says it stays in the queue and a person can still reply here.
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
     expect(w.sent.some((r) => r.path === "/v1/conversations/conv_1/events")).toBe(true);
     w.handle.ask("Ci siete?");
     await tick(100);
