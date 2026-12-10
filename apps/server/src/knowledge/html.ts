@@ -38,8 +38,11 @@ const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClose
 
 /** Readable text (markdown-ish, keeps headings, lists and the address of links) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
+  // Tag names match in any case, as in a browser (`</p>` closes `<P>`). That makes parsing several times slower,
+  // so only on a page that writes some in capitals.
+  const options = /<\/?[A-Z]/.test(html) ? { ...BROWSER_LIKE, lowerCaseTagName: true } : BROWSER_LIKE;
   try {
-    return readPage(parse(html, BROWSER_LIKE), html, baseUrl);
+    return readPage(parse(html, options), html, baseUrl);
   } catch (err) {
     // Thousands of elements each left open (a legacy page's <font> on every line) nest that deep in a browser-like
     // tree, deeper than the reader's walk can go: such a page is read as the parser lays it out by default.

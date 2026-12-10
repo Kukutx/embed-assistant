@@ -93,6 +93,17 @@ describe("page reader", () => {
     expect(extractPage(`${page("<h1>Titolo</h1><p>Testo</p>")}<p>Fuori</p>`, `${site}/p`).text).not.toContain("Fuori");
   });
 
+  it("matches tag names in any case: </p> closes <P>", () => {
+    // Else </p> is skipped and </div> closes the <div> around <main>, <main> with it.
+    const { text } = extractPage(
+      `<div class="wrap"><main><H1>Titolo</H1><DIV><P>Primo paragrafo</p></div><Section><p>Secondo paragrafo</P></section></main></div><p>Fuori</p>`,
+      `${site}/p`,
+    );
+    expect(text).toContain("Primo paragrafo");
+    expect(text).toContain("Secondo paragrafo");
+    expect(text).not.toContain("Fuori");
+  });
+
   it("reads a page whose thousands of unclosed elements nest too deep, as the parser lays it out flat", () => {
     const lines = Array.from({ length: 5000 }, (_, i) => `<font face="Arial">riga ${i}<br>`).join("");
     const { text } = extractPage(`<html><body><main><h1>Albo</h1>${lines}</main></body></html>`, `${site}/albo`);
