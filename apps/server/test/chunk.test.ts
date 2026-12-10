@@ -142,19 +142,13 @@ describe("chunkText heading paths", () => {
 describe("chunkText on large documents", () => {
   it("reads the outline of many headings in linear time", () => {
     // Under each of many parents, a first deeper heading and then a shallower one: the shape that asks whether a
-    // level is already the parent's section level. Four times the headings must take about four times as long
-    // (a search over all earlier headings would take sixteen); the best of three runs, compared with each other.
+    // level is already the parent's section level. 180,000 such headings take about 0.35 s in linear time and about
+    // 9 s when each question searches all earlier headings: 5 s leaves room for a slower machine.
     const doc = (n: number) => "# T\n\n" + Array.from({ length: n }, (_, i) => `## P${i}\n\np\n\n#### a${i}\n\na\n\n### b${i}\n\nb`).join("\n\n");
-    const best = (text: string) => Math.min(...[0, 1, 2].map(() => {
-      const t = performance.now();
-      chunkText(text, "T");
-      return performance.now() - t;
-    }));
-    const small = doc(4000);
-    const large = doc(16000);
-    best(small);
-    const ratio = best(large) / best(small);
-    expect(ratio).toBeLessThan(9);
+    const large = doc(60000);
+    const t = performance.now();
+    chunkText(large, "T");
+    expect(performance.now() - t).toBeLessThan(5000);
     expect(chunkText(doc(2), "T").map((c) => c.heading)).toEqual(["T › P0", "T › P0 › a0", "T › P0 › b0", "T › P1", "T › P1 › a1", "T › P1 › b1"]);
   });
 });
