@@ -62,7 +62,7 @@ class Stalling implements ChatModel {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    yield { type: "text", text: "The registry office opens on Tuesday [1]" };
+    yield { type: "text", text: "The registry office opens on Tuesday [1, 2] for ages [18, 65]" };
     await new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
   }
 }
@@ -222,6 +222,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     }
     const [stored] = await sql<{ content: string; status: string; citations: unknown[] }[]>`
       SELECT content, status, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
-    expect(stored).toMatchObject({ content: "The registry office opens on Tuesday", status: "cancelled", citations: [] });
+    // Its numbers go, loose ones included; brackets that name no source stay.
+    expect(stored).toMatchObject({ content: "The registry office opens on Tuesday for ages [18, 65]", status: "cancelled", citations: [] });
   }, 150_000);
 });

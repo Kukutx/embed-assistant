@@ -419,8 +419,12 @@ describe("prompt", () => {
     expect(citedAnswer("Online [1-3].", two).text).toBe("Online [1-3].");
     // Links, code and addresses stay as written.
     expect(normalizeCitationMarks("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]", new Set([1, 2]))).toBe("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]");
-    // An answer that cites nothing keeps no marker, loose ones included.
-    expect(citedAnswer("Sì [1, 2], vedi [ 2 ].", two, false)).toEqual({ text: "Sì, vedi.", citations: [] });
+    // Brackets that may hold other numbers stay as written: none of them a source (years of age), a decimal, a leading zero.
+    const other = "Età [18, 65] anni; aliquota [0,76] per mille; codice [01, 2]; tra [01-02].";
+    expect(citedAnswer(other, two)).toEqual({ text: other, citations: [] });
+    expect(citedAnswer(`${other} Online [1, 7].`, two).text).toBe(`${other} Online [1].`);
+    // An answer that cites nothing keeps no marker, loose ones included, and keeps the other brackets.
+    expect(citedAnswer("Sì [1, 2], vedi [ 2 ], età [18, 65].", two, false)).toEqual({ text: "Sì, vedi, età [18, 65].", citations: [] });
   });
   it("reads and removes source numbers in linear time, whatever the model writes", () => {
     const N = 32_000;

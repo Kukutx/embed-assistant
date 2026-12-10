@@ -460,6 +460,8 @@ export class RunExecutor {
     /** The answer is stored as complete. */
     let answered = false;
     let text = "";
+    /** The passages the answer is given, once found (the same array as `sources` below). */
+    let passages: SourcePassage[] = [];
     let deploymentId: string | null = null;
     /** The deployment that answered is the built-in extractive mode (as the router reports it: also its stand-in). */
     let builtin = false;
@@ -579,6 +581,7 @@ export class RunExecutor {
           }),
         );
       const sources: SourcePassage[] = a.source_ids.length && !termHit ? await retrieveFor(query) : [];
+      passages = sources;
       const blocked: GuardrailVerdict | null = await guard;
       if (blocked) {
         sources.length = 0;
@@ -940,7 +943,7 @@ export class RunExecutor {
             this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : err);
             // A complete answer stays as it is (the run ended while adding suggestions).
             // Stored without citations, so without their markers too.
-            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, citedAnswer(text, [], false).text, [], cancelled ? "cancelled" : "failed");
+            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, citedAnswer(text, passages, false).text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
             if (cancelled) await bus.appendNext(job.runId, "run.cancelled", paused ? { reason: "widget_paused", message: t.paused } : {});
