@@ -1,7 +1,8 @@
 /**
  * Citation numbers across turns, against Postgres (TEST_DATABASE_URL; the schema is dropped and
  * recreated): an earlier answer's markers name the passages of its own search, so the model never
- * sees them in the history, where it could copy one that now names another passage.
+ * sees them in the history, where it could copy one that now names another passage. An answer is
+ * stored and sent without markers that name none of its citations.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -36,6 +37,36 @@ class Repeater implements ChatModel {
   }
 }
 
+/** Answers with a known marker and numbers no passage has. */
+class Inventing implements ChatModel {
+  readonly id = "inventing";
+  readonly provider = "test";
+  readonly model = "inventing";
+  available() {
+    return true;
+  }
+  async *stream(): AsyncIterable<ChatChunk> {
+    yield { type: "text", text: INVENTED };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+const INVENTED = "The registry office opens on Tuesday at 8 [1]. The tax office opens at 10 [1][7] ([9]).";
+const KNOWN_ONLY = "The registry office opens on Tuesday at 8 [1]. The tax office opens at 10 [1].";
+
+/** Writes a numbered sentence, then waits until the run is stopped. */
+class Stalling implements ChatModel {
+  readonly id = "stalling";
+  readonly provider = "test";
+  readonly model = "stalling";
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    yield { type: "text", text: "The registry office opens on Tuesday [1, 2] for ages [18, 65]" };
+    await new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
+  }
+}
+
 describe.skipIf(!DB)("citations across turns (postgres)", () => {
   let sql: Sql;
   let s: Services;
@@ -44,6 +75,9 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
   let adminKey: string;
   let assistantId: string;
   let widgetId: string;
+  let inventingWidget: string;
+  let stallingWidget: string;
+  let inventingAssistant: string;
   const model = new Repeater();
   const EARLIER = "The office opens on Monday at 9 [2].";
 
@@ -72,6 +106,8 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(model, ["repeater"]);
+    models.register(new Inventing(), ["inventing"]);
+    models.register(new Stalling(), ["stalling"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
     app = createApp(s);
@@ -85,7 +121,30 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const a = await admin("POST", "/assistants", { name: "Offices", modelAlias: "repeater", sourceIds: [src.id], followUps: false, queryRewrite: false }, 201);
     assistantId = a.id;
     widgetId = (await admin("POST", "/widgets", { assistantId, name: "Offices", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    const own = { sourceIds: [src.id], followUps: false, queryRewrite: false, agenticSearch: false };
+    inventingAssistant = (await admin("POST", "/assistants", { name: "Inventing", modelAlias: "inventing", ...own }, 201)).id;
+    inventingWidget = (await admin("POST", "/widgets", { assistantId: inventingAssistant, name: "Inventing", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    const stalling = (await admin("POST", "/assistants", { name: "Stalling", modelAlias: "stalling", ...own }, 201)).id;
+    stallingWidget = (await admin("POST", "/widgets", { assistantId: stalling, name: "Stalling", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    await admin("POST", "/webhooks", { url: "https://hooks.example/answers", events: ["message.completed"] }, 201);
   });
+
+  /** A new conversation of the widget, as a visitor. */
+  const visitor = async (widget: string) => {
+    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId: widget, anonymousId: `citations-${widget}-abcdefghijklmnop` } }), 201)).token as string;
+    const conv = (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
+    return { token, conv };
+  };
+  const ask = async (v: { token: string; conv: string }, content: string) =>
+    (await json(req("POST", `/v1/conversations/${v.conv}/runs`, { token: v.token, body: { content } }), 202)).run.id as string;
+  /** Up to a minute: a loaded machine can be slow. */
+  const ended = async (run: string) => {
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+      const [r] = await sql<{ finished: boolean }[]>`SELECT finished_at IS NOT NULL AS finished FROM runs WHERE id = ${run}`;
+      if (r?.finished) return;
+    }
+    throw new Error(`run ${run} did not end`);
+  };
 
   afterAll(async () => {
     if (!sql) return;
@@ -122,4 +181,48 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     expect(done?.message.content).toBe("The office opens on Monday at 9.");
     expect(done?.message.citations).toEqual([]);
   });
+
+  it("stores and sends an answer without markers that name no citation", async () => {
+    const v = await visitor(inventingWidget);
+    const run = await ask(v, "When does the office open on Tuesday?");
+    await ended(run);
+    const [done] = await sql<{ data: { message: { content: string; citations: { index: number }[] } } }[]>`
+      SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.completed'`;
+    // The streamed text had them: the widget replaces it with this one.
+    const streamed = await sql<{ data: { text: string } }[]>`SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.delta' ORDER BY seq`;
+    expect(streamed.map((e) => e.data.text).join("")).toBe(INVENTED);
+    expect(done!.data.message.content).toBe(KNOWN_ONLY);
+    expect(done!.data.message.citations.map((c) => c.index)).toEqual([1]);
+    const [stored] = await sql<{ content: string }[]>`SELECT content FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
+    expect(stored!.content).toBe(KNOWN_ONLY);
+    const [hook] = await sql<{ body: string }[]>`
+      SELECT payload->>'body' AS body FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'message.completed'
+        AND payload->>'body' LIKE ${`%${run}%`}`;
+    expect(JSON.parse(hook!.body).data.answer.content).toBe(KNOWN_ONLY);
+  }, 90_000);
+
+  it("returns a preview's answer without markers that name no citation", async () => {
+    const r = await admin("POST", "/assistants/preview", { assistantId: inventingAssistant, question: "When does the office open on Tuesday?" }, 200);
+    expect(r.answer).toBe(KNOWN_ONLY);
+    expect(r.citations.map((c: { index: number }) => c.index)).toEqual([1]);
+  });
+
+  it("stores a stopped answer without its markers, as it keeps no citation", async () => {
+    const v = await visitor(stallingWidget);
+    const run = await ask(v, "When does the office open on Tuesday?");
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+      const [d] = await sql`SELECT 1 FROM run_events WHERE run_id = ${run} AND type = 'message.delta'`;
+      if (d) break;
+    }
+    await json(req("POST", `/v1/runs/${run}/cancel`, { token: v.token }), 202);
+    // The run ends before its message is stored; run.cancelled is written after both.
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+      const [c] = await sql`SELECT 1 FROM run_events WHERE run_id = ${run} AND type = 'run.cancelled'`;
+      if (c) break;
+    }
+    const [stored] = await sql<{ content: string; status: string; citations: unknown[] }[]>`
+      SELECT content, status, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
+    // Its numbers go, loose ones included; brackets that name no source stay.
+    expect(stored).toMatchObject({ content: "The registry office opens on Tuesday for ages [18, 65]", status: "cancelled", citations: [] });
+  }, 150_000);
 });
