@@ -234,6 +234,14 @@ describe("page reader", () => {
     expect(chunks[0]!.content).not.toContain("Scuola");
   });
 
+  it("names a block link by its text only when that is short", () => {
+    const long = "Testo lungo ".repeat(10).trim();
+    const { text } = extractPage(`<main><h1>T</h1><a href="/a"><div><p>Modulistica</p></div></a><a href="/b"><div><p>${long}</p></div></a></main>`, `${site}/p`);
+    expect(text).toContain(`[Modulistica](${site}/a)`);
+    expect(text).toContain(long);
+    expect(text).not.toContain(`](${site}/b)`);
+  });
+
   it("resolves links against <base href>", () => {
     const { text } = extractPage(`<html><head><base href="/sezione/"></head><body><main><p><a href="modulo.pdf">Modulo</a></p></main></body></html>`, `${site}/pagina`);
     expect(text).toBe(`[Modulo](${site}/sezione/modulo.pdf)`);
@@ -368,6 +376,8 @@ describe("page reader", () => {
     );
     expect(page.title).toBe("Attività &amp; Co");
     expect(page.text).toBe(`# Attività &amp; Co\n\nCittà dell’Ente «sicura» © 2026 € 10 … èè\n\n## Più servizi\n\n[Università](${site}/x) &lt;tag&gt; &unknown;`);
+    // A meta tag's content too.
+    expect(extractPage(`<html><head><meta property="og:title" content="Tari &amp;amp; Tasi"></head><body><main><p>x</p></main></body></html>`, `${site}/t`).title).toBe("Tari &amp; Tasi");
   });
 
 });
