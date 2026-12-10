@@ -301,7 +301,8 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     expect((await call(adm, "PATCH", `/users/${id("adm@acme.test")}`, { role: "owner" })).status).toBe(400);
     expect((await call(adm, "PATCH", `/users/${id("ann@acme.test")}`, { disabled: true })).body.disabled).toBe(true);
     expect((await call(analyst, "GET", "/me")).status).toBe(401);
-    expect((await signIn({ sub: "a1", email: "ann@acme.test", email_verified: true })).error).toMatch(/disabled/);
+    // Single sign-on says so after the identity provider, as before 1.0.46 (no code, so no session).
+    expect(await signIn({ sub: "a1", email: "ann@acme.test", email_verified: true })).toEqual({ error: "your account is disabled" });
     expect((await call(adm, "DELETE", `/users/${id("new@acme.test")}`)).status).toBe(204);
 
     const out = await call(adm, "POST", "/logout");

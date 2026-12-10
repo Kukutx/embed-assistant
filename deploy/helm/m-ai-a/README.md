@@ -33,4 +33,4 @@ Ten minutes after they start, 1.0.45 pods move the stored secrets (model connect
    kubectl scale deploy/<name> --replicas=<autoscaling.minReplicas>
    ```
 
-The order matters: a 1.0.45 pod still running would move the secrets forward again. An earlier version started without step 2 answers, but cannot use those secrets: its log and the console's *Needs attention* list them, and nothing is lost. Do not rotate or re-enter these secrets on the earlier version: it says the widget's identity secret must be rotated, and rotating it breaks every site backend that signs user tokens with it. Do steps 1 and 2, then start its pods again.
+The order matters: a 1.0.45 pod still running would move the secrets forward again. An earlier version started without step 2 answers, but cannot use those secrets: its log and the console's *Overview → Health and forecast* list them, and nothing is lost. Do not rotate or re-enter these secrets on the earlier version: it says the widget's identity secret must be rotated, and rotating it breaks every site backend that signs user tokens with it. Do steps 1 and 2, then start its pods again.

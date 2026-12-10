@@ -2028,7 +2028,7 @@
 "This cannot be done": "Non è possibile",
 "Unlock lets them try again at once.": "«Sblocca» per riprovare subito.",
 "An Owner sends the set-password link.": "Il link per impostare la password lo invia un proprietario.",
-"Disable {0}? They are signed out and cannot sign in until someone enables them again.": "Disattivare {0}? La persona esce dalla console e non può accedere finché qualcuno non la riattiva.",
+"Disable {0}? They are signed out and cannot sign in until someone enables them again. They get no notice: tell them yourself.": "Disattivare {0}? La persona esce dalla console e non può accedere finché qualcuno non la riattiva. Non riceve alcun avviso: diglielo tu.",
 "This sign-in has ended: two-step verification was set up meanwhile (in another tab, say). Sign in again and use it.": "Questo accesso è terminato: nel frattempo è stata attivata la verifica in due passaggi (per esempio in un'altra scheda). Accedi di nuovo e usala.",
 "Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one.": "Nel frattempo la password è stata cambiata (in un'altra scheda o con un link): accedi di nuovo con quella nuova.",
 "Your session has ended: sign in again, then add the passkey.": "La sessione è terminata: accedi di nuovo, poi aggiungi la passkey.",
@@ -2242,5 +2242,6 @@
 "list to accept": "elenco da accettare",
 "Source read only in part: {0}. Knowledge says why and what to do.": "Fonte letta solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
 "Sources read only in part: {0}. Knowledge says why and what to do.": "Fonti lette solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
-"Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "Elenchi molto più corti attendono di essere accettati: {0}. Accetta ciascuno in Base di conoscenza solo se la sua fonte ora elenca davvero meno."
+"Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "Elenchi molto più corti attendono di essere accettati: {0}. Accetta ciascuno in Base di conoscenza solo se la sua fonte ora elenca davvero meno.",
+"Your access has been deactivated: ask an owner or administrator.": "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore."
 }

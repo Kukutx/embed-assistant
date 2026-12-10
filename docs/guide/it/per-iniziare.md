@@ -50,14 +50,16 @@ Ogni persona che usa la console ha un ruolo e vede solo le pagine che quel ruolo
 
 Le pagine **Utenti e accesso**, **Registro delle attività** e **Impostazioni** sono riservate a **Proprietario** e **Amministratore**.
 
-Per avere account personali serve il **single sign-on** con il sistema di autenticazione della tua organizzazione (vedi la [guida per gli amministratori](guida-amministratori.md#utenti-e-accesso)). Senza single sign-on la console accetta solo le **chiavi di amministrazione**: codici lunghi che iniziano con `ga_admin_` e hanno tutti i permessi. Usale solo per l'installazione e per le emergenze, e non condividerle.
+Ognuno accede con un account personale: con e-mail e password (proprietari e amministratori usano anche la verifica in due passaggi, con un'app di autenticazione o una passkey), oppure con il **single sign-on** del sistema di autenticazione della tua organizzazione, quando è configurato (vedi la [guida per gli amministratori](guida-amministratori.md#utenti-e-accesso)). Le **chiavi di amministrazione** sono codici lunghi che iniziano con `ga_admin_` (`ea_admin_` per le chiavi create prima della versione 1.0.45) e hanno tutti i permessi: usale solo per il primo accesso dopo l'installazione, per gli script e per le emergenze, e non condividerle.
 
 ## Accesso alla console
 
 1. Apri nel browser l'indirizzo della console, ad esempio `https://assistente.example.com/admin/` (l'indirizzo esatto te lo comunica l'assistenza tecnica).
-2. Se la tua organizzazione usa il single sign-on, premi **Accedi con single sign-on** ed entra con il tuo solito account di lavoro.
-3. Altrimenti incolla la chiave nel campo **Chiave di amministrazione** e premi **Accedi con la chiave**. La chiave resta salvata solo in quella scheda del browser: chiudendo la scheda esci dalla console.
-4. Per cambiare la lingua della console o passare dal tema chiaro a quello scuro, apri il menu con il tuo nome in basso a sinistra: **Lingua**, **Tema**. Nello stesso menu trovi **Esci**. Finché non ne scegli una, la console usa la lingua del browser se la conosce (italiano, inglese o cinese), altrimenti quella dell'installazione, altrimenti l'inglese.
+2. Scrivi **E-mail** e **Password** e premi **Accedi**. Se usi la verifica in due passaggi (proprietari e amministratori devono usarla; gli altri possono attivarla in **Il mio account**), inserisci il **Codice dell'app di autenticazione**, oppure premi **Usa una passkey**; se hai perso il telefono, **Usa un codice di recupero**. La prima volta usa il link per impostare la password che hai ricevuto via e-mail o dall'amministratore.
+3. Se la tua organizzazione usa il single sign-on, premi **Accedi con single sign-on** ed entra con il tuo solito account di lavoro.
+4. La chiave di amministrazione si inserisce da **Altri modi per accedere** → **Chiave di amministrazione** → **Accedi con la chiave**. In una nuova installazione, finché nessun account ha una password e non c'è il single sign-on, la pagina mostra subito la chiave: accedi con quella, poi invita te stesso come **Proprietario** in **Utenti e accesso**.
+5. L'accesso resta solo in quella scheda del browser: chiudendo la scheda esci dalla console.
+6. Per cambiare la lingua della console o passare dal tema chiaro a quello scuro, apri il menu con il tuo nome in basso a sinistra: **Lingua**, **Tema** e, con un account personale, **Il mio account** (password, verifica in due passaggi, sessioni). Nello stesso menu trovi **Esci**. Finché non ne scegli una, la console usa la lingua del browser se la conosce (italiano, inglese o cinese), altrimenti quella dell'installazione, altrimenti l'inglese.
 
 Il menu a sinistra raggruppa le pagine: **Panoramica**; **Attività** (Richieste all'operatore, Conversazioni, Analisi); **Configurazione** (Assistenti, Modelli di IA, Base di conoscenza, Azioni, Procedure, Server MCP, Test di qualità); **Pubblicazione** (Widget, Webhook); **Amministrazione** (Utenti e accesso, Registro delle attività, Impostazioni).
 
@@ -72,7 +74,7 @@ Segui quest'ordine. Il riquadro **Primi passi** della pagina **Panoramica** segn
 5. **Prova la chat.** **Pubblicazione → Widget → Prova** apre una pagina di esempio con la tua chat. Fai dieci domande che i visitatori fanno davvero e controlla che le fonti indicate siano le pagine giuste.
 6. **Controlla i testi dell'assistente.** In **Configurazione → Assistenti → Modifica** verifica il **Nome** (i visitatori lo vedono come titolo della chat), il **Messaggio di benvenuto**, le **Domande suggerite**, l'**Avvertenza** (la riga che informa che le risposte sono generate dall'IA) e l'**Inoltro a un operatore**.
 7. **Sistema gli aspetti di privacy prima della pubblicazione.** Stabilisci per quanto tempo conservare le conversazioni (**Impostazioni → Elimina le conversazioni dopo (giorni)**; lo imposta il **Proprietario**), aggiungi il link all'informativa (**Widget → Modifica → Informativa privacy**) e leggi la [guida su privacy e dati](privacy-e-dati.md) con il tuo responsabile della protezione dei dati (RPD/DPO).
-8. **Invita i colleghi.** **Amministrazione → Utenti e accesso**, dopo aver configurato il single sign-on. Assegna a ciascuno il ruolo minimo necessario.
+8. **Invita i colleghi.** **Amministrazione → Utenti e accesso → Invita**: ogni persona riceve un link per impostare la password (via e-mail, o da consegnarle tu), oppure accede con il single sign-on se è configurato. Assegna a ciascuno il ruolo minimo necessario.
 9. **Prepara un test di qualità.** **Configurazione → Test di qualità → Nuova serie di test**, con 10-20 domande reali. Eseguilo dopo ogni modifica.
 10. **Inserisci la chat nel sito.** Consegna al gruppo web il codice e la guida all'[integrazione nel sito](integrazione-sito.md). Parti da un sito di prova.
 11. **Prendi un'abitudine.** Una volta alla settimana controlla **Panoramica** e **Analisi** e correggi ciò che segnalano (vedi la [routine settimanale](guida-amministratori.md#una-routine-settimanale)).

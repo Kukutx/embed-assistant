@@ -195,7 +195,7 @@ Then tell the console administrator the date of going live, so they watch the **
 
 ## Pages with the code of an older version
 
-Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old ones still work, so a page needs no change now; switch to the new ones when you next edit it:
+Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old ones still work, except the class names inside the chat (last row), so most pages need no change now; switch to the new ones when you next edit them:
 
 | Before 1.0.45 | Now |
 |---|---|
@@ -203,9 +203,12 @@ Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old one
 | `[data-embed-assistant]`, `data-ea-*`, `--ea-*` in the site's stylesheet | `[data-m-ai-a]`, `data-ga-*`, `--ga-*` ([theming](../../theming.md)) | <!-- alias until 1.0.48 -->
 | `embed_assistant.php` and `ea_widget(...)` | `m_ai_a.php` and `ga_widget(...)` | <!-- alias until 1.0.48 -->
 | `EA-Signature`, `EA-User-Id`... checked by your backend | `GA-Signature`, `GA-User-Id`... ([tools](../../tools.md)) | <!-- alias until 1.0.48 -->
+| Class names inside the chat (`ea-*`), used by a script or an end-to-end test | `ga-*`, with **no alias**: switch now. They were never meant to be used; style the chat with the `--ga-*` tokens and `data-ga-*` variants ([theming](../../theming.md)) | <!-- renamed in 1.0.45, no alias -->
 
 Conversations kept in visitors' browsers carry over by themselves. The address `/widget/loader.js` and the `data-*` options of the script tag did not change.
 
 ## Removing it
 
-Delete the script tag (or the `ga_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.
+To stop the chat for a while without touching the site (an incident, a source giving wrong answers), the console administrator can **Pause** the widget (**Widgets → Pause**). With **Hide the chat** the button no longer appears on pages loaded from then on, within a minute (a visitor still waiting for a person's reply keeps it), and the browser console (F12) shows no error: when the button is missing and F12 is clean, ask whether the widget is paused. A button of your own that calls `MAiA.open()` opens the chat on the paused message. With **Show a notice instead** the chat says "The assistant is paused for now. Please try again later." Leave the code on the site: **Resume** brings the chat back within a minute ([pause the chat](admin-guide.md#pause-the-chat)).
+
+To remove it for good, delete the script tag (or the `ga_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.

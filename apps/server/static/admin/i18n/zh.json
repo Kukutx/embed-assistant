@@ -2028,7 +2028,7 @@
 "This cannot be done": "无法执行此操作",
 "Unlock lets them try again at once.": "点“解除锁定”可立即重试。",
 "An Owner sends the set-password link.": "设置密码链接需由所有者发送。",
-"Disable {0}? They are signed out and cannot sign in until someone enables them again.": "停用 {0}？此人将被登出，在有人重新启用之前无法登录。",
+"Disable {0}? They are signed out and cannot sign in until someone enables them again. They get no notice: tell them yourself.": "停用 {0}？此人将被登出，在有人重新启用之前无法登录。此人不会收到任何通知：请你亲自告知。",
 "This sign-in has ended: two-step verification was set up meanwhile (in another tab, say). Sign in again and use it.": "本次登录已结束：在此期间已设置了两步验证（例如在其他标签页中）。请重新登录并使用它。",
 "Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one.": "密码已在此期间被更改（在其他标签页中或通过链接）：请使用新密码重新登录。",
 "Your session has ended: sign in again, then add the passkey.": "会话已结束：请重新登录，然后再添加通行密钥。",
@@ -2242,5 +2242,6 @@
 "list to accept": "列表待接受",
 "Source read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分的来源：{0}。知识库页面会说明原因和处理方法。",
 "Sources read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分的来源：{0}。知识库页面会说明原因和处理方法。",
-"Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "多个短得多的列表等待接受：{0}。仅当相应来源现在确实列出的内容更少时，才在知识库中逐一接受。"
+"Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "多个短得多的列表等待接受：{0}。仅当相应来源现在确实列出的内容更少时，才在知识库中逐一接受。",
+"Your access has been deactivated: ask an owner or administrator.": "你的访问权限已被停用：请联系所有者或管理员。"
 }

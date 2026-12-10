@@ -176,9 +176,13 @@ I test e il confronto con le risposte di riferimento hanno bisogno di un modello
 
 | Sintomo | Causa probabile | Che cosa fare |
 | --- | --- | --- |
-| «Questa chiave è errata o è stata revocata…» | Chiave sbagliata o revocata | Chiedi a un proprietario una chiave valida, oppure accedi con il single sign-on |
+| «E-mail o password errate, oppure troppi tentativi…» | E-mail o password sbagliate, oppure tentativi sospesi dopo molti errori | Controlla l'e-mail, attendi qualche minuto o usa **Password dimenticata?** (se la pagina lo mostra); un amministratore può premere **Sblocca** in **Utenti e accesso** |
+| «Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore.» (dalla versione 1.0.46) | Un proprietario o un amministratore ha disattivato il tuo account. La pagina lo dice solo dopo la password giusta: chiunque altro riceve il messaggio precedente | Chiedi a un proprietario o a un amministratore: preme **Attiva** sulla tua riga in **Utenti e accesso** |
+| «Il codice è errato. Controlla che l'ora del telefono sia giusta.» o «Troppi codici errati…» | Il codice dell'app di autenticazione è sbagliato o l'ora del telefono non è giusta; dopo 5 codici errati l'accesso si chiude | Correggi l'ora del telefono e ricomincia da **Torna all'accesso**; se hai perso il telefono, **Usa un codice di recupero**, oppure chiedi a un amministratore **Azzera verifica** |
+| «Questo link è scaduto, è già stato usato o è stato sostituito…» | Il link per la password vale 72 ore (30 minuti per un reset), si usa una volta e un link nuovo annulla i precedenti | Chiedine uno nuovo a chi ti ha invitato |
+| «Questa chiave è errata o è stata revocata…» | Chiave sbagliata o revocata | Accedi con e-mail e password (o con il single sign-on): la chiave serve solo per script ed emergenze. Se ti serve davvero, chiedi una chiave valida a un proprietario |
 | Il single sign-on non ti fa entrare | Non sei stato invitato, l'e-mail è diversa, il dominio non è consentito, l'account è disattivato | Chiedi a un amministratore di controllare **Utenti e accesso** |
-| Sei uscito dalla console senza volerlo | Hai chiuso la scheda (la chiave resta solo in quella scheda), la sessione è scaduta o il tuo ruolo è cambiato | Accedi di nuovo |
+| Sei uscito dalla console senza volerlo | Hai chiuso la scheda (l'accesso resta solo in quella scheda), la sessione è scaduta o il tuo ruolo è cambiato | Accedi di nuovo |
 | Un errore dopo aver premuto un pulsante | Il tuo ruolo non consente quell'operazione | Rivolgiti a un amministratore |
 | Messaggi in inglese nella console in italiano | Alcuni messaggi di errore arrivano dal server in inglese | Annota il testo e, se serve, passalo all'assistenza tecnica |
 
