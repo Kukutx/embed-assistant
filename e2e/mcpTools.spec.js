@@ -57,10 +57,16 @@ test("the overview says which server has tools waiting, and its link opens them"
     const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
     await expect(dialog).toBeVisible();
     await expect(page).toHaveURL(/#\/mcp$/);
-    for (const name of ["lookup", "status"]) {
-      await dialog.getByRole("button", { name: `Approve ${name}` }).click();
-      await expect(dialog.getByRole("status")).toHaveText(`Approved: ${name}.`);
-    }
+    await dialog.getByRole("button", { name: "Approve lookup" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Approved: lookup.");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    // One left: said in the singular.
+    await openPage(page, "overview");
+    await expect(item.locator(".badge")).toHaveText("1");
+    await expect(item.getByText("The assistant does not use it until an Owner or Admin approves it.")).toBeVisible();
+    await item.getByRole("link", { name: "tool to approve on the MCP server Help desk" }).click();
+    await dialog.getByRole("button", { name: "Approve status" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Approved: status.");
     await dialog.getByRole("button", { name: "Close" }).click();
     await openPage(page, "overview");
     await expect(page.locator(".card", { hasText: "Needs attention" })).toBeVisible();

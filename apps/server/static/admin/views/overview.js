@@ -30,10 +30,14 @@ export async function overview(main) {
     : await load("UTC");
   const exportFrom = { from: ov.current.from, tz: shownZone };
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
-  // Widgets with a blocking readiness item open (none listed when it cannot be read).
-  const notReady = allowed("config:read") ? await api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []) : [];
-  // MCP servers in use with new or changed tools that wait for a person (none listed when they cannot be read).
-  const toApprove = allowed("config:read") ? await api("GET", "/mcp-servers").then((list) => list.filter((x) => x.enabled && x.pendingTools > 0), () => []) : [];
+  // Widgets with a blocking readiness item open, and MCP servers in use with new or changed tools that wait for a person
+  // (none listed when they cannot be read), asked for together.
+  const [notReady, toApprove] = allowed("config:read")
+    ? await Promise.all([
+        api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []),
+        api("GET", "/mcp-servers").then((list) => list.filter((x) => x.enabled && x.pendingTools > 0), () => []),
+      ])
+    : [[], []];
   const { current: cur, previous: prev } = ov;
   const rate = (n, d) => (d ? n / d : null);
   const pct = (r) => (r === null ? "—" : new Intl.NumberFormat(LANG, { style: "percent", maximumFractionDigits: 0 }).format(r));
@@ -195,7 +199,12 @@ function attentionCard(a, days, notReady = [], toApprove = []) {
     ...a.failedMcpServers.map((x) => item("!", tx("MCP server not reachable: {0}", x.name), "#/mcp", x.error)),
     // New or changed tools are off until an Owner or Admin approves them as listed now.
     ...toApprove.map((x) =>
-      item(x.pendingTools, tx("tools to approve on the MCP server {0}", x.title), `#/mcp?tools=${encodeURIComponent(x.id)}`, tx("The assistant does not use them until an Owner or Admin approves them.")),
+      item(
+        x.pendingTools,
+        plural(x.pendingTools, tx("tool to approve on the MCP server {0}", x.title), tx("tools to approve on the MCP server {0}", x.title)),
+        `#/mcp?tools=${encodeURIComponent(x.id)}`,
+        plural(x.pendingTools, tx("The assistant does not use it until an Owner or Admin approves it."), tx("The assistant does not use them until an Owner or Admin approves them.")),
+      ),
     ),
     // A model that retires or a key that expires: connect the next one before the day.
     ...(a.expiringModels ?? []).map((x) =>

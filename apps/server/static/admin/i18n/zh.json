@@ -2204,5 +2204,7 @@
 "1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "已删除 1 个已不存在（或现在需要登录）的页面。",
 "{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。",
 "tools to approve on the MCP server {0}": "个工具待批准：MCP 服务器 {0}",
-"The assistant does not use them until an Owner or Admin approves them.": "在所有者或管理员批准之前，助手不会使用它们。"
+"The assistant does not use them until an Owner or Admin approves them.": "在所有者或管理员批准之前，助手不会使用它们。",
+"tool to approve on the MCP server {0}": "个工具待批准：MCP 服务器 {0}",
+"The assistant does not use it until an Owner or Admin approves it.": "在所有者或管理员批准之前，助手不会使用它。"
 }
