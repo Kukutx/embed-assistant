@@ -69,6 +69,14 @@ describe("page reader", () => {
     for (const kept of ["# Tributi", "In evidenza", "## Scadenze", "16 giugno", "## Costi", "Nessun costo"]) expect(text).toContain(kept);
   });
 
+  it("closes only up to the matching element, as a browser does, so <main> keeps what follows", () => {
+    // node-html-parser 9.0.7 closed the <section> too when `</div>` closed the open <span> and its <div>, and every
+    // later end tag one level too high: «dopo» fell out of <main> (patches/node-html-parser@9.0.7.patch).
+    const { text } = extractPage(`<div class="a"><main><h1>Pagina</h1><section><div class="b"><span>x</div><p>dopo</p></section></main></div><p>fuori</p>`, `${site}/p`);
+    expect(text).toContain("dopo");
+    expect(text).not.toContain("fuori");
+  });
+
   it("keeps every section of a sheet whose template leaves two <span> and a <div> open", () => {
     // As a service-sheet template writes its update line: each section an <article>, the line's tags left open.
     const section = (title: string, body: string) => `<article class="sezione"><h2>${title}</h2><p>${body}</p></article>`;

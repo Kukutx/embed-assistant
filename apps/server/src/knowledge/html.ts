@@ -31,45 +31,14 @@ const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscri
  * As a browser builds the page: an end tag also closes the elements left open inside it, and an element
  * still open at the end of the page stays. By default the parser skips an end tag that does not match the
  * innermost open element and at the end unwraps every element still open, so one `<div>` left unclosed
- * inside `<main>` made the page lose its `<main>` and `<body>`.
+ * inside `<main>` made the page lose its `<main>` and `<body>`. (node-html-parser 9.0.7 closed one element
+ * too many here: patches/node-html-parser@9.0.7.patch.)
  */
 const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClosedTags: true };
-/** Every element left open stays open to the end of the page: nothing is lost, though `<main>` may run on past its end. */
-const KEEP_OPEN = { ...TEXT_ELEMENTS, parseNoneClosedTags: true };
-/**
- * The page's tree. The browser-like parse closes one element too many when an end tag also closes elements
- * left open inside it and the element it closes sits in one of the same name (node-html-parser 9), and every
- * later end tag then closes one level too high, which can end `<main>` early. So when its `<main>` holds less
- * text than the source has between `<main>` and `</main>`, the page is parsed again keeping every element
- * open, and that tree is taken when its `<main>` holds more.
- */
-function parsePage(html: string): HTMLElement {
-  const root = parse(html, BROWSER_LIKE);
-  const main = root.querySelector("main");
-  if (!main) return root;
-  const length = (el: HTMLElement | null) => (el ? el.rawText.replace(/\s+/g, "").length : 0);
-  const kept = length(main);
-  if (kept >= sourceMainLength(html)) return root;
-  const again = parse(html, KEEP_OPEN);
-  return length(again.querySelector("main")) > kept ? again : root;
-}
-
-/** Characters of text (without spaces, scripts and styles) between the source's first `<main>` and last `</main>`. */
-function sourceMainLength(html: string): number {
-  const start = html.search(/<main[\s>]/i);
-  const end = html.toLowerCase().lastIndexOf("</main>");
-  if (start < 0 || end < start) return 0;
-  return html
-    .slice(start, end)
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
-    .replace(/\s+/g, "").length;
-}
 
 /** Readable text (markdown-ish, keeps headings, lists and the address of links) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
-  const root = parsePage(html);
+  const root = parse(html, BROWSER_LIKE);
   // The parser decodes character references in attribute values and in `text`.
   const meta = (sel: string) => root.querySelector(sel)?.getAttribute("content")?.trim() ?? "";
   const h1 = root.querySelector("h1")?.text.replace(/\s+/g, " ").trim() ?? "";
