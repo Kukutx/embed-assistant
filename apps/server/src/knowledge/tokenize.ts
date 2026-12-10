@@ -135,11 +135,12 @@ const LIGHT: Readonly<Record<string, (w: string) => string>> = {
 };
 
 /**
- * A root shorter than this does not fold: the keyword search finds every word that starts with it, and
- * short roots start unrelated words ("domani" as "doman" would find "domanda", "eventi" as "event"
- * "eventuali", "comune" as "comun" "comunicazione": measured on a municipal portal).
+ * Per language, a root shorter than this does not fold: a search finds every word that starts with it, and
+ * short roots start unrelated words ("domani" as "doman" would find "domanda", "comune" as "comun"
+ * "comunicazione", measured on an Italian municipal portal; French "commune" as "commun" would find
+ * "communication", German "Personen" as "person" "Personalausweis": one letter more there, not measured).
  */
-const MIN_ROOT = 6;
+const MIN_ROOT: Readonly<Record<string, number>> = { it: 6, es: 6, pt: 6, fr: 7, de: 7 };
 
 /**
  * The language whose endings a question's words lose: the one the question is clearly written in
@@ -154,9 +155,9 @@ export function foldLanguage(question: string): string | null {
 /**
  * Word-form folding for queries, matched by prefix. In any language one common English suffix goes,
  * so "embedding" also finds "embed" and "embedded". With a `language` of LIGHT, its ending of number
- * and gender goes too, when that leaves a shorter root of MIN_ROOT letters or more: "documenti" becomes
- * "document", which also finds "documento" and "documentazione". The result is always the start of
- * what the English suffixes alone leave, so it finds at least the words that form finds.
+ * and gender goes too, when that leaves a shorter root of at least the language's MIN_ROOT letters:
+ * "documenti" becomes "document", which also finds "documento" and "documentazione". The result is
+ * always the start of what the English suffixes alone leave, so it finds at least the words that form finds.
  */
 export function stem(token: string, language: string | null = null): string {
   if (CJK.test(token) || token.length < 5 || /\d/.test(token)) return token;
@@ -167,8 +168,9 @@ export function stem(token: string, language: string | null = null): string {
       break;
     }
   }
-  const light = language && Object.hasOwn(LIGHT, language) ? LIGHT[language]!(token) : token;
-  return light.length >= MIN_ROOT && light.length < out.length ? light : out;
+  if (!language || !Object.hasOwn(LIGHT, language)) return out;
+  const light = LIGHT[language]!(token);
+  return light.length >= MIN_ROOT[language]! && light.length < out.length ? light : out;
 }
 
 /** Whether a query term should match by prefix (non-CJK words of 3+ chars). */
@@ -182,9 +184,10 @@ export interface QueryParts {
 
 /**
  * What a question is about, for judging how well a passage fits it (the stop lists of every language, see
- * stopwords.ts). Words fold as for the keyword search (`language`: see queryTokens).
+ * stopwords.ts). Words fold as for the keyword search (`language`: see queryTokens); the same words, in the
+ * same order, for any language.
  */
-export function queryParts(question: string, language: string | null = foldLanguage(question)): QueryParts {
+export function queryParts(question: string, language: string | null = null): QueryParts {
   const words: string[] = [];
   const cjk: string[] = [];
   for (const p of pieces(question)) {
@@ -195,11 +198,10 @@ export function queryParts(question: string, language: string | null = foldLangu
 }
 
 /**
- * Distinct, meaningful, folded query terms for the keyword search (max 32). `language`: whose endings
- * fold (see stem), by default the question's own (foldLanguage); null folds English suffixes only, the
- * same for every text, for comparing the words of two texts.
+ * Distinct, meaningful, folded query terms for the keyword search (max 32). `language`: whose endings of
+ * number and gender fold too (see stem; the question's own is foldLanguage); without one, English suffixes only.
  */
-export function queryTokens(question: string, language: string | null = foldLanguage(question)): string[] {
+export function queryTokens(question: string, language: string | null = null): string[] {
   const seen = new Set<string>();
   for (const t of searchTokens(question)) {
     if (SEARCH_STOP.has(t)) continue;
