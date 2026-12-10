@@ -1673,6 +1673,36 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(runs).toBe(0);
   });
 
+  it("paused, a message to the person finds them gone: it stays, not sent, its text in the box, nothing asked (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    let runs = 0;
+    const w = mount(
+      undefined,
+      {},
+      pausedTo((path, method, body, init) => {
+        if (path === "/v1/conversations/conv_1/messages" && method === "POST") return json({ error: { code: "conflict", message: "not in human mode" } }, 409);
+        if (path.endsWith("/runs") && method === "POST") return (runs++, json({ error: { code: "widget_paused", message: "paused" } }, 403));
+        return route(path, method, body, init);
+      }),
+    );
+    w.handle.open();
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    follows[0]!.push(takeover(8));
+    await until(() => !w.$("#ga-paused-text"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = "Ci siete ancora?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    // The person left meanwhile and the widget is paused: the paused view, the message kept as not sent, its text in the box.
+    await until(() => w.$("#ga-paused-text") && w.$$(".ga-msg-user .ga-meta").some((m) => m.textContent === IT.notSent));
+    expect(w.$$(".ga-msg-user .ga-bubble").map((b) => b.textContent)).toEqual(["Orari?", "Ci siete ancora?"]);
+    expect(input.value).toBe("Ci siete ancora?");
+    const notices = w.$$(".ga-system").map((n) => n.textContent);
+    expect(notices.at(-1)).toBe(IT.handoffLeft);
+    expect(notices).not.toContain(IT.backToAssistant);
+    expect(runs).toBe(0);
+  });
+
   /** The person hands the conversation back without closing the request. */
   const handBack = (id: number) =>
     frame(id, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "released", mode: "assistant", agentName: null } });

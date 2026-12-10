@@ -167,13 +167,15 @@ export class Human {
             ? t.handoffReleased
             : t.backToAssistant;
       this.notice(
-        joined || !key
+        joined
           ? text
-          : // Back to the assistant (closed, handed back): unless the widget was paused meanwhile, which its settings, read
-            // when the chat opened, may not say yet. Then the paused view takes the input's place and says what can be done
-            // (the request stays in the queue, or try again later); the notice says only what happened, read out with it.
-            // A message that found the person gone (no event) is asked of the assistant at once: its answer says the rest.
-            this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : t.handoffLeft, said])),
+          : !key
+            ? // A message that found the person gone (no event): as the view shows now (paused, by the settings last read).
+              this.d.view.pausedOnScreen() ? t.handoffLeft : text
+            : // Back to the assistant (closed, handed back): unless the widget was paused meanwhile, which its settings, read
+              // when the chat opened, may not say yet. Then the paused view takes the input's place and says what can be done
+              // (the request stays in the queue, or try again later); the notice says only what happened, read out with it.
+              this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : t.handoffLeft, said])),
         key,
       );
     }
@@ -304,9 +306,13 @@ export class Human {
       chat.remove(user);
       if (left()) return;
       if (err instanceof ApiError && err.status === 409) {
-        // The person handed the conversation back in the meantime: to the assistant, unless another message went there already.
+        // The person handed the conversation back in the meantime: to the assistant, unless another message went there
+        // already, or the widget is paused (the paused view shows): then it stays, marked as not sent, its text in the box.
         this.setMode("assistant", null, true);
-        if (!chat.answering && !chat.sendWaiting) return chat.send(content);
+        if (view.pausedOnScreen()) {
+          user.unsent = true;
+          chat.append(user);
+        } else if (!chat.answering && !chat.sendWaiting) return chat.send(content);
       } else if (needsSignIn(err)) view.signIn();
       // Not acknowledged (a newer notice, or asked again after some days): the notice shows.
       else if (!chat.ackRefused(err)) view.banner(errorText(this.d.env.t, err));
