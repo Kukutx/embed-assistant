@@ -387,6 +387,7 @@ describe("prompt", () => {
     };
     // A number inside a link's target or a bare address is part of it, not a source.
     same("[Modulo](https://comune.example/a[7]) ok [1].", [1]);
+    same("[Modulo](/servizi/a[7]) e [modulo](./b[2]) ok [1].", [1]);
     same("Indirizzo https://comune.example/p?a[7]=1&b[1]=2 qui.", []);
     // A link whose text is a number in brackets, and a reference-style label: shown as numbers, never changed.
     same("Link [[7]](https://comune.example/fonte) e [[1]](https://comune.example/uno).", [1]);
