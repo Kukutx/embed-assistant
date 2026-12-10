@@ -4,7 +4,7 @@ import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
 import { indexedText, questionLines } from "./answerText.js";
 import { noteKeywordOnlySearch } from "./searchHealth.js";
-import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
+import { queryTokens, searchTokens, termMatches, toTsQuery, withoutLinkTargets } from "./tokenize.js";
 
 export interface RetrieveParams {
   tenantId: string;
@@ -368,7 +368,8 @@ export async function retrieve(
     if (vector.length && !minSimilarity) return true;
     // Without vectors, drop weak keyword matches (e.g. a single common word).
     if (queryTokenSet.size === 0) return false;
-    const chunkTokens = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
+    // Link addresses are not words a passage is found by, as in its search text.
+    const chunkTokens = new Set(searchTokens(withoutLinkTargets(`${c.title} ${c.heading ?? ""} ${c.content}`)));
     let hit = 0;
     for (const t of queryTokenSet) if (termMatches(t, chunkTokens)) hit++;
     return coversQuestion(hit, queryTokenSet.size);
