@@ -2209,9 +2209,7 @@
 "The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.": "上次同步在达到页数上限（{0}）时停止，列表中还有更多页面：未删除其他内容。",
 "1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "已删除 1 个已不存在（或现在需要登录）的页面。",
 "{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。",
-"list to confirm": "列表待确认",
 "updated in part": "部分更新",
-"Read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分：{0}。知识库页面会说明原因和处理方法。",
 "A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.": "一个短得多的列表等待接受：{0}。仅当该来源现在确实列出的内容更少时，才在知识库中接受它。",
 "The button stays. The chat says it is paused and shows the widget's notice, so visitors know where else to get help.": "按钮保留。聊天会提示已暂停，并显示该聊天组件的公告，让访客知道还能从哪里获得帮助。",
 "The button stays. The chat says it is paused and shows the widget's links, so visitors know where else to get help.": "按钮保留。聊天会提示已暂停，并显示该聊天组件的链接，让访客知道还能从哪里获得帮助。",
@@ -2240,5 +2238,9 @@
 "[{0} spaces]": "[{0} 个空格]",
 "[{0} spaces and tabs]": "[{0} 个空格和制表符]",
 "The server gives no title: visitors see this one in the chat.": "服务器未提供标题：访客在聊天中看到的是这个。",
-"The title is what visitors see in the chat, also when they are asked to confirm.": "标题是访客在聊天中看到的内容，请求他们确认时也是如此。"
+"The title is what visitors see in the chat, also when they are asked to confirm.": "标题是访客在聊天中看到的内容，请求他们确认时也是如此。",
+"list to accept": "列表待接受",
+"Source read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分的来源：{0}。知识库页面会说明原因和处理方法。",
+"Sources read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分的来源：{0}。知识库页面会说明原因和处理方法。",
+"Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "多个短得多的列表等待接受：{0}。仅当相应来源现在确实列出的内容更少时，才在知识库中逐一接受。"
 }

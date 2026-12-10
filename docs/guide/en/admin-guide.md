@@ -247,7 +247,7 @@ There is no "publish" button: the chat works as soon as the site has the code. S
 | **Manual / API push** | Files you upload (PDF, Word `.docx`, Markdown, HTML, text, CSV or JSON; up to 20 MB each) and documents your systems send | When you upload |
 | **Verified answers** | Questions with the answer your team wrote | When you save |
 
-The list shows **Source**, **Access** (its access tags), **Status** (**ready**, **queued**, **updating**, **up to date**, **updated in part** or **list to confirm** in amber when the last sync kept what it could not read or a much shorter list waits for you (the line below says why, see [Sitemaps, llms.txt and large sites](#sitemaps-llmstxt-and-large-sites)), **update failed** with the last error), **Documents** and **Last update**, with **Documents** (or **Answers**), **Upload files**, **Edit**, **Sync** and **Delete**. At the bottom, **Test search**.
+The list shows **Source**, **Access** (its access tags), **Status** (**ready**, **queued**, **updating**, **up to date**, **updated in part** or **list to accept** in amber when the last sync kept what it could not read or a much shorter list waits for you (the line below says why, see [Sitemaps, llms.txt and large sites](#sitemaps-llmstxt-and-large-sites)), **update failed** with the last error), **Documents** and **Last update**, with **Documents** (or **Answers**), **Upload files**, **Edit**, **Sync** and **Delete**. At the bottom, **Test search**.
 
 ### Add a website
 
@@ -293,7 +293,7 @@ When the list really is shorter now (for example data that must be removed by la
 
 ### Sitemaps, llms.txt and large sites
 
-A **Sitemap or llms.txt** source protects its pages the same way: when the file suddenly lists less than half of the pages it listed at its last complete sync (a site that sends a cut list looks the same), nothing is deleted, the status reads **list to confirm**, the line under it says how many pages it lists now and how many before, and **Overview** shows it under **Health and forecast**. When the site really has fewer pages now, **Accept the shorter list** works as for an API source (above).
+A **Sitemap or llms.txt** source protects its pages the same way: when the file suddenly lists less than half of the pages it listed at its last complete sync (a site that sends a cut list looks the same), nothing is deleted, the status reads **list to accept**, the line under it says how many pages it lists now and how many before, and **Overview** shows it under **Health and forecast**. When the site really has fewer pages now, **Accept the shorter list** works as for an API source (above).
 
 A sync that could not read all of a source deletes nothing either, except the pages it found taken off the site (they answered that they no longer exist, or now ask for a sign-in): those are deleted as in any sync, so a page withdrawn by law does not wait for a complete read. Then the line under **Status** first says how many such pages were deleted, and the reasons below say that nothing else was. The status reads **updated in part**, the line says why the read was partial and what to do, and **Overview** shows it under **Health and forecast**:
 

@@ -1276,7 +1276,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "A page could not be read, so the pages linked only from it were not reached: nothing was removed. Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.",
         health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
         refused: (name) => `The knowledge source "${name}" lists much less than before`,
-        badges: ["list to confirm", "updated in part"],
+        badges: ["list to accept", "updated in part"],
       },
       it: {
         list: "La sitemap elenca 2 pagine su 6: non è stato eliminato nulla.",
@@ -1286,7 +1286,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.",
         health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
         refused: (name) => `La fonte «${name}» elenca molto meno di prima`,
-        badges: ["elenco da confermare", "aggiornata in parte"],
+        badges: ["elenco da accettare", "aggiornata in parte"],
       },
       zh: {
         list: "站点地图只列出了 6 个页面中的 2 个：未删除任何内容。",
@@ -1297,7 +1297,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
         refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
-        badges: ["列表待确认", "部分更新"],
+        badges: ["列表待接受", "部分更新"],
       },
     };
     for (const [lang, t] of Object.entries(expectations)) {
@@ -1354,8 +1354,17 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
       const item = page.locator('dialog[open] [data-check="sources"]');
       await expect(item).toContainText("Advice");
-      await expect(item).toContainText(`Read only in part: ${town}. Knowledge says why and what to do.`);
+      await expect(item).toContainText(`Source read only in part: ${town}. Knowledge says why and what to do.`);
       await expect(item).toContainText(`A much shorter list waits to be accepted: ${news}. Accept it in Knowledge only if the source really lists less now.`);
+      await page.keyboard.press("Escape");
+      // Two of each: said in the plural.
+      expect((await request.patch(`/v1/admin/assistants/${assistant.id}`, { headers, data: { sourceIds: [newsId, heldId, townId, servicesId] } })).status()).toBe(200);
+      await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+      await expect(item).toContainText(/Sources read only in part: (.+), (.+)\. Knowledge says why and what to do\./);
+      await expect(item).toContainText(town);
+      await expect(item).toContainText(services);
+      await expect(item).toContainText(/Much shorter lists wait to be accepted: .+\. Accept each in Knowledge only if its source really lists less now\./);
+      await expect(item).toContainText(held);
       await page.keyboard.press("Escape");
     } finally {
       await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });

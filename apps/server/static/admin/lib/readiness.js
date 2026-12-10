@@ -209,8 +209,16 @@ function describe(item) {
     case "sources:partial":
     case "sources:list_refused":
       return sentences(
-        p.partial?.length ? tx("Read only in part: {0}. Knowledge says why and what to do.", names(p.partial)) : "",
-        p.refused?.length ? tx("A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.", names(p.refused)) : "",
+        p.partial?.length
+          ? plural(p.partial.length, tx("Source read only in part: {0}. Knowledge says why and what to do.", names(p.partial)), tx("Sources read only in part: {0}. Knowledge says why and what to do.", names(p.partial)))
+          : "",
+        p.refused?.length
+          ? plural(
+              p.refused.length,
+              tx("A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.", names(p.refused)),
+              tx("Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.", names(p.refused)),
+            )
+          : "",
       );
     case "sources:none_needed": return tx("No knowledge: the assistant answers without sources.");
     case "sources:ok": return tx("Sources synced: {0}.", p.count);

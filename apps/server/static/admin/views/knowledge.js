@@ -11,7 +11,7 @@ export async function knowledge(main) {
   const badge = (src) => {
     const s = src.status;
     // Synced, but it kept what it did not reach: amber, as Overview says (the line under it says why and what to do).
-    const held = s === "succeeded" ? (src.shorterList ? tx("list to confirm") : readInPart(src) ? tx("updated in part") : null) : null;
+    const held = s === "succeeded" ? (src.shorterList ? tx("list to accept") : readInPart(src) ? tx("updated in part") : null) : null;
     if (held) return h("span", { class: "badge warn", text: held });
     return h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: SOURCE_STATUS[s] ?? s });
   };
