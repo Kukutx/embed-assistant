@@ -272,6 +272,16 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       .finally(() => clearTimeout(timer));
   }
 
+  /** Why the server refused this widget here (a site it does not allow, no such widget): like its button, nothing opens. */
+  let refused: Error | null = null;
+  /** Refused: nothing queued runs, and callers waiting for a result are told why none comes. */
+  const drop = (err: Error) => {
+    pending = [];
+    const waiting = failed;
+    failed = [];
+    waiting.forEach((fn) => fn(err));
+  };
+
   function loadApp(): Promise<void> {
     const l = lang;
     loading ??= Promise.all([
@@ -293,6 +303,8 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       l != "en" && languageFile(l),
     ])
       .then(([, t]) => {
+        // Refused while the chat UI was on its way: it is not started (no open, no history entry).
+        if (refused) return drop(refused);
         if (app || !window.__mAiAMount) return;
         app = window.__mAiAMount({ options, root, host, launcher, emit, initial, tools, strings: [l, t] });
         const queued = pending;
@@ -311,6 +323,7 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
   }
 
   const withApp = (fn: (a: AppHandle) => void) => {
+    if (refused) return drop(refused);
     if (app) return fn(app);
     pending.push(fn);
     void loadApp();
@@ -434,7 +447,12 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     // Prefetch public config (HTTP-cached) to theme the launcher and confirm the site is allowed.
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`config ${res.status}`);
+        if (!res.ok) {
+          const err = new Error(`config ${res.status}`);
+          // Refused, not a failure that may pass (the network, the server, too many requests).
+          if (res.status < 500 && res.status != 429) refused = err;
+          throw err;
+        }
         type Texts = { launcherLabel?: string | null; teaser?: string | null };
         const cfg = (await res.json()) as LanguageConfig & {
           theme: SavedTheme & Look & Texts & { position: string; teaserDelay?: number };
@@ -460,6 +478,14 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       })
       .catch((err: Error) => {
         console.warn("[m-ai-a] widget unavailable on this site:", err.message);
+        // A chat the page opened meanwhile goes too, and a search it asked for is refused.
+        if (refused) {
+          app?.destroy();
+          // Gone: close(), identify() and setContext() reach nothing, and a search is refused like the rest.
+          app = null;
+          host.remove();
+          drop(refused);
+        }
         emit("error", { code: "config_failed", message: err.message });
       });
   };

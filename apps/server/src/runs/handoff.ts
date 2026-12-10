@@ -7,7 +7,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
 import { forModel, visitorTurns } from "./visitorText.js";
-import { handoffMessage, messages as texts, ownVersion, visitorLanguage, type VisitorLanguage } from "../i18n/messages.js";
+import { handoffShown, messages as texts, ownVersion, visitorLanguage, type VisitorLanguage } from "../i18n/messages.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -77,7 +77,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     return { at: (row ?? conv).handoff_at, notify: row ?? null };
   });
   const result = (at: Date | null | undefined): HandoffResult => ({
-    message: handoffMessage(p.assistant, language),
+    ...handoffShown(p.assistant, language),
     url: p.assistant.handoff.url,
     requestedAt: (at ?? new Date()).toISOString(),
   });

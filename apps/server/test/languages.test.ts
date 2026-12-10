@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 import {
   LANGUAGES,
   answerLanguage,
+  handoffForeign,
   handoffMessage,
+  handoffShown,
   latestLanguage,
   localizedDefault,
   messages,
@@ -17,7 +19,7 @@ import {
   visitorLanguage,
 } from "../src/i18n/messages.js";
 import { buildSystemPrompt } from "../src/runs/prompt.js";
-import { handoffToolDef } from "../src/runs/tools.js";
+import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 import { templateTexts } from "../src/templates/assistants.js";
 
 /** Page, session or widget locales a question may arrive with (none included). */
@@ -263,19 +265,153 @@ describe("the handoff message in the visitor's language", () => {
     expect(visitorLanguage(["ok", "grazie"], "it-IT").found).toBe("it");
   });
 
-  it("without a version in that language, gives the main message as before", () => {
+  /** The admin's text as written, after the line in `language` that says the team's message follows as written (1.0.46). */
+  const kept = (language: Parameters<typeof messages>[0], text: string) => `${messages(language).handoffOriginal}\n${text}`;
+
+  it("without a version in that language, keeps the admin's text after one line the visitor can read (1.0.46)", () => {
     const some = { en: versions.en };
-    // A text the admin wrote: as written; the built-in text: in the visitor's language.
-    expect(message(own, some, [zh], "it")).toBe(own);
+    // A text the admin wrote in Italian, to a Chinese visitor: a line in Chinese, then the text as written.
+    expect(message(own, some, [zh], "it")).toBe(kept("zh", own));
+    expect(message(own, undefined, [zh], "it")).toBe(kept("zh", own));
+    expect(message(own, {}, [zh], "it")).toBe(kept("zh", own));
+    // The built-in text: in theirs, as before.
     expect(message(DEFAULT_HANDOFF_MESSAGE, some, [zh], "it")).toBe(messages("zh").handoff);
-    expect(message(own, undefined, [zh], "it")).toBe(own);
-    expect(message(own, {}, [zh], "it")).toBe(own);
     // A language without server texts and no version: the built-in text in the page's language, as before.
     expect(message(DEFAULT_HANDOFF_MESSAGE, some, [ru], "it-IT")).toBe(messages("it").handoff);
-    // Portuguese has server texts (1.0.43): the built-in text in Portuguese.
+    // ... and a text the admin wrote, as written (the model says it in their language, see handoffForeign).
+    expect(message(own, some, [ru], "it-IT")).toBe(own);
+    // Portuguese has server texts (1.0.43).
     expect(message(DEFAULT_HANDOFF_MESSAGE, some, [pt], "it-IT")).toBe(messages("pt").handoff);
+    expect(message(own, some, [pt], "it-IT")).toBe(kept("pt", own));
     // A blank version (stored outside the API) counts as none.
-    expect(message(own, { zh: "  " }, [zh], "it")).toBe(own);
+    expect(message(own, { zh: "  " }, [zh], "it")).toBe(kept("zh", own));
+    // The line promises nothing: no reply, time or channel, in any language.
+    for (const l of LANGUAGES) expect(messages(l).handoffOriginal, l).not.toBe(messages(l).handoff);
+    expect(messages("en").handoffOriginal).not.toMatch(/reply|soon|possible|hour|day|e-?mail|phone/i);
+  });
+
+  it("gives the confirmation in parts, each with its language when known, the line apart (1.0.46)", () => {
+    const shown = (main: string, mainLanguage: string | null, own: Record<string, string>, said: string[]) =>
+      handoffShown({ handoff: { message: main, messages: own }, main_language: mainLanguage }, visitorLanguage(said, "it-IT"));
+    const lead = { text: messages("zh").handoffOriginal, lang: "zh" };
+    // An Italian text to a Chinese visitor: the line in Chinese, then the text in Italian; the message is both.
+    expect(shown(own, "it", {}, [zh])).toEqual({ message: kept("zh", own), lang: "it", lead });
+    // Its language from its own words first: an English text on an Italian assistant.
+    expect(shown(versions.en, "it", {}, [zh])).toEqual({ message: kept("zh", versions.en), lang: "en", lead });
+    // As written to an Italian visitor, the admin's version in theirs, the built-in text in theirs: one part.
+    expect(shown(own, "it", {}, ["Vorrei parlare con un operatore"])).toEqual({ message: own, lang: "it" });
+    expect(shown(own, "it", versions, [zh])).toEqual({ message: versions.zh, lang: "zh" });
+    expect(shown(own, "it", versions, [pt])).toEqual({ message: versions.pt, lang: "pt" });
+    expect(shown(DEFAULT_HANDOFF_MESSAGE, "it", {}, [zh])).toEqual({ message: messages("zh").handoff, lang: "zh" });
+    expect(shown("   ", "it", {}, [zh])).toEqual({ message: messages("zh").handoff, lang: "zh" });
+    // A language without server texts: as written, in its own language.
+    expect(shown(own, "it", {}, [ru])).toEqual({ message: own, lang: "it" });
+    // Nothing tells the text's language: none claimed.
+    expect(shown("06 1234567", null, {}, [zh])).toEqual({ message: "06 1234567" });
+    // The same message as handoffMessage gives.
+    for (const said of [[zh], [ru], ["ok"], ["Vorrei parlare con un operatore"]])
+      expect(shown(own, "it", {}, said).message).toBe(message(own, {}, said, "it-IT"));
+  });
+
+  it("keeps the admin's wording, which may say what to do, and adds the line only for visitors of another language: it, en, zh (1.0.46)", () => {
+    const it = "Non rispondiamo in chat: compila il modulo al link qui sotto, oppure chiama lo 06 1234567 dalle 9 alle 13.";
+    const en = "We do not answer in the chat: fill in the form at the link below, or call 06 1234567 from 9 to 13.";
+    const zhText = "我们不在聊天中回复：请填写下面链接中的表格，或在9点至13点拨打06 1234567。";
+    const ask = { it: "Vorrei parlare con un operatore, per favore", en: "I would like to talk to a person, please", zh: "我看不懂意大利语，可以和工作人员说话吗？" };
+    const of = (main: string, mainLanguage: string | null, said: string) =>
+      handoffMessage({ handoff: { message: main, messages: {} }, main_language: mainLanguage }, visitorLanguage([said], "it-IT"));
+    // In Italian: as written for an Italian visitor; for English and Chinese visitors, their line, then the text unchanged.
+    expect(of(it, "it", ask.it)).toBe(it);
+    expect(of(it, "it", ask.en)).toBe(kept("en", it));
+    expect(of(it, "it", ask.zh)).toBe(kept("zh", it));
+    // In English: as written for an English visitor, after the line in Italian or Chinese for the others.
+    expect(of(en, "en", ask.en)).toBe(en);
+    expect(of(en, "en", ask.it)).toBe(kept("it", en));
+    expect(of(en, "en", ask.zh)).toBe(kept("zh", en));
+    // In Chinese: as written for a Chinese visitor.
+    expect(of(zhText, "zh", ask.zh)).toBe(zhText);
+    expect(of(zhText, "zh", ask.it)).toBe(kept("it", zhText));
+    // The visitor's language unsure: as written.
+    expect(of(it, "it", "ok")).toBe(it);
+  });
+
+  it("a blank main text gives the built-in confirmation in the visitor's language, never the line before nothing (1.0.46)", () => {
+    const blank = (said: string[], mainLanguage: string | null = "it") => {
+      const a = { handoff: { message: "   ", messages: {} }, main_language: mainLanguage };
+      const visitor = visitorLanguage(said, "it-IT");
+      const text = handoffMessage(a, visitor);
+      return { text, foreign: handoffForeign(a, visitor, text) };
+    };
+    expect(blank(["Vorrei parlare con un operatore"])).toEqual({ text: messages("it").handoff, foreign: false });
+    expect(blank(["I would like to talk to a person, please"])).toEqual({ text: messages("en").handoff, foreign: false });
+    expect(blank([zh])).toEqual({ text: messages("zh").handoff, foreign: false });
+    expect(blank([zh], null)).toEqual({ text: messages("zh").handoff, foreign: false });
+    expect(blank([])).toEqual({ text: messages("it").handoff, foreign: false });
+    // A language without server texts: the page's, and the model says it in theirs.
+    expect(blank([ru])).toEqual({ text: messages("it").handoff, foreign: true });
+    for (const l of LANGUAGES) expect(blank([zh]).text).not.toContain(messages(l).handoffOriginal);
+  });
+
+  it("reads the main text's language from its own words first, then from the main texts' language (1.0.46)", () => {
+    const words = "Una persona dell'Ufficio relazioni con il pubblico le risponderà qui.";
+    const of = (main: string, mainLanguage: string | null, said: string) =>
+      handoffMessage({ handoff: { message: main, messages: {} }, main_language: mainLanguage }, visitorLanguage([said], "it-IT"));
+    const english = "I would like to talk to a person, please";
+    const italian = "Vorrei parlare con un operatore, per favore";
+    // Italian words, main texts named English (a mistake): the words decide.
+    expect(of(words, "en", english)).toBe(kept("en", words));
+    expect(of(words, "en", italian)).toBe(words);
+    expect(of(words, null, english)).toBe(kept("en", words));
+    // Too short to tell: the main texts' language decides; none named: as written.
+    expect(of("OK!", "it", english)).toBe(kept("en", "OK!"));
+    expect(of("OK!", "en", english)).toBe("OK!");
+    expect(of("OK!", null, english)).toBe("OK!");
+  });
+
+  it("the button and the model's handoff give a visitor the same text, also after a reply that shows no language (1.0.46)", () => {
+    // The button reads the last messages; the model's run, the question's language for its own texts ("ok": the page's).
+    const button = visitorLanguage(["ok", zh], "it-IT");
+    const run = { language: answerLanguage("ok", "it-IT"), found: visitorLanguage(["ok", zh], "it-IT").found };
+    expect(run).toEqual({ language: "it", found: "zh" });
+    for (const main of [DEFAULT_HANDOFF_MESSAGE, own]) {
+      const a = { handoff: { message: main, messages: {} }, main_language: "it" };
+      expect(handoffMessage(a, run), main).toBe(handoffMessage(a, button));
+      expect(handoffForeign(a, run, handoffMessage(a, run)), main).toBe(false);
+    }
+    expect(handoffMessage({ handoff: { message: DEFAULT_HANDOFF_MESSAGE, messages: {} } }, run)).toBe(messages("zh").handoff);
+  });
+
+  it("tells the model to speak only when the text the visitor sees is in a language the server has none of (1.0.46)", () => {
+    const assistant = { handoff: { message: own, messages: { zh: versions.zh } }, main_language: "it" };
+    const shown = (said: string[]) => {
+      const visitor = visitorLanguage(said, "it-IT");
+      const text = handoffMessage(assistant, visitor);
+      return { text, foreign: handoffForeign(assistant, visitor, text) };
+    };
+    // Russian: no server texts, no version: the Italian text, and the model says only that the team was notified.
+    expect(shown([ru])).toEqual({ text: own, foreign: true });
+    const told = handoffResult(own, null, statedLanguage(ru, "it-IT"), true);
+    expect(told).toMatch(
+      /It is in another language than the user's: tell them once, in one short sentence in Russian, the language of their question, only that the team has been notified\. Add nothing it does not say \(no reply, time or channel of your own\), do not translate the rest of it\. If the user asked only for a person, write nothing more than that sentence\./,
+    );
+    expect(told).not.toMatch(/will reply/);
+    // The default tool text is unchanged.
+    expect(handoffResult(own, null, "Italian")).toBe(
+      `The team has been notified. The user already sees this confirmation in the chat: "${own}". Do not repeat, paraphrase or translate it. If the user asked only for a person, write nothing more. If they also asked something else, answer only that, in Italian, the language of their question.`,
+    );
+    // Their version, the line in theirs, an Italian visitor, or a language nothing shows: nothing to add.
+    expect(shown([zh])).toEqual({ text: versions.zh, foreign: false });
+    expect(shown(["I would like to talk to a person, please"])).toEqual({ text: kept("en", own), foreign: false });
+    expect(shown(["Vorrei parlare con un operatore"])).toEqual({ text: own, foreign: false });
+    expect(shown(["ok"])).toEqual({ text: own, foreign: false });
+    // The built-in text stored as the main message reaches a Russian visitor in the page's language: told in Russian too.
+    const builtIn = { handoff: { message: DEFAULT_HANDOFF_MESSAGE, messages: {} }, main_language: null };
+    const visitor = visitorLanguage([ru], "it-IT");
+    expect(handoffMessage(builtIn, visitor)).toBe(messages("it").handoff);
+    expect(handoffForeign(builtIn, visitor, messages("it").handoff)).toBe(true);
+    // In a language with server texts it is already theirs.
+    const chinese = visitorLanguage([zh], "it-IT");
+    expect(handoffForeign(builtIn, chinese, handoffMessage(builtIn, chinese))).toBe(false);
   });
 
   it("takes the page's language only when the messages could be in it or have no words, a region counting as its language", () => {

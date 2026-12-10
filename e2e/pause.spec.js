@@ -30,7 +30,7 @@ async function visitor(browser, widgetId) {
 }
 
 const launcher = (page) => page.locator(".ga-launcher");
-/** The paused text's focus ring: none when the panel was opened with the mouse, the widget's own from the keyboard. */
+/** The paused text's outline while it has the focus: none, it is a text and not a control (1.0.46). */
 const ring = (page) => page.locator("#ga-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
 
 /** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until it is answered. */
@@ -132,14 +132,14 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(notice.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
   await expect(notice.page.locator(".ga-footer")).toBeHidden();
   await expectAccessible(notice.page);
-  // The text takes the focus at a desktop open: no ring after a click, the widget's ring from the keyboard.
+  // The text takes the focus at a desktop open, so it is read first; no ring, after a click or from the keyboard alike.
   await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
   expect(await ring(notice.page)).toBe("none");
   await notice.page.evaluate(() => window.MAiA.close());
   await launcher(notice.page).focus();
   await notice.page.keyboard.press("Enter");
   await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
-  expect(await ring(notice.page)).toBe("solid");
+  expect(await ring(notice.page)).toBe("none");
   await notice.close();
 
   // Resume from the widget's own form: the chat answers again.
@@ -350,6 +350,37 @@ test("the pause dialog promises what every visitor reads, names the languages th
   } finally {
     await own.remove();
   }
+});
+
+test("paused during a conversation: the conversation stays readable, the paused text, notice and link in the input's place (1.0.46)", async ({ browser, request, baseURL }) => {
+  const widgetId = await pausableWidget(request, baseURL, "Pause mid-conversation widget");
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const v = await visitor(browser, widgetId);
+  await launcher(v.page).click();
+  const input = v.page.getByRole("textbox").last();
+  await input.fill("How do I add the assistant to my website?");
+  await input.press("Enter");
+  await expect(v.page.locator(".ga-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
+  // Paused by an administrator; the visitor asks again from the keyboard.
+  expect((await request.post(`/v1/admin/widgets/${widgetId}/pause`, { headers, data: { mode: "notice" } })).status()).toBe(200);
+  await input.fill("When is the office open?");
+  await input.press("Enter");
+  await expect(v.page.locator("#ga-paused-text")).toHaveText(pausedText);
+  // The exchange before the pause stays, then the question marked as not sent, the paused text, notice and link under
+  // them; nothing to ask.
+  await expect(v.page.locator(".ga-msg-user")).toHaveText([/How do I add the assistant to my website\?/, /When is the office open\?[\s\S]*Not sent/]);
+  await expect(v.page.locator(".ga-msg-assistant").first()).toContainText(/script/i);
+  const under = v.page.locator(".ga-body > .ga-paused-under");
+  await expect(under).toContainText("closed for maintenance until 18:00");
+  await expect(under.getByRole("link", { name: /Contact the office/ })).toBeVisible();
+  await expect(v.page.locator(".ga-footer")).toBeHidden();
+  // The focus left the input for the text, which shows no ring.
+  await expect(v.page.locator("#ga-paused-text")).toBeFocused();
+  expect(await ring(v.page)).toBe("none");
+  await expectAccessible(v.page);
+  // Its text waits in the hidden box for the resume (app.test.ts follows it back).
+  await expect(v.page.locator(".ga-input")).toHaveValue("When is the office open?");
+  await v.close();
 });
 
 test("a form opened before another administrator resumed the widget does not pause it again", async ({ page, browser, request, baseURL }) => {

@@ -17,6 +17,7 @@ export default {
     },
     paused: "O assistente está em pausa por enquanto. Tente novamente mais tarde.",
     handoff: "Encaminhei sua solicitação a um atendente. Responderemos o mais breve possível.",
+    handoffOriginal: "Sua solicitação foi encaminhada à equipe. Esta é a mensagem dela, no idioma original:",
     guardrailRefusal: "Desculpe, não posso ajudar com isso. Posso ajudar com outra coisa?",
     guardrailSupport:
       "Parece que você está passando por um momento difícil. Você não precisa enfrentar isso sozinho: converse com alguém de confiança ou, se estiver em perigo, ligue para uma linha de apoio ou para os serviços de emergência.",

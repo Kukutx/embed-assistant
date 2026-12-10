@@ -901,7 +901,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     repeating.repeat = true;
     const events = await runEvents(token, await ask(token, await conversation(token), question));
     const confirmation = texts("zh").handoff;
-    expect(events.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: confirmation, url });
+    expect(events.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: confirmation, url, lang: "zh" });
     const [result] = repeating.results;
     expect(result).toContain(`"${confirmation}", with a link to ${url}`);
     expect(result).toContain("Do not repeat, paraphrase or translate it");
@@ -967,7 +967,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       expect((await admin("POST", `/assistants/${a.id}/versions/3/restore`, {}, 200)).handoff.messages).toEqual({ zh });
     });
 
-    it("hands a Chinese visitor on an Italian assistant the Chinese version, else the main message as written", async () => {
+    it("hands a Chinese visitor on an Italian assistant the Chinese version, else the main message after a line in Chinese (1.0.46)", async () => {
       const a = await admin("POST", "/assistants", { name: "Languages run", modelAlias: "repeating", followUps: false, handoff: handoff({ zh, en }) }, 201);
       const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Languages run", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201);
       sites.languages = { assistantId: a.id, widgetId: w.widget.id, secret: w.identitySecret };
@@ -983,24 +983,31 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
         return { shown: events.find((e) => e.type === "handoff.requested")?.data, stored: await storedEvent(runId, "handoff.requested"), told: repeating.results.join(" ") };
       };
       const asked = await handedOver(chinese);
-      expect(asked.shown).toEqual({ message: zh, url: null });
-      expect(asked.stored).toEqual({ message: zh, url: null });
+      expect(asked.shown).toEqual({ message: zh, url: null, lang: "zh" });
+      expect(asked.stored).toEqual({ message: zh, url: null, lang: "zh" });
       expect(asked.told).toContain(`"${zh}"`);
       // A short reply shows no language: the visitor's message before it decides, as with the button.
-      expect((await handedOver("ok", chinese)).shown).toEqual({ message: zh, url: null });
+      expect((await handedOver("ok", chinese)).shown).toEqual({ message: zh, url: null, lang: "zh" });
       // Italian: no Italian version, so the main message.
-      expect((await handedOver("Vorrei parlare con un operatore, per favore")).shown).toEqual({ message: main, url: null });
+      expect((await handedOver("Vorrei parlare con un operatore, per favore")).shown).toEqual({ message: main, url: null, lang: "it" });
 
-      // Without a Chinese version: the main message as written, as before.
+      // Without a Chinese version: the main message as written (it may say what to do), after a line in Chinese.
       await admin("PATCH", `/assistants/${a.id}`, { handoff: handoff({ en }) }, 200);
       const without = await handedOver(chinese);
-      expect(without.shown).toEqual({ message: main, url: null });
-      expect(without.stored).toEqual({ message: main, url: null });
-      expect(without.told).toContain(`"${main}"`);
-      // The built-in message keeps the language it had: the question's, else the page's.
+      const kept = `${texts("zh").handoffOriginal}\n${main}`;
+      // In parts too (1.0.46), so a client shows the line apart: the line in Chinese, the main message in Italian.
+      const parts = { message: kept, url: null, lang: "it", lead: { text: texts("zh").handoffOriginal, lang: "zh" } };
+      expect(without.shown).toEqual(parts);
+      expect(without.stored).toEqual(parts);
+      expect(without.told).toContain(`"${kept}"`);
+      expect(without.told).toContain("Do not repeat, paraphrase or translate it");
+      // An Italian visitor still reads the admin's own words.
+      expect((await handedOver("Vorrei parlare con un operatore, per favore")).shown).toEqual({ message: main, url: null, lang: "it" });
+      // The built-in message: in the language the visitor writes in, also after a reply that shows none ("ok"), as with
+      // the button (1.0.46; it followed the page's language before).
       await admin("PATCH", `/assistants/${a.id}`, { handoff: { ...handoff({ en }), message: DEFAULT_HANDOFF_MESSAGE } }, 200);
-      expect((await handedOver(chinese)).shown).toEqual({ message: texts("zh").handoff, url: null });
-      expect((await handedOver("ok", chinese)).shown).toEqual({ message: texts("it").handoff, url: null });
+      expect((await handedOver(chinese)).shown).toEqual({ message: texts("zh").handoff, url: null, lang: "zh" });
+      expect((await handedOver("ok", chinese)).shown).toEqual({ message: texts("zh").handoff, url: null, lang: "zh" });
     });
 
     it("gives the same version with the handoff button, by the newest message or, with none, the page's language", async () => {
@@ -1022,6 +1029,17 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       expect(await pressed({ token, id: await conversation(token) })).toBe(zh);
       const italian = await session("button-it");
       expect(await pressed({ token: italian, id: await conversation(italian) })).toBe(main);
+      // Without a Chinese version: in parts, as the event gives it (1.0.46).
+      await admin("PATCH", `/assistants/${a.id}`, { handoff: handoff({}) }, 200);
+      const c = await visitorConversation("button-it", chinese);
+      const r = await json(req("POST", `/v1/conversations/${c.id}/handoff`, { token: c.token, body: {} }), 200);
+      expect(r).toEqual({
+        message: `${texts("zh").handoffOriginal}\n${main}`,
+        url: null,
+        lang: "it",
+        lead: { text: texts("zh").handoffOriginal, lang: "zh" },
+        requestedAt: expect.any(String),
+      });
     });
 
     it("gives it in the extractive mode's handoff and in one-off answers too", async () => {
@@ -1031,8 +1049,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       sites.languagesQuotes = { assistantId: quotes.id, widgetId: w.widget.id, secret: w.identitySecret };
       const token = await session("languagesQuotes");
       const runId = await ask(token, await conversation(token), "转人工");
-      expect((await runEvents(token, runId)).find((e) => e.type === "handoff.requested")?.data).toEqual({ message: zh, url: null });
-      expect(await storedEvent(runId, "handoff.requested")).toEqual({ message: zh, url: null });
+      expect((await runEvents(token, runId)).find((e) => e.type === "handoff.requested")?.data).toEqual({ message: zh, url: null, lang: "zh" });
+      expect(await storedEvent(runId, "handoff.requested")).toEqual({ message: zh, url: null, lang: "zh" });
 
       // One-off answers (preview, quality tests, MCP): the answer left empty is the version, in the model's tool result too.
       repeating.repeat = false;
@@ -1049,8 +1067,10 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       // Read as written, also when masked: an address alone shows no words, so the page's language counts.
       await admin("PATCH", `/assistants/${a.id}`, { redactPii: true }, 200);
       expect((await once("mario.rossi@example.com", [], "zh-CN")).answer).toBe(zh);
+      // Without a version: the main message as written, after a line in Chinese (1.0.46).
       await admin("PATCH", `/assistants/${a.id}`, { handoff: handoff({}) }, 200);
-      expect(await once()).toEqual({ answer: main, told: expect.stringContaining(`"${main}"`) });
+      const kept = `${texts("zh").handoffOriginal}\n${main}`;
+      expect(await once()).toEqual({ answer: kept, told: expect.stringContaining(`"${kept}"`) });
     });
   });
 

@@ -148,6 +148,8 @@ export interface Strings {
   signIn: string;
   /** Shown instead of the chat while the widget is paused (1.0.45), with the widget's notice and links. */
   paused: string;
+  /** Under a question the server did not take because the widget is paused (1.0.46): its text waits in the box. */
+  notSent: string;
   /** An answer still being written that the widget cannot follow (e.g. after a reload, on an older server). */
   stillWriting: string;
   /** A question waiting for the answer being written before it. */
@@ -173,6 +175,12 @@ export interface Strings {
   personUnread: string;
   /** Handed back to the assistant while the request stays in the team's queue. */
   handoffReleased: string;
+  /** The paused text while a request for a person waits (also once handed back): the assistant does not answer, a person still can. */
+  handoffReleasedPaused: string;
+  /** Handed back while the widget is paused: only what happened (the paused text under it says the rest). */
+  handoffLeft: string;
+  /** The same for a request closed while the widget is paused (handoffClosed invites questions the widget would refuse). */
+  handoffClosedPaused: string;
   /** After a while waiting for a person. */
   handoffWaitLong: string;
   /** Short fixed tag next to the assistant's name: it is an AI system. */
