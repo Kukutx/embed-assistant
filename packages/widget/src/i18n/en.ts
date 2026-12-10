@@ -99,6 +99,7 @@ export default {
   privacyAckText: "I have read the [privacy notice]",
   privacyAckButton: "I have read",
   privacyAckRequired: "Before your first question, please confirm that you have read the privacy notice.",
+  privacyAckSearch: "Your search runs once you confirm that you have read the privacy notice.",
   tableLabel: "Table",
   codeLabel: "Code",
   tabsLabel: "Sections",

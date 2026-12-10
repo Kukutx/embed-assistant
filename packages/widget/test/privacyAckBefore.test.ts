@@ -228,6 +228,36 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     expect(w.$(".ga-help .ga-ack")).toBeNull();
   });
 
+  /** Searches from the Help tab until the notice is asked for; resolves with its button, which has the focus. */
+  async function searchHeldBack(w: ReturnType<typeof mount>) {
+    w.handle.showHelp();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    const box = w.$<HTMLInputElement>(".ga-help .ga-search-input")!;
+    box.value = "carta d'identità";
+    box.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await until(() => w.$(".ga-help .ga-ack") && !w.$(".ga-help .ga-ack")!.hidden);
+    const button = w.$<HTMLButtonElement>(".ga-help .ga-ack-btn")!;
+    await until(() => w.root.activeElement === button);
+    return button;
+  }
+  const live = (w: ReturnType<typeof mount>) => w.$(".ga-sr[aria-live]")!;
+
+  it("a search held back says why, above the notice, in the words read out; the line goes once the search runs", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    // Between the search box and the notice: the search waits for the acknowledgement.
+    const why = w.$(".ga-help > .ga-status")!;
+    expect(why.textContent).toBe(IT.privacyAckSearch);
+    expect(why.previousElementSibling).toBe(w.$(".ga-help .ga-search"));
+    expect(why.nextElementSibling!.contains(w.$(".ga-help .ga-ack"))).toBe(true);
+    await until(() => live(w).textContent === IT.privacyAckSearch);
+
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
+  });
+
   it("a notice changed after the settings were read: given in the Help tab, the search goes on with the new version", async () => {
     // The settings read at load hold v1; the administrator has since changed the notice, so the server asks for v2.
     const s = server({ config: ACK, search: true, searchVersion: "v2" });
