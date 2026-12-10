@@ -269,15 +269,11 @@ export class Composer {
     this.syncSendButton();
   }
 
-  /**
-   * The input's height for its text. Hidden (e.g. a question put back behind the paused view) it has no size to read,
-   * so it keeps the default and is sized again once shown.
-   */
+  /** The input's height for its text; again once shown, as a hidden input (behind the paused view) has none to read. */
   fit() {
     const { input } = this;
     input.style.height = "auto";
-    const height = input.scrollHeight;
-    input.style.height = input.value && height ? `${Math.min(height, 150)}px` : "";
+    input.style.height = input.value ? `${Math.min(input.scrollHeight, 150)}px` : "";
   }
 
   private number(n: number): string {

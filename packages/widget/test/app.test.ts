@@ -1638,6 +1638,10 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => w.$(".ga-msg-user") && follows.length === 1);
     follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
     await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    // Read out from here on: the hand-back's notice, not the paused text on top of it.
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    const said: string[] = [];
+    new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
     // Paused by an administrator meanwhile; the person hands the conversation back.
     follows[0]!.push(handBack(10));
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleasedPaused));
@@ -1655,6 +1659,8 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$$(".ga-system").filter((n) => n.textContent === IT.handoffReleasedPaused)).toHaveLength(1);
     await tick();
     expect(w.$(".ga-sr[aria-live=polite]")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(said).toContain(IT.handoffReleasedPaused);
+    expect(said).not.toContain(IT.paused);
     expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
     // Taken over again: the conversation with the person, and the input, come back.
     follows[0]!.push(
@@ -1663,6 +1669,30 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.agentJoined.replace("{name}", "Luca")));
+  });
+
+  it("a request waiting while paused, handed back once the pause is over: the chat and its input come back (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    let reads = 0;
+    const w = mount(undefined, {}, (path, method, body, init) =>
+      path.endsWith("/config")
+        ? json({ ...config(), paused: ++reads === 1 ? { mode: "notice" } : null })
+        : path === "/v1/conversations/conv_1"
+          ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null })
+          : route(path, method, body, init),
+    );
+    w.handle.open();
+    // Paused while the request waits: the paused view in the input's place.
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    // Resumed meanwhile; the request is handed back without anyone having taken it: the settings read again say so.
+    follows[0]!.push(handBack(10));
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleased));
+    expect(reads).toBe(2);
+    await until(() => !w.$("#ga-paused-text"));
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
   });
 
   it("handed back while the settings read again never answer: the notice after a few seconds, in order, and questions still go (1.0.46)", async () => {
