@@ -2900,8 +2900,9 @@ export const ConsoleLogin = z.object({ token: z.string(), expiresAt: Timestamp, 
 
 // ---------------------------------------------------------------------------
 // Console accounts (1.0.44): passwords, second factor, set-password links.
-// Failures carry `details.reason`: sign_in_failed, tenant_required, password_rule (+ `rule`),
-// link_invalid, pending_expired, code_wrong, passwords_off, no_password.
+// Failures carry `details.reason`: sign_in_failed, account_disabled (1.0.46: the password is right, the account
+// disabled), tenant_required, password_rule (+ `rule`), link_invalid, pending_expired, code_wrong, passwords_off,
+// no_password.
 // ---------------------------------------------------------------------------
 
 /** GET /auth/methods: how people can sign in to the console on this server. */

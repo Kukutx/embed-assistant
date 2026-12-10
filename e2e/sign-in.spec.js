@@ -88,6 +88,56 @@ test("a new installation offers the admin key first, with the password folded", 
   await expect(page.locator(".side .who .avatar svg.icon")).toHaveCount(1);
 });
 
+test("a disabled person who enters the right password reads why, in Italian and in English", async ({ page, request, baseURL }) => {
+  allowConsoleError(page, /status of 403 .*\/auth\/password/);
+  const u = await invite(request, "editor");
+  const link = await (await admin(request, "POST", `/users/${u.id}/password-link`, { purpose: "invite", send: false })).json();
+  const token = new URL(link.url.replace("#/set-password", "set-password")).searchParams.get("token");
+  expect((await request.post("/auth/password-link", { headers: { origin: baseURL }, data: { token, password: PW } })).status()).toBe(200);
+  expect((await admin(request, "PATCH", `/users/${u.id}`, { disabled: true })).status()).toBe(200);
+  try {
+    await page.addInitScript(() => localStorage.getItem("m-ai-a-admin-lang") || localStorage.setItem("m-ai-a-admin-lang", "it"));
+    await page.goto("/admin/");
+    const message = page.locator(".login .notice.error");
+    // Two attempts in all: the run's password sign-ins share one address's limit (auth/limits.ts).
+    for (const [language, text] of [
+      ["it", "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore."],
+      ["en", "Your access has been deactivated: ask an owner or administrator."],
+    ]) {
+      // The language picker under the card, as a person would use it.
+      if (language !== "it") await page.locator(".login-lang select").selectOption(language);
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      await page.locator(".login input[type=email]").first().fill(u.email);
+      await page.locator('.login input[autocomplete="current-password"]').fill(PW);
+      await page.locator(".login form.signin-form button[type=submit]").click();
+      await expect(message).toHaveText(text);
+      await expect(message).toHaveAttribute("role", "alert");
+      await expect(title(page)).toHaveCount(0);
+    }
+  } finally {
+    await admin(request, "DELETE", `/users/${u.id}`);
+  }
+});
+
+test("Team: the confirmation to disable someone says they get no notice, in Italian", async ({ page, request }) => {
+  const u = await invite(request, "editor");
+  try {
+    await signIn(page, { lang: "it" });
+    await openPage(page, "team");
+    await page.locator("tr", { hasText: u.email }).getByRole("button", { name: "Disattiva", exact: true }).click();
+    const dlg = page.getByRole("dialog", { name: "Conferma l'operazione" });
+    await expect(dlg.locator(".confirm p")).toHaveText(
+      "Disattivare Sam Example? La persona esce dalla console e non può accedere finché qualcuno non la riattiva. Non riceve alcun avviso: diglielo tu.",
+    );
+    // Cancel leaves the person as they were.
+    await dlg.getByRole("button", { name: "Annulla" }).click();
+    await expect(dlg).toHaveCount(0);
+    expect((await (await admin(request, "GET", "/users")).json()).find((x) => x.id === u.id).disabled).toBe(false);
+  } finally {
+    await admin(request, "DELETE", `/users/${u.id}`);
+  }
+});
+
 test("the password form shows in a browser without Element.checkVisibility (Safari before 17.4)", async ({ page }) => {
   await english(page);
   await page.addInitScript(() => {

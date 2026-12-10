@@ -4,6 +4,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## 1.0.46 (Unreleased)
 
+### Changed
+
+- **A disabled person who enters the right password is told why.** The sign-in page reads «Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore.» ("Your access has been deactivated: ask an owner or administrator.", in every console language) instead of «E-mail o password errate, oppure troppi tentativi», before any two-step verification (`POST /auth/password` answers `403` with `reason: account_disabled`). Nothing is revealed without the right password: a wrong password, an unknown e-mail, held attempts, and an organization that is suspended or does not allow passwords keep the one answer, in the same time, and the attempt still counts toward the holds. Where one e-mail has accounts in several organizations, the disabled ones are now checked too (still at most 5, enabled ones first), so the password works for an enabled account as before. Single sign-on, admin keys and **Forgot password?** do not change. **Disable** in **Team and sign-in** now also says «Non riceve alcun avviso: diglielo tu.» ("They get no notice: tell them yourself."). Nothing to do at the upgrade.
+
 ### Fixes
 
 - **`pnpm rotate-secrets` reads the checkout's `.env`**, as `pnpm migrate`, `pnpm seed` and `pnpm console-access` do. In a source checkout it stopped with "Invalid configuration" unless `DATABASE_URL` and `SECRET_KEY` were set in the shell. Installed servers run `node dist/cli/rotateSecrets.js` and are not affected.

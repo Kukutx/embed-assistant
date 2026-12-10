@@ -2202,5 +2202,7 @@
 "The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.": "L'ultimo aggiornamento si è fermato al numero massimo di pagine ({0}) e ne ha trovate altre: non è stato eliminato nient'altro.",
 "The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.": "L'ultimo aggiornamento si è fermato al numero massimo di pagine ({0}) e l'elenco ne contiene altre: non è stato eliminato nient'altro.",
 "1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "È stata eliminata 1 pagina che non esiste più (o che ora chiede l'accesso).",
-"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "Sono state eliminate {0} pagine che non esistono più (o che ora chiedono l'accesso)."
+"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "Sono state eliminate {0} pagine che non esistono più (o che ora chiedono l'accesso).",
+"Your access has been deactivated: ask an owner or administrator.": "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore.",
+"They get no notice: tell them yourself.": "Non riceve alcun avviso: diglielo tu."
 }
