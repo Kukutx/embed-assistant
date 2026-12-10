@@ -66,6 +66,15 @@ export function resolveWidgetDir(configured: string | undefined): string {
 }
 export const CONSOLE_DIR = join(here, "..", "..", "static");
 
+/**
+ * The demo page's rule. It is served on the console's origin, whose tabs hold console sign-ins: scripts and requests
+ * only from this server (the page's own script and the widget's), images also from https sites (a widget's own icon),
+ * styles inline as well (the page's own, and the widget's in browsers without constructed stylesheets), and no page
+ * may frame it.
+ */
+export const DEMO_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 const tooLarge = (c: Context) => {
   const body: ErrorBody = { error: { code: ErrorCode.BadRequest, message: "request body too large" } };
   return c.json(body, 413);
@@ -205,7 +214,7 @@ export function createApp(s: Services): Hono<AppEnv> {
           "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
       },
     });
-    const demoHeaders = serveDir({ root: CONSOLE_DIR, cacheControl: () => "no-cache" });
+    const serveDemo = serveDir({ root: CONSOLE_DIR, cacheControl: () => "no-cache", headers: { "content-security-policy": DEMO_CSP } });
     // The browser side of passkeys, from its package (the console has no build step), loaded only when used.
     const webauthn = webAuthnBundle();
     app.get("/admin/vendor/webauthn.js", (c) => {
@@ -215,8 +224,9 @@ export function createApp(s: Services): Hono<AppEnv> {
     app.get("/", (c) => c.redirect("/admin/"));
     app.get("/admin", (c) => c.redirect("/admin/"));
     app.get("/admin/*", async (c) => (await serveConsole(c, `admin/${c.req.path.slice("/admin/".length) || "index.html"}`)) ?? c.notFound());
-    // The demo page embeds the widget like a third-party site would, so it gets no restrictive CSP.
-    app.get("/demo", async (c) => (await demoHeaders(c, "demo.html")) ?? c.notFound());
+    // The demo page embeds the widget like a third-party site would, on the console's origin: its own rule (DEMO_CSP).
+    app.get("/demo", async (c) => (await serveDemo(c, "demo.html")) ?? c.notFound());
+    app.get("/demo/demo.js", async (c) => (await serveDemo(c, "demo.js")) ?? c.notFound());
     const sites = demoSitesPayload();
     app.get("/demo/sites.json", (c) => {
       c.header("cache-control", "no-cache");

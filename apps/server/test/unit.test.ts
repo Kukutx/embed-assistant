@@ -14,9 +14,9 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
+import { asksFor, coversPassage, coversQuestion, keptApart, leadingSources, liftTopic, namesPage, nearDuplicate, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -335,6 +335,16 @@ describe("prompt", () => {
     // A link whose text is a number is not a citation (the widget shows it as a link).
     expect(extractCitations("See [1](https://example.com/a) and [2].", sources).map((x) => x.index)).toEqual([2]);
   });
+  it("shows a passage's links as their text in the citation's snippet", () => {
+    const content =
+      'Per fare domanda usa [il modulo online](https://comune.example/servizi/sad?id=4&a[7]=1) oppure [prenota un appuntamento](/prenota "Prenota").\n' +
+      `![Logo del Comune](/logo.png) ${"Testo del servizio. ".repeat(20)}`;
+    const c = toCitation({ index: 1, documentId: "d1", title: "Assistenza domiciliare", url: "https://comune.example/sad", heading: null, content });
+    expect(c.snippet.startsWith("Per fare domanda usa il modulo online oppure prenota un appuntamento. Logo del Comune Testo del servizio.")).toBe(true);
+    // No address in the text, and none counts towards its length.
+    expect(c.snippet).not.toMatch(/https?:|\]\(|\/prenota|logo\.png/);
+    expect(c.snippet).toHaveLength(241);
+  });
   it("takes the citation markers out of an earlier answer, not its links", () => {
     expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");
     // Markers in a row go with the commas between them; markers in brackets with the brackets.
@@ -362,6 +372,104 @@ describe("prompt", () => {
     expect(withoutCitationMarks("Start:\n\n~~~\nx[1]")).toBe("Start:\n\n~~~\nx[1]");
     expect(withoutCitationMarks("See the form [1].\n\n[1]: https://example.com/form")).toBe("See the form.\n\n[1]: https://example.com/form");
   });
+  it("keeps the markers of an answer's citations and drops the others", () => {
+    const cited = [{ index: 1 }, { index: 3 }];
+    // Known markers stay exactly as written, groups included.
+    const ok = "Open on Monday [1]. Forms [1][3], fees ([1], [3]) and [3](https://example.com/f).";
+    expect(withKnownCitationMarks(ok, cited)).toBe(ok);
+    // A number with no citation goes, with the space before it; a group keeps its known markers and their separators.
+    expect(withKnownCitationMarks("Open on Monday [2]. Forms [1][7] and fees [7], [3].", cited)).toBe("Open on Monday. Forms [1] and fees [3].");
+    expect(withKnownCitationMarks("Vedi ([2], [1], [9], [3]). 开放时间[1]、[8]。详见[0]。", cited)).toBe("Vedi ([1], [3]). 开放时间[1]。详见。");
+    expect(withKnownCitationMarks("Online [5], [6],.", cited)).toBe("Online.");
+    // An answer that cites nothing (a refusal, a stopped answer) keeps no marker, and every word.
+    expect(withKnownCitationMarks("Puoi accedere con SPID [1], CIE [2] o CNS [3].", [])).toBe("Puoi accedere con SPID, CIE o CNS.");
+    // Links, code and link definitions stay as written.
+    const code = "Use `a[9]`, [9](https://example.com/n) or:\n\n```js\nconst b = a[9];\n```\n\n[9]: https://example.com/form";
+    expect(withKnownCitationMarks(code, cited)).toBe(code);
+  });
+  it("leaves links, addresses and reference-style labels as written, and reads numbers as the widget shows them", () => {
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const cited = (text: string) => citedAnswer(text, three);
+    const same = (text: string, indexes: number[]) => {
+      const r = cited(text);
+      expect(r.text, text).toBe(text);
+      expect(r.citations.map((c) => c.index), text).toEqual(indexes);
+    };
+    // A number inside a link's target or a bare address is part of it, not a source.
+    same("[Modulo](https://comune.example/a[7]) ok [1].", [1]);
+    same("[Modulo](/servizi/a[7]) e [modulo](./b[2]) ok [1].", [1]);
+    same("Indirizzo https://comune.example/p?a[7]=1&b[1]=2 qui.", []);
+    // A link whose text is a number in brackets, and a reference-style label: shown as numbers, never changed.
+    same("Link [[7]](https://comune.example/fonte) e [[1]](https://comune.example/uno).", [1]);
+    same("Vedi il [modulo][7] e [modulo][1].\n\n[7]: https://comune.example/m", [1]);
+    // Code is not read as sources, and stays as written.
+    same("Usa `a[1]` e\n\n```\nb[2]\n```\n", []);
+    // The same in an earlier answer: only its markers go.
+    expect(withoutCitationMarks("[Modulo](https://comune.example/a[7]) ok [1]. Vedi https://comune.example/p?a[7]=1 [2].")).toBe(
+      "[Modulo](https://comune.example/a[7]) ok. Vedi https://comune.example/p?a[7]=1.",
+    );
+  });
+  it("reads numbers written loosely as markers", () => {
+    const two = [1, 2].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const r = citedAnswer("Valori [1.2] e [1,2] e [1, 2] e [ 1 ] e [2、1] e [1, 7] e [2024].", two);
+    expect(r.text).toBe("Valori [1.2] e [1][2] e [1][2] e [1] e [2][1] e [1] e [2024].");
+    expect(r.citations.map((c) => c.index)).toEqual([1, 2]);
+    // A range of sources the answer has; one that goes past them, backwards or too far may name something else.
+    expect(normalizeCitationMarks("A [1-2] B [1–2] C [1-3] D [2-1] E [1-30]", new Set([1, 2]))).toBe("A [1][2] B [1][2] C [1-3] D [2-1] E [1-30]");
+    expect(citedAnswer("Online [1-3].", two).text).toBe("Online [1-3].");
+    // Links, code and addresses stay as written.
+    expect(normalizeCitationMarks("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]", new Set([1, 2]))).toBe("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]");
+    // Brackets that may hold other numbers stay as written: none of them a source (years of age), a decimal, a leading zero.
+    const other = "Età [18, 65] anni; aliquota [0,76] per mille; codice [01, 2]; tra [01-02].";
+    expect(citedAnswer(other, two)).toEqual({ text: other, citations: [] });
+    expect(citedAnswer(`${other} Online [1, 7].`, two).text).toBe(`${other} Online [1].`);
+    // An answer that cites nothing keeps no marker, loose ones included, and keeps the other brackets.
+    expect(citedAnswer("Sì [1, 2], vedi [ 2 ], età [18, 65].", two, false)).toEqual({ text: "Sì, vedi, età [18, 65].", citations: [] });
+  });
+  it("reads and removes source numbers in linear time, whatever the model writes", () => {
+    const N = 32_000;
+    /** Each input built for a given length: runs of spaces, brackets, links and addresses left open. */
+    const inputs: Record<string, (n: number) => string> = {
+      "spaces, then a letter": (n) => `${" ".repeat(n)}x`,
+      "tabs, then an open bracket": (n) => `${"\t".repeat(n)}[1`,
+      "spaces around a number in brackets": (n) => `(${" ".repeat(n / 2)}[1]${" ".repeat(n / 2)}x`,
+      "spaces after a number": (n) => `[1]${" ".repeat(n)}x`,
+      "commas and spaces after a number": (n) => `[1]${" , ".repeat(n / 3)}x`,
+      "numbers and spaces": (n) => `${"[1] ".repeat(n / 4)}(`,
+      "open brackets": (n) => "[".repeat(n),
+      "open brackets and spaces": (n) => "[ ".repeat(n / 2),
+      "lists left open": (n) => "[1, ".repeat(n / 4),
+      "ranges left open": (n) => "[1 - ".repeat(n / 5),
+      "link targets left open": (n) => "](".repeat(n / 2),
+      "links with a number, left open": (n) => "[[1]](a".repeat(n / 7),
+      "labels left open": (n) => "[a".repeat(n / 2),
+      addresses: (n) => "https://a".repeat(n / 9),
+      backticks: (n) => "`".repeat(n),
+      "backticks and spaces": (n) => "` ".repeat(n / 2),
+    };
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const time = (text: string) => {
+      const t0 = performance.now();
+      citedAnswer(text, three);
+      withoutCitationMarks(text);
+      return performance.now() - t0;
+    };
+    for (const [name, make] of Object.entries(inputs)) {
+      const whole = make(N);
+      const part = make(N / 4);
+      // Linear: well under a millisecond per thousand characters, so only time that grows faster than the text fails.
+      // The fastest of up to five interleaved runs: a pause of a busy machine hits one run, not all of them.
+      let full = Infinity;
+      let quarter = Infinity;
+      let linear = false;
+      for (let i = 0; i < 5 && !linear; i++) {
+        full = Math.min(full, time(whole));
+        quarter = Math.min(quarter, time(part));
+        linear = full < 20 || full < 8 * quarter + 20;
+      }
+      expect(linear, `${name}: ${Math.round(full)} ms for the whole text, ${Math.round(quarter)} ms for a quarter of it`).toBe(true);
+    }
+  }, 120_000);
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([
       { role: "assistant", content: "hello" },
@@ -681,6 +789,73 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage([billing], third)).toBe(false);
     expect(coversPassage([billing, returns], third)).toBe(true);
     expect(SECTION_COPIES).toBe(1);
+  });
+});
+
+describe("near copies told apart by the question", () => {
+  const office = (name: string, user: string) => ({
+    title: `Ufficio ${name}`,
+    heading: `Ufficio ${name}`,
+    content: `Ufficio del Comune. Indirizzo: Piazza della Torre 1, 98765 Valdoro. Email: ${user}@comune.example.it. Per un appuntamento chiama il centralino.`,
+  });
+  const anagrafe = office("Anagrafe", "anagrafe");
+  const tributi = office("Tributi", "tributi");
+
+  it("reads the question as the keyword search does: an e-mail address is its words", () => {
+    // "it" is a stop word; "tributi", "comune" and "example" remain, and only "tributi" is Tributi's own.
+    expect(queryTokens("tributi@comune.example.it")).toEqual(["tributi", "comune", "example"]);
+    expect(asksFor(queryTokens("A chi scrivo all'indirizzo tributi@comune.example.it?"), tributi, anagrafe)).toBe(true);
+    expect(asksFor(queryTokens("A chi scrivo all'indirizzo tributi@comune.example.it?"), anagrafe, tributi)).toBe(false);
+    // A word both have, or none of the question's words: nothing of its own is asked for.
+    expect(asksFor(queryTokens("Come prenoto un appuntamento con l'ufficio?"), tributi, anagrafe)).toBe(false);
+    expect(asksFor([], tributi, anagrafe)).toBe(false);
+  });
+
+  it("counts the title and heading, accents and short numbers as the keyword search does", () => {
+    // The same text under another office's name: the name is in its heading.
+    const named = { ...anagrafe, title: "Ufficio Attività produttive", heading: "Ufficio Attività produttive" };
+    expect(asksFor(queryTokens("orari attività produttive"), named, anagrafe)).toBe(true);
+    // Unaccented, the keyword search does not find "attività" either.
+    expect(asksFor(queryTokens("orari attivita produttive"), { ...named, title: "Ufficio Attività", heading: "Ufficio Attività" }, anagrafe)).toBe(false);
+    const desk = (n: string) => ({ title: `Sportello ${n}`, heading: `Sportello ${n}`, content: anagrafe.content });
+    expect(asksFor(queryTokens("sportello 3"), desk("3"), desk("2"))).toBe(true);
+    // A word that only starts like a question's word in the other passage does not count as missing there.
+    expect(asksFor(queryTokens("uffici"), { ...anagrafe, content: `${anagrafe.content} Uffici aperti.` }, anagrafe)).toBe(false);
+  });
+
+  it("keeps listing entries, cards and verified answers as copies", () => {
+    const tokens = queryTokens("notizie ufficio anagrafe");
+    const entry = { title: "Notizie", heading: "Notizie › Ufficio Anagrafe", content: anagrafe.content };
+    expect(asksFor(tokens, entry, anagrafe)).toBe(true);
+    expect(keptApart(tokens, entry, anagrafe)).toBe(false);
+    expect(keptApart(tokens, anagrafe, entry)).toBe(false);
+    expect(keptApart(queryTokens("tributi"), { ...tributi, verified: true }, anagrafe)).toBe(false);
+    expect(keptApart(queryTokens("tributi"), tributi, { ...anagrafe, verified: true })).toBe(false);
+    expect(keptApart(queryTokens("tributi"), tributi, anagrafe)).toBe(true);
+  });
+
+  it("lets a follow-up search add a copy with a word of its question the given passage lacks", () => {
+    const same = { ...tributi, content: anagrafe.content };
+    expect(coversPassage([anagrafe], same)).toBe(true);
+    expect(coversPassage([anagrafe], same, queryTokens("ufficio tributi"))).toBe(false);
+    expect(coversPassage([anagrafe], same, queryTokens("ufficio anagrafe"))).toBe(true);
+  });
+
+  it("keeps a copy set aside out of a follow-up search unless it has a word of that search the given passage lacks", async () => {
+    const sources = [{ ...anagrafe, index: 1, documentId: "doc_a", url: null, chunkId: "chk_a", copies: [{ ...tributi, index: 1, documentId: "doc_t", url: null, chunkId: "chk_t" }] }];
+    const excluded: string[][] = [];
+    const search = knowledgeSearch(sources, async (_q, exclude) => (excluded.push([...exclude]), []));
+    await search("orari per un appuntamento");
+    await search("email dell'ufficio tributi");
+    expect(excluded).toEqual([["chk_a", "chk_t"], ["chk_a"]]);
+  });
+
+  it("calls two passages copies at 80% of the smaller one's word runs, not at 60% nor only at 95%", () => {
+    const runs = (n: number, from = 0) => new Set(Array.from({ length: n }, (_, i) => `r${from + i}`));
+    const ten = runs(10);
+    // Nine of ten runs shared: a copy (not at a bar of 95%); six of ten: not a copy (it would be at 50%).
+    expect(nearDuplicate(ten, new Set([...runs(9), ...runs(5, 100)]))).toBe(true);
+    expect(nearDuplicate(ten, new Set([...runs(6), ...runs(5, 100)]))).toBe(false);
   });
 });
 

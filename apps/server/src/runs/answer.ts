@@ -8,14 +8,15 @@ import type { Citation, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
-import { coversPassage, parallelSections, retrieve } from "../knowledge/retrieve.js";
+import { coversPassage, keptApart, parallelSections, retrieve } from "../knowledge/retrieve.js";
+import { queryTokens } from "../knowledge/tokenize.js";
 import { metrics } from "../lib/metrics.js";
 import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -73,17 +74,20 @@ export function knowledgeSearch(
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
     // Passages already given, and the copies of their text set aside for them, are left out of the search itself:
     // its per-document limit goes to new passages, and a copy set aside (often an older summary) does not come back as new.
-    // A same-named section of another page set aside with them ("Opening hours" of another office) holds that page's own facts: it stays findable.
+    // A same-named section of another page set aside with them ("Opening hours" of another office) holds that page's own facts: it stays findable,
+    // and so does a copy with a word of this question that the given passage lacks (another office's name or e-mail).
+    const query = q.slice(0, 300);
+    const asked = queryTokens(query);
     const given = sources
-      .flatMap((s) => [s, ...(s.copies ?? []).filter((c) => !parallelSections(s, c))])
+      .flatMap((s) => [s, ...(s.copies ?? []).filter((c) => !parallelSections(s, c) && !keptApart(asked, c, s))])
       .flatMap((s) => (s.chunkId ? [s.chunkId] : []));
-    const found = await find(q.slice(0, 300), given);
+    const found = await find(query, given);
     const fresh: SourcePassage[] = [];
     for (const f of found) {
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
       if (seen.has(k) || sources.length + fresh.length >= max) continue;
       // Another page's copy of text the model already has (a listing repeating an article) adds nothing.
-      if (coversPassage([...sources, ...fresh].filter((x) => x.documentId !== f.documentId), f)) continue;
+      if (coversPassage([...sources, ...fresh].filter((x) => x.documentId !== f.documentId), f, asked)) continue;
       seen.add(k);
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }
@@ -241,5 +245,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   // The widget shows the handoff confirmation on its own; here the answer is all there is.
   else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
-  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, cited ?? sources), sources, handoff, refused, deploymentId, model });
+  // As a widget answer is stored: loose numbers as markers, without markers that name no citation.
+  const { text: answer, citations } = citedAnswer(text, cited ?? sources, !refused);
+  return result({ answer: answer.trim(), citations, sources, handoff, refused, deploymentId, model });
 }

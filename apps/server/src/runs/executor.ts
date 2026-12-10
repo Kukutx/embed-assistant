@@ -22,7 +22,7 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -41,6 +41,7 @@ import { answerLanguage, handoffForeign, localizedDefault, messages, ownVersion,
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
+import { unansweredAnswer } from "../insights/unanswered.js";
 
 export interface RunSubject {
   id: string;
@@ -459,6 +460,8 @@ export class RunExecutor {
     /** The answer is stored as complete. */
     let answered = false;
     let text = "";
+    /** The passages the answer is given, once found (the same array as `sources` below). */
+    let passages: SourcePassage[] = [];
     let deploymentId: string | null = null;
     /** The deployment that answered is the built-in extractive mode (as the router reports it: also its stand-in). */
     let builtin = false;
@@ -578,6 +581,7 @@ export class RunExecutor {
           }),
         );
       const sources: SourcePassage[] = a.source_ids.length && !termHit ? await retrieveFor(query) : [];
+      passages = sources;
       const blocked: GuardrailVerdict | null = await guard;
       if (blocked) {
         sources.length = 0;
@@ -805,8 +809,11 @@ export class RunExecutor {
       await flush();
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
-      // Refusals cite nothing, even when the model numbered sources in them.
-      const citations = refused || guardrail ? [] : extractCitations(text, cited ?? sources);
+      // Refusals cite nothing, even when the model numbered sources in them. Stored, sent and shown with loose numbers
+      // as markers and without markers that name no citation (message.completed replaces the streamed text).
+      const cleaned = citedAnswer(text, cited ?? sources, !(refused || guardrail));
+      text = cleaned.text;
+      const citations = cleaned.citations;
       if (toolLog.length) await sql`UPDATE messages SET tool_calls = ${sql.json(toolLog)} WHERE id = ${assistantMsg.id}`;
       // Stored with the answer: it only quotes the sources, and why.
       const why = quotedHandoff ? "none" : extractiveReason(job, builtin);
@@ -815,6 +822,16 @@ export class RunExecutor {
       // nothing (stored with the run's completion below, so a run that does not complete is not counted).
       const noFit = !!mode && !citations.length && sources.length > 0;
       if (noFit) sources.length = 0;
+      // Whether Insights counts it as a question without an answer (stored with the run's completion below).
+      const unanswered = unansweredAnswer({
+        passages: sources.length,
+        cited: citations.length,
+        guardrail: !!guardrail,
+        refused,
+        grounded: a.grounded_only,
+        searched: toolLog.some((x) => x.name === SEARCH_TOOL),
+        otherMaterial: toolLog.some((x) => x.name !== SEARCH_TOOL && x.name !== HANDOFF_TOOL) || !!files?.length || attached.length > 0 || !!memory?.length,
+      });
       const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
@@ -845,7 +862,7 @@ export class RunExecutor {
       const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
           input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
-          timings = ${sql.json(timings as never)}${noFit ? sql`, source_count = 0` : sql``}
+          timings = ${sql.json(timings as never)}, unanswered = ${unanswered}${noFit ? sql`, source_count = 0` : sql``}
         WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       usageCounted = true;
@@ -925,7 +942,8 @@ export class RunExecutor {
             usageCounted = true;
             this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : err);
             // A complete answer stays as it is (the run ended while adding suggestions).
-            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
+            // Stored without citations, so without their markers too.
+            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, citedAnswer(text, passages, false).text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
             if (cancelled) await bus.appendNext(job.runId, "run.cancelled", paused ? { reason: "widget_paused", message: t.paused } : {});

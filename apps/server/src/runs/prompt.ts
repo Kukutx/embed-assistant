@@ -316,8 +316,9 @@ export function citationTitle(s: Pick<SourcePassage, "title" | "heading">): stri
 }
 
 export function toCitation(s: SourcePassage): Citation {
-  // A verified answer's passage starts with its question, which is already the citation's title.
-  const snippet = (s.verified ? answerPart(s) : s.content).replace(/\s+/g, " ").trim();
+  // A verified answer's passage starts with its question, which is already the citation's title. The snippet is plain
+  // text (a tooltip, a preview): a link in the passage shows as its text, without its address.
+  const snippet = (s.verified ? answerPart(s) : s.content).replace(PASSAGE_LINK, "$1").replace(/\s+/g, " ").trim();
   return {
     index: s.index,
     documentId: s.documentId,
@@ -329,25 +330,80 @@ export function toCitation(s: SourcePassage): Citation {
   };
 }
 
+/** Code: fenced blocks and inline spans. */
+const CODE = /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|(?<ticks>`+)[^\n]*?\k<ticks>/u.source;
+/** A link definition ("[1]: https://…"). */
+const DEFINITION = /^ {0,3}\[\d{1,2}\]:.*$/u.source;
+/** A link's target "(…)", with one level of parentheses inside and an optional title, as the widget reads it. */
+const TARGET = /\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/u.source;
+/** A bare web address, as the widget reads it. */
+const ADDRESS = /https?:\/\/[^\s<>()]+/u.source;
+/** Never a source number, never changed: code, link definitions, a link's target and a bare address ("…?a[7]=1"). */
+const SKIP = `${CODE}|${DEFINITION}|\\]${TARGET}|${ADDRESS}`;
 /**
- * Citations actually referenced in the answer, in index order. Invalid numbers are ignored, and so is
- * a link written as "[2](url)", as the widget reads it.
+ * Read as source numbers (the widget shows them), never changed: a link whose text is one ("[[1]](https://…)") and a
+ * reference-style link's label ("[the form][1]", text that is not a number right before it).
  */
-export function extractCitations(answer: string, sources: SourcePassage[]): Citation[] {
-  const used = new Set<number>();
-  for (const m of answer.matchAll(/\[(\d{1,2})\](?!\()/g)) used.add(Number(m[1]));
-  return sources.filter((s) => used.has(s.index)).map(toCitation);
-}
-
-/** Left as written: code (fenced blocks, inline spans) and link definitions ("[1]: https://…"). */
-const NOT_MARKS = /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|(?<ticks>`+)[^\n]*?\k<ticks>|^ {0,3}\[\d{1,2}\]:.*$/u;
+const KEEP = `\\[\\[\\d{1,2}\\]\\]${TARGET}|\\[(?!\\d{1,2}\\])[^\\[\\]\\n]+\\]\\[\\d{1,2}\\]`;
+const SKIPPED = new RegExp(SKIP, "gmu");
+/** A Markdown link or image in a passage ("[the form](https://…)"), its text (with one level of brackets) in group 1. */
+const PASSAGE_LINK = new RegExp(`!?\\[((?:[^\\[\\]\\n]|\\[[^\\[\\]\\n]*\\])*)\\]${TARGET}`, "gu");
 const MARK = /\[\d{1,2}\](?!\()/u.source;
-/** Between markers in a row ("[1], [2]", "[1]、[2]"): spaces and a list comma, never a word. */
-const JOIN = /[ \t]*[,;、，；]?[ \t]*/u.source;
+/** Between markers in a row ("[1], [2]", "[1]、[2]"): spaces and a list comma, never a word. One way to read each run of spaces. */
+const JOIN = /[ \t]*(?:[,;、，；][ \t]*)?/u.source;
 const MARKS = `${MARK}(?:${JOIN}${MARK})*`;
 /** A list comma left just before the end of the sentence ("online [1], [2]."). */
 const DANGLING = /(?:[ \t]*[,;、，；](?=[ \t]*[.!?。！？]))?/u.source;
-const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARKS}[ \\t]*\\)|[ \\t]*${MARKS}${DANGLING}`, "gmu");
+/**
+ * Marker groups, each with the spaces before it, outside what is never changed (group 1). A group starts only where no
+ * space or tab comes before, so each run of spaces is read once: the scan stays linear in the answer's length.
+ */
+const CITATION_MARKS = new RegExp(`(${SKIP}|${KEEP})|(?<![ \\t])[ \\t]*\\([ \\t]*${MARKS}[ \\t]*\\)|(?<![ \\t])[ \\t]*${MARKS}${DANGLING}`, "gmu");
+/** Numbers in one pair of brackets written loosely: a list ("[1, 2]", "[1,2]", "[1、2]") or one number with spaces ("[ 1 ]"); or a range ("[1-3]"). */
+const LOOSE_MARKS = new RegExp(
+  `(?<kept>${SKIP}|${KEEP})|(?<list>\\[[ \\t]*\\d{1,2}(?:[ \\t]*[,;、，；][ \\t]*\\d{1,2})*[ \\t]*\\](?!\\())|\\[[ \\t]*(?<lo>\\d{1,2})[ \\t]*[-–—][ \\t]*(?<hi>\\d{1,2})[ \\t]*\\](?!\\()`,
+  "gmu",
+);
+/** Longest range read as source numbers ("[1-10]"). */
+const RANGE_MOST = 10;
+
+/**
+ * Citations actually referenced in the answer, in index order: markers as the widget shows them. Invalid numbers are
+ * ignored, and so are code, a link written as "[2](url)", a link's target and a bare address.
+ */
+export function extractCitations(answer: string, sources: SourcePassage[]): Citation[] {
+  const used = new Set<number>();
+  for (const m of answer.replace(SKIPPED, " ").matchAll(/\[(\d{1,2})\](?!\()/g)) used.add(Number(m[1]));
+  return sources.filter((s) => used.has(s.index)).map(toCitation);
+}
+
+/** A number written as a source number would be: not 0 and no leading zero ("[0,76]" is a decimal, "[07]" a code). */
+const sourceLike = (n: string) => !n.startsWith("0");
+
+/**
+ * Source numbers written loosely, as markers: "[1, 2]" and "[1,2]" become "[1][2]", "[ 1 ]" becomes "[1]", when at
+ * least one of the numbers is one of `indexes` and each looks like a source number (sourceLike); otherwise the brackets
+ * may hold other numbers ("[18, 65]" years of age, "[0,76]" a decimal), so they stay as written, as text. A range
+ * ("[1-3]") becomes "[1][2][3]" only when it goes up, has at most RANGE_MOST numbers and each is one of `indexes`.
+ * Code, links and addresses stay as written.
+ */
+export function normalizeCitationMarks(answer: string, indexes: ReadonlySet<number>): string {
+  return answer.replace(LOOSE_MARKS, (match: string, ...rest: unknown[]) => {
+    const g = rest.at(-1) as { kept?: string; list?: string; lo?: string; hi?: string };
+    if (g.kept !== undefined) return match;
+    if (g.list !== undefined) {
+      const numbers = [...match.matchAll(/\d{1,2}/gu)].map((m) => m[0]);
+      if (!numbers.every(sourceLike) || !numbers.some((n) => indexes.has(Number(n)))) return match;
+      return numbers.map((n) => `[${n}]`).join("");
+    }
+    if (!sourceLike(g.lo!) || !sourceLike(g.hi!)) return match;
+    const lo = Number(g.lo);
+    const hi = Number(g.hi);
+    if (!(lo < hi && hi - lo < RANGE_MOST)) return match;
+    const range = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+    return range.every((n) => indexes.has(n)) ? range.map((n) => `[${n}]`).join("") : match;
+  });
+}
 
 /**
  * An earlier answer without its citation markers. They name the passages found for that turn; the
@@ -356,4 +412,44 @@ const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARK
  */
 export function withoutCitationMarks(answer: string): string {
   return answer.replace(CITATION_MARKS, (_, kept?: string) => kept ?? "");
+}
+
+const MARK_NUMBER = /\[(\d{1,2})\]/gu;
+
+/**
+ * An answer as stored and sent: markers that name none of its citations (a number the model made up, or any number
+ * in an answer that cites nothing, such as a refusal) are removed; the others stay as written. A group that loses
+ * all its markers goes as in withoutCitationMarks; one that keeps some loses each other marker with the separator
+ * before it. Code, links, addresses and reference-style labels stay as written.
+ */
+export function withKnownCitationMarks(answer: string, citations: Pick<Citation, "index">[]): string {
+  const known = new Set(citations.map((c) => c.index));
+  return answer.replace(CITATION_MARKS, (group: string, kept?: string) => {
+    if (kept !== undefined) return kept;
+    const marks = [...group.matchAll(MARK_NUMBER)];
+    const keep = marks.filter((m) => known.has(Number(m[1])));
+    if (keep.length === marks.length) return group;
+    if (!keep.length) return "";
+    const first = marks[0]!.index;
+    const last = marks.at(-1)!;
+    let out = group.slice(0, first);
+    marks.forEach((m, i) => {
+      if (!known.has(Number(m[1]))) return;
+      // The separator before this marker, unless it is the first one kept.
+      if (m !== keep[0]) out += group.slice(marks[i - 1]!.index + marks[i - 1]![0].length, m.index);
+      out += m[0];
+    });
+    return out + group.slice(last.index + last[0].length);
+  });
+}
+
+/**
+ * An answer as stored and sent, with the sources it cites: loose numbers as markers (normalizeCitationMarks), then
+ * the citations, then without markers that name none of them (withKnownCitationMarks). `cite` false: it cites nothing
+ * (a refusal, a guardrail's answer, a stopped answer), so it keeps no marker.
+ */
+export function citedAnswer(answer: string, sources: SourcePassage[], cite = true): { text: string; citations: Citation[] } {
+  const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
+  const citations = cite ? extractCitations(text, sources) : [];
+  return { text: withKnownCitationMarks(text, citations), citations };
 }
