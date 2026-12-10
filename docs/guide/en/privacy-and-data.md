@@ -15,7 +15,7 @@ Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-
 | Where is it stored? | In the database of the server that runs the service, chosen by you or your supplier. |
 | Who else receives text? | The AI model provider you connect, to write the answers. With a model on your own servers, nothing leaves them. Other recipients only if you configure them. |
 | How long is it kept? | As many days as you set; deletion is automatic and permanent. |
-| Cookies? | None. Three small items in the browser's local storage. |
+| Cookies? | None. A few small items in the browser's storage, listed under [In the visitor's browser](#in-the-visitors-browser). |
 | Can a person's data be erased? | Yes, from the console, in one step. |
 
 ## What data is processed
@@ -111,7 +111,7 @@ Expired data is deleted permanently by a job that runs every hour; it is not hid
 
 | Request | How |
 | --- | --- |
-| **Access, portability** (GDPR Art. 15, 20) | Technical support exports the person's conversations in a machine-readable file through the admin interface (`GET /v1/admin/conversations/export?subjectId=…`) and what the assistant remembers (`GET /v1/admin/subjects/{id}/memories`). The console offers only an export of all conversations of the last 30 days. Signed-in users can see their memory in the chat themselves |
+| **Access, portability** (GDPR Art. 15, 20) | Technical support exports the person's conversations in a machine-readable file through the admin interface (`GET /v1/admin/conversations/export?subjectId=…`), each with when and which version of the privacy notice the person confirmed having read, and what the assistant remembers (`GET /v1/admin/subjects/{id}/memories`). The console offers only an export of all conversations of the last 30 days. Signed-in users can see their memory in the chat themselves |
 | **Erasure** (Art. 17) | **Settings → Erase a visitor's data**: deletes all the person's conversations, attachments and memory in one step. Visitors can also delete a conversation themselves in the chat, and signed-in users can erase their memory |
 | **Rectification** (Art. 16) | Users correct a remembered fact by telling the assistant, or delete it. The conversation history is a record and is not edited |
 | **Objection, restriction** (Art. 21, 18) | Erase the data; for signed-in users, the site can stop identifying them |
@@ -139,14 +139,20 @@ Technical details: [security](../../security.md) and [privacy (technical)](../..
 
 ## In the visitor's browser
 
-The chat sets **no cookies**. In the browser's local storage, under one key per widget, it keeps:
+The chat sets **no cookies**. In the browser's local storage, under keys that start with `m-ai-a:` and the widget id (items kept under the project's former name before version 1.0.45 are moved to these once), it keeps:
 
-- a random visitor id;
-- a short-lived session token;
-- the id of the open conversation;
-- if the widget asks visitors to confirm they have read the privacy notice, which version of the notice they confirmed and when.
+- a random visitor id, and a session token that lasts a few hours (not for signed-in users: their access comes from your site);
+- a short tag saying whose items these are (anonymous, signed in, signed out), so the next person on a shared computer does not see the previous one's conversation;
+- the id of the open conversation, and the notices shown in the last 5 conversations (such as the confirmation of a request for a person);
+- while a request for a person is open, which conversation it is and how many replies are unread (forgotten 24 hours after the last activity);
+- if the widget asks visitors to confirm they have read the privacy notice, which version they confirmed and when;
+- the language the visitor chose in the chat's menu, if they chose one;
+- which steps of an answer this browser already handled, so that reloading the page does not repeat them (deleted the first time the chat loads after they are an hour old, so they can stay longer);
+- in the open tab only, whether the hint message next to the button was already shown.
 
-They are needed for the service the visitor asks for (finding their conversation again), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers).
+None of them holds what the visitor wrote. The names of the items and how long each is kept: [privacy (technical)](../../privacy.md#in-the-visitors-browser).
+
+They are needed for the service the visitor asks for (finding their conversation again, following a request for a person), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers); only the record of the steps already handled stays, until the chat loads again after an hour.
 
 ## AI transparency
 
@@ -156,7 +162,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 - The chat always shows **AI** in the visitor's language (IA, KI…) under every answer of the assistant ("Virtual assistant · AI · 11:39"); screen readers read "Assistant powered by artificial intelligence", also when the chat opens. The header has no tag, because a person on your team may be the one answering. It cannot be turned off. Replies written by people on your team show their name, without the tag.
 - The chat's title is the assistant's name: a name such as "Virtual assistant" helps.
 - **Privacy notice** (**Widgets → Edit**) adds a link to your notice at the bottom of the chat.
-- **Ask visitors to confirm they have read the privacy notice** (same place, off by default) shows a short text with the link and an **I have read** button before the first question: once per visitor and widget, again from every visitor when the notice address or any text (in any language) changes, or after a number of days you choose. Until then, questions, requests for a person and messages to them are refused and not stored. Searches are not refused: their words are kept for statistics and go to the search service, like any search (see [What data is processed](#what-data-is-processed) and [Who receives data](#who-receives-data)). Each conversation records when it started with the acknowledgement; the moment the visitor first gave it in their browser is not stored on the server. It is an acknowledgement, not a consent, and no legal basis for processing. The default text is "I have read the privacy notice" in the visitor's language; you can write your own per language, with links to more pages, or a variant for minors that your DPO approves. The AI notice stays visible outside it.
+- **Ask visitors to confirm they have read the privacy notice** (same place, off by default) shows a short text with the link and an **I have read** button before the first question: once per visitor and widget, again from every visitor when the notice address or any text (in any language) changes, or after a number of days you choose. Until then, questions, files, requests for a person and messages to them are refused and not stored. Searches and new conversations wait for it only if you tick them under **Also ask before** (both off by default; your DPO decides): otherwise the words searched are kept for statistics and go to the search service, like any search (see [What data is processed](#what-data-is-processed) and [Who receives data](#who-receives-data)). Each conversation records when it started with the acknowledgement; the moment the visitor first gave it in their browser is not stored on the server. It is an acknowledgement, not a consent, and no legal basis for processing. The default text is "I have read the privacy notice" in the visitor's language; you can write your own per language, with links to more pages, or a variant for minors that your DPO approves. The AI notice stays visible outside it.
 - Answers show their sources, and those based on answers checked by your team are marked "Verified by the team".
 
 ## Checklist for the DPO
@@ -190,6 +196,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 | Shared computers | Keep the conversation in the browser, or only in the open tab | **Widgets → Edit** |
 | Talking to a person, and where transcripts go | Console Inbox; help desk via webhooks | **Assistants**, **Webhooks** |
 | Disclaimer and privacy notice link | Text and address | **Assistants**, **Widgets** |
+| Confirmation of the privacy notice, and whether a new conversation or a search waits for it too | Off / on; **Also ask before**: a new conversation, a search (both off by default) | **Widgets → Edit** |
 | Who has which role in the console | Owner, admin, editor, analyst, agent, viewer | **Team and sign-in** |
 | Which knowledge is public and which reserved | Access tags per source | **Knowledge** |
 | Server location, disk encryption, backups, logs | Per hosting | Technical support |
@@ -210,6 +217,6 @@ A starting point for the section of your privacy notice about the assistant. Rep
 >
 > **Retention.** Conversations are kept for [number] days and then deleted automatically.
 >
-> **Your browser.** The assistant uses no cookies. It keeps in your browser's local storage a random identifier and the reference to your conversation, which are needed for it to work. [On shared computers they are deleted when you close the tab.]
+> **Your browser.** The assistant uses no cookies. It keeps in your browser's local storage a random identifier, the reference to your conversation and a few settings needed for it to work (for example the language you chose and whether you confirmed reading this notice). [On shared computers they are deleted when you close the tab.]
 >
 > **Your rights.** You can delete a conversation from the assistant at any time. To access or erase your data, or for any other right under the GDPR, contact [controller's contact] or our data protection officer at [DPO contact]. You can also lodge a complaint with [supervisory authority].

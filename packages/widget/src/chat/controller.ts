@@ -2,7 +2,7 @@
  * The conversation and its answers: loading it, asking a question and streaming the answer, stopping it,
  * approvals and the page's own tools. No DOM: what the visitor sees goes through ChatView.
  */
-import type { ClientToolDef, PageContext, RunEvent } from "@m-ai-a/protocol";
+import type { ClientToolDef, Conversation, PageContext, RunEvent } from "@m-ai-a/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
 import type { Strings } from "../i18n/types.js";
@@ -334,7 +334,7 @@ export class ChatController {
     }
     const resets = this.resets;
     if (this.creating?.resets !== resets) {
-      const id = this.d.client.createConversation().then((c) => {
+      const id = this.created().then((c) => {
         // Not attached to a new chat started meanwhile.
         if (this.resets === resets) this.setConversation(c.id);
         return c.id;
@@ -407,6 +407,14 @@ export class ChatController {
 
   /** Conversations told of the visitor's acknowledgement of the privacy notice by this page, with its version. */
   private readonly acked = new Map<string, string>();
+
+  /** A new conversation, with the visitor's acknowledgement of the privacy notice when they gave one (then it holds it already). */
+  private async created(): Promise<Conversation> {
+    const ack = this.d.view.ackVersion();
+    const c = await this.d.client.createConversation(ack);
+    if (ack && c.privacyAcknowledgedAt) this.acked.set(c.id, ack);
+    return c;
+  }
 
   /**
    * Sends what the visitor wrote (a question, a request for a person, a message to them) to a conversation that holds
@@ -519,8 +527,9 @@ export class ChatController {
               p.uploaded = { conversationId: conv, id: (await client.uploadAttachment(conv, p.blob, p.name)).id };
               p.error = undefined;
             } catch (err) {
-              // The conversation is gone or the visitor must sign in: handled like any other request.
-              if (needsSignIn(err) || (err instanceof ApiError && err.status === 404)) throw err;
+              // The conversation is gone, the visitor must sign in, or acknowledge the privacy notice first (the file
+              // waits in the tray meanwhile): handled like any other request.
+              if (needsSignIn(err) || (err instanceof ApiError && err.status === 404) || privacyAckVersion(err) !== null) throw err;
               p.error = uploadErrorText(env.t, err);
               throw new UploadFailed(err);
             }
@@ -568,7 +577,7 @@ export class ChatController {
         }
         if (!(err instanceof ApiError && err.status === 404)) throw err;
         // Conversation was deleted elsewhere: start a new one transparently.
-        conversationId = (await client.createConversation()).id;
+        conversationId = (await this.created()).id;
         if (left()) return;
         this.setConversation(conversationId);
         created = await asked(conversationId);
