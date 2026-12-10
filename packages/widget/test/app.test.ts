@@ -1650,6 +1650,8 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
     await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    // The focus elsewhere than in the input (from which it would move to the paused text, read as such).
+    w.$$(".ga-header button").at(-1)!.focus();
     const live = w.$(".ga-sr[aria-live=polite]")!;
     const said: string[] = [];
     new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
@@ -1729,7 +1731,8 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     const live = w.$(".ga-sr[aria-live=polite]")!;
     const said: string[] = [];
     new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
-    // Paused by an administrator meanwhile; the person hands the conversation back.
+    // Paused by an administrator meanwhile; the person hands the conversation back (the focus elsewhere than in the input).
+    w.$$(".ga-header button").at(-1)!.focus();
     follows[0]!.push(handBack(10));
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffLeft));
     // Read again past the browser's copy, which may predate the pause.
@@ -1835,6 +1838,29 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     // Focus that was in the paused view: in the input.
     expect(w.root.activeElement).toBe(w.$(".ga-input"));
     expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
+  });
+
+  it("handed back while paused, the input focused: the focus moves to the paused text, which is not read out again (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    const settings = pausedLater(route, 2);
+    const w = mount(undefined, {}, settings.route);
+    w.handle.open();
+    await until(() => w.$(".ga-msg-user") && follows.length === 1);
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    w.$<HTMLTextAreaElement>(".ga-input")!.focus();
+    // What the reply made be read out is out first.
+    await new Promise((r) => setTimeout(r, 80));
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    const said: string[] = [];
+    new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+    follows[0]!.push(handBack(10));
+    await until(() => live.textContent === IT.handoffLeft);
+    // The input gave way to the paused text, which has the focus (read as it gets it): the notice alone is announced.
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
+    await tick();
+    expect(said.filter(Boolean)).toEqual([IT.handoffLeft]);
   });
 
   it("a request nobody took, handed back while paused: no line about a person leaving; the paused text alone is read out (1.0.46)", async () => {

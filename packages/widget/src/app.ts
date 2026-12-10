@@ -325,7 +325,8 @@ class App {
       readPaused: () =>
         Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => {
           this.syncPaused();
-          return this.raw?.paused ? (this.nav.view === "paused" ? this.pausedText() : "") : null;
+          // The paused text with the focus (moved there from the input it replaced) is read as such: not again.
+          return this.raw?.paused ? (this.nav.view === "paused" && this.ctx.root.activeElement?.id !== "ga-paused-text" ? this.pausedText() : "") : null;
         }),
       pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {

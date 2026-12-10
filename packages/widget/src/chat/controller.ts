@@ -52,7 +52,7 @@ export interface ChatView {
   paused(keep?: boolean): void;
   /**
    * The settings read again from the server now (else as last known), the view following them: null when the widget is
-   * not paused, else what the paused view says ("" when it is not on screen).
+   * not paused, else what the paused view says ("" when it is not on screen, or its text has the focus).
    */
   readPaused(): Promise<string | null>;
   /** The paused view is on screen: nothing can be asked. */
