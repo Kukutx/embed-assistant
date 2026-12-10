@@ -92,6 +92,13 @@ describe("chunkText heading paths", () => {
     expect(headings(md(["# Cap 1", "uno.", "#### Nota", "n.", "### 1.1", "x.", "#### 1.1.1", "y.", "# Cap 2", "due."]), "Cap 1")).toEqual(["Cap 1", "Cap 1 › Nota", "Cap 1 › 1.1", "Cap 1 › 1.1 › 1.1.1", "Cap 2"]);
     // A box deeper than the sections, and a section one level under the title later.
     expect(headings(md(["# T", "#### Box", "b.", "### Sez", "#### Sub", "s.", "## Capitolo", "c."]), "T")).toEqual(["T › Box", "T › Sez › Sub", "T › Capitolo"]);
+    // The level counts under the same parent only: a box of that level in another part does not make it a section level.
+    expect(headings(md(["# T", "## Parte A", "##### Box A", "a.", "## Parte B", "##### Box B", "b.", "#### Sez", "s.", "##### Sub", "u."]), "T")).toEqual([
+      "T › Parte A › Box A",
+      "T › Parte B › Box B",
+      "T › Parte B › Sez",
+      "T › Parte B › Sez › Sub",
+    ]);
   });
 
   it("keeps a component's headings inside the section they belong to (inverted levels)", () => {
