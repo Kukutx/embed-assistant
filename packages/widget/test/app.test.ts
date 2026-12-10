@@ -1837,6 +1837,34 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
   });
 
+  it("a request nobody took, handed back while paused: no line about a person leaving; the paused text alone is read out (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    const w = mount(
+      undefined,
+      {},
+      pausedTo((path, method, body, init) =>
+        path === "/v1/conversations/conv_1"
+          ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null })
+          : route(path, method, body, init),
+      ),
+    );
+    w.handle.open();
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    // Focus elsewhere than on the paused text (which would be read as it gets the focus).
+    w.$$(".ga-header button").at(-1)!.focus();
+    const notices = () => w.$$(".ga-system").map((n) => n.textContent);
+    const before = notices();
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    const said: string[] = [];
+    new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+    follows[0]!.push(handBack(10));
+    await until(() => said.includes(IT.handoffReleasedPaused));
+    expect(notices()).toEqual(before);
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(said.filter(Boolean)).toEqual([IT.handoffReleasedPaused]);
+  });
+
   it("handed back while the settings read again never answer: the notice after a few seconds, in order, and questions still go (1.0.46)", async () => {
     const { follows, route } = unasked();
     let reads = 0;

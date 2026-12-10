@@ -148,7 +148,8 @@ export class Human {
   setMode(mode: "assistant" | "human", agentName: string | null, notify: boolean, ended: Conversation["handoffEnded"] = null, key?: string) {
     const joined = mode === "human" && (mode !== this.mode || agentName !== this.agentName);
     // Back to the assistant: a person handed it back, or the request ended while the visitor was waiting.
-    const back = mode === "assistant" && (this.mode === "human" || (this.waiting && !!ended && ended !== this.lastEnded));
+    const left = mode === "assistant" && this.mode === "human";
+    const back = left || (mode === "assistant" && this.waiting && !!ended && ended !== this.lastEnded);
     if (mode === "human") this.lastEnded = null;
     else if (ended) this.lastEnded = ended;
     // Handed back ("released"): the request stays in the queue, a person can still reply. Else no longer waiting.
@@ -174,24 +175,26 @@ export class Human {
               this.d.view.pausedOnScreen() ? t.handoffLeft : text
             : // Back to the assistant (closed, handed back): unless the widget was paused meanwhile, which its settings, read
               // when the chat opened, may not say yet. Then the paused view takes the input's place and says what can be done
-              // (the request stays in the queue, or try again later); the notice says only what happened, read out with it.
-              this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : t.handoffLeft, said])),
+              // (the request stays in the queue, or try again later); the notice says only what happened, read out with it
+              // (nothing for a request nobody took, handed back: the paused text says it all).
+              this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : left ? t.handoffLeft : "", said])),
         key,
       );
     }
   }
 
   /**
-   * A notice in the conversation, read out (with `more` after it, if given); after the one still waiting for its text, if
-   * any (none once it was left).
+   * A notice in the conversation (none when empty), read out with `more` after it, if given; after the one still waiting
+   * for its text, if any (none once it was left).
    */
   private notice(text: Notice | Promise<Notice>, key?: string) {
     const id = this.chat.conversationId;
     const say = (notice: Notice) => {
       if (id !== this.chat.conversationId || this.chat.destroyed) return;
       const [text, more] = typeof notice === "string" ? [notice] : notice;
-      this.chat.append(localMessage("notice", text), key);
-      this.d.view.announce(more ? `${text} ${more}` : text);
+      if (text) this.chat.append(localMessage("notice", text), key);
+      const all = [text, more].filter(Boolean).join(" ");
+      if (all) this.d.view.announce(all);
     };
     if (typeof text === "string" && !this.waitingNotice) return say(text);
     const next: Promise<void> = (this.waitingNotice ?? Promise.resolve())
