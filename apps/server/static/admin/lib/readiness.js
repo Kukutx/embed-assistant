@@ -12,12 +12,58 @@ export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateS
 /**
  * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
  * whom, and what visitors see. `p`: { at, by, mode }. `afterBadge`: next to a "Paused" badge, which says it already.
+ * `shows`: what the widget has, when known (Widgets, see pausedExtras); otherwise its notice and links are named in general.
  */
-export const pauseText = (p, afterBadge = false) =>
-  sentences(
-    pauseSince(p, afterBadge),
-    p.mode === "hide" ? tx("Visitors see no chat button.") : tx("Visitors see that the chat is paused, with the widget's notice and links."),
-  );
+export const pauseText = (p, afterBadge = false, shows = null) =>
+  sentences(pauseSince(p, afterBadge), ...(p.mode === "hide" ? [tx("Visitors see no chat button.")] : [pausedNotice(shows), ...onlyIn(shows)]));
+
+/**
+ * What a paused chat shows besides saying so: the notice and links of the widget's main texts, which every visitor
+ * sees, and, where the main texts have none, the languages whose own texts have one (only their visitors see it).
+ * `w`: the widget as the API gives it (theme, texts).
+ */
+export const pausedExtras = (w) => {
+  const main = w.theme ?? {};
+  const versions = Object.entries(w.texts ?? {});
+  const notice = Boolean(main.notice?.trim());
+  const links = (main.links?.length ?? 0) > 0;
+  return {
+    notice,
+    links,
+    noticeIn: notice ? [] : versions.filter(([, t]) => Boolean(t?.notice?.trim())).map(([code]) => code),
+    linksIn: links ? [] : versions.filter(([, t]) => (t?.links?.length ?? 0) > 0).map(([code]) => code),
+  };
+};
+
+/** A language named inside a sentence, in the console's language ("in italiano", "使用英语"); tabs keep each language's own name. */
+const inSentence = (code) => {
+  try {
+    return new Intl.DisplayNames([LANG], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
+/** The languages whose visitors alone see a notice or links (see pausedExtras), one sentence each. */
+export const onlyIn = (s) => {
+  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
+  return [
+    s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", list(s.noticeIn)) : "",
+    s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", list(s.linksIn)) : "",
+  ];
+};
+
+/** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */
+const pausedNotice = (s) =>
+  !s || (s.notice && s.links)
+    ? tx("Visitors see that the chat is paused, with the widget's notice and links.")
+    : s.notice
+      ? tx("Visitors see that the chat is paused, with the widget's notice.")
+      : s.links
+        ? tx("Visitors see that the chat is paused, with the widget's links.")
+        : s.noticeIn?.length || s.linksIn?.length
+          ? tx("Visitors see that the chat is paused: the main texts have no notice or links.")
+          : tx("Visitors see only that the chat is paused: the widget has no notice or links.");
 
 const pauseSince = (p, afterBadge) => {
   const at = fmtDate(p.at);
@@ -168,6 +214,21 @@ function describe(item) {
     case "sources:none": return tx("The assistant answers only from its knowledge, but has none. Add a knowledge source.");
     case "sources:failed": return tx("Last sync failed: {0}. Open the source to see why and sync it again.", names(p.sources));
     case "sources:not_synced": return tx("Not synced yet: {0}.", names(p.sources));
+    // Synced, but not all of it: those read in part, then those with a much shorter list to accept.
+    case "sources:partial":
+    case "sources:list_refused":
+      return sentences(
+        p.partial?.length
+          ? plural(p.partial.length, tx("Source read only in part: {0}. Knowledge says why and what to do.", names(p.partial)), tx("Sources read only in part: {0}. Knowledge says why and what to do.", names(p.partial)))
+          : "",
+        p.refused?.length
+          ? plural(
+              p.refused.length,
+              tx("A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.", names(p.refused)),
+              tx("Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.", names(p.refused)),
+            )
+          : "",
+      );
     case "sources:none_needed": return tx("No knowledge: the assistant answers without sources.");
     case "sources:ok": return tx("Sources synced: {0}.", p.count);
     case "retention:forever": return tx("Conversations are kept forever. Set after how many days they are deleted (Settings; owners only).");

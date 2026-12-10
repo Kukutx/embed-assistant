@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, storeUnreadableSecret, test, title } from "./helpers.js";
+import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, storeUnreadableSecret, test, title, withTestDatabase } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
@@ -9,7 +9,9 @@ test("refuses a wrong admin key and stays on the sign-in page", async ({ page })
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
   await form.locator('button[type="submit"]').click();
-  await expect(page.locator(".login .notice")).toBeVisible();
+  // A new installation (no account has a password yet) shows a notice of its own above the form: find the refusal by its text.
+  await expect(page.locator(".login .notice", { hasText: "This key is wrong or has been revoked" })).toBeVisible();
+  await expect(form.locator("input")).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 
@@ -134,6 +136,32 @@ test("writes an assistant's texts in another language, under a language bar, and
     const greeting = panel.locator('[name="texts.it.greeting"]');
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.greeting"]') })).toContainText(`Main text: ${first.greeting}`);
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.suggestions"]') })).toContainText("Empty: no suggested questions in this language.");
+    // Without its own handoff message, a visitor writing Italian reads the built-in one in Italian, not the main one.
+    const messageHint = panel.locator("label", { has: page.locator('[name="handoff.messages.it"]') });
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
+    // The team's own main message reaches them as written, after one line in Italian: the hint follows the main field.
+    const mainMessage = dialog.locator('[name="handoff.message"]');
+    const builtInMessage = await mainMessage.inputValue();
+    await mainMessage.fill("Request sent. For urgent matters call 0123 456789 between 9 and 12.");
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read one line in their language, then the main message as written: “Request sent. For urgent matters call 0123 456789 between 9 and 12.”");
+    await mainMessage.fill(`Request sent. ${"Our office hours are Monday to Friday. ".repeat(5)}`);
+    await expect(messageHint).toContainText(`as written: “Request sent. ${"Our office hours are Monday to Friday. ".repeat(5).slice(0, 120 - "Request sent. ".length)}…”`);
+    // On a phone (390 px with text at 130 %: 300 px) the sentence takes several lines: the main message still begins.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 300, height: 700 });
+    const quoteShows = () =>
+      messageHint.locator(".clamp").evaluate((hint) => {
+        const quote = hint.querySelector("span").firstChild;
+        const range = document.createRange();
+        range.setStart(quote, 0);
+        range.setEnd(quote, "“Request sent.".length);
+        return [...range.getClientRects()].every((r) => r.bottom <= hint.getBoundingClientRect().bottom + 0.5);
+      });
+    expect(await quoteShows()).toBe(true);
+    await page.setViewportSize(size);
+    await mainMessage.fill(builtInMessage);
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
+    await expect(messageHint).not.toContainText("as written");
     // The tab counts the main texts it lacks: name, greeting, suggestions, disclaimer.
     const count = italian.locator(".badge");
     await expect(count).toHaveText("4");
@@ -1263,6 +1291,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "A page could not be read, so the pages linked only from it were not reached: nothing was removed. Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.",
         health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
         refused: (name) => `The knowledge source "${name}" lists much less than before`,
+        badges: ["list to accept", "updated in part"],
       },
       it: {
         list: "La sitemap elenca 2 pagine su 6: non è stato eliminato nulla.",
@@ -1272,6 +1301,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.",
         health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
         refused: (name) => `La fonte «${name}» elenca molto meno di prima`,
+        badges: ["elenco da accettare", "aggiornata in parte"],
       },
       zh: {
         list: "站点地图只列出了 6 个页面中的 2 个：未删除任何内容。",
@@ -1282,6 +1312,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
         refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
+        badges: ["列表待接受", "部分更新"],
       },
     };
     for (const [lang, t] of Object.entries(expectations)) {
@@ -1297,6 +1328,11 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       // The server's own words stay folded under the technical details.
       await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
       await expect(p.getByRole("row").filter({ hasText: services })).toContainText(t.pages);
+      // Synced, but not all of it: amber, as Overview says, not the green of a complete sync.
+      await expect(p.getByRole("row").filter({ hasText: news }).locator(".badge.warn")).toHaveText(t.badges[0]);
+      await expect(p.getByRole("row").filter({ hasText: held }).locator(".badge.warn")).toHaveText(t.badges[0]);
+      await expect(row.locator(".badge.warn")).toHaveText(t.badges[1]);
+      await expect(p.getByRole("row").filter({ hasText: services }).locator(".badge.warn")).toHaveText(t.badges[1]);
       if (lang === "it") {
         // Wide windows too: the lines under Status keep a reading width, and the names whole words (Arial, as on every machine).
         await p.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
@@ -1322,6 +1358,41 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       if (p !== page) await p.close();
     }
 
+    // The readiness check of a widget whose assistant uses them: advice naming them, nothing blocking.
+    const made = await request.post("/v1/admin/assistants", { headers, data: { name: `Readiness ${stamp}`, sourceIds: [newsId, townId] } });
+    expect(made.status(), await made.text()).toBe(201);
+    const assistant = await made.json();
+    const created = await request.post("/v1/admin/widgets", { headers, data: { name: `Readiness ${stamp}`, assistantId: assistant.id, allowedOrigins: ["https://www.example.com"] } });
+    expect(created.status(), await created.text()).toBe(201);
+    const { widget } = await created.json();
+    try {
+      await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+      const item = page.locator('dialog[open] [data-check="sources"]');
+      await expect(item).toContainText("Advice");
+      await expect(item).toContainText(`Source read only in part: ${town}. Knowledge says why and what to do.`);
+      await expect(item).toContainText(`A much shorter list waits to be accepted: ${news}. Accept it in Knowledge only if the source really lists less now.`);
+      await page.keyboard.press("Escape");
+      // Two of each: said in the plural.
+      expect((await request.patch(`/v1/admin/assistants/${assistant.id}`, { headers, data: { sourceIds: [newsId, heldId, townId, servicesId] } })).status()).toBe(200);
+      await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+      await expect(item).toContainText(/Sources read only in part: (.+), (.+)\. Knowledge says why and what to do\./);
+      await expect(item).toContainText(town);
+      await expect(item).toContainText(services);
+      await expect(item).toContainText(/Much shorter lists wait to be accepted: .+\. Accept each in Knowledge only if its source really lists less now\./);
+      await expect(item).toContainText(held);
+      await page.keyboard.press("Escape");
+    } finally {
+      await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });
+      await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+    }
+
+    // A sync that failed after refusing a list: red, as failed, not the amber of a list to accept (the list stays to accept).
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'the sitemap answered HTTP 503' WHERE id = ${heldId}`);
+    expect(await read(heldId)).toMatchObject({ status: "failed", shorterList: { items: 2 } });
+    await openPage(page, "knowledge");
+    await expect(page.getByRole("row").filter({ hasText: held }).locator(".badge.bad")).toHaveText("update failed");
+    await expect(page.getByRole("row").filter({ hasText: held }).locator(".badge.warn")).toHaveCount(0);
+
     // Accepted after reading what it removes: the sitemap's own words, then exactly the four pages it no longer lists go.
     await openPage(page, "knowledge");
     await page.getByRole("row").filter({ hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
@@ -1335,6 +1406,17 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 2, shorterList: null });
+    // Read in full: green again (read anew: the page drawn as the dialog closed may predate the sync).
+    await page.reload();
+    await openPage(page, "knowledge");
+    await expect(page.getByRole("row").filter({ hasText: news }).locator(".badge.ok")).toHaveText("up to date");
+    await expect(page.getByRole("row").filter({ hasText: news }).locator(".badge.warn")).toHaveCount(0);
+    // Pages found gone that a read removed are not a part left unread (as Overview counts): green.
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET sync_state = jsonb_set(sync_state, '{partial,notes}', '[{"code":"gone_removed","params":{"count":1}}]') WHERE id = ${servicesId}`);
+    expect(await read(servicesId)).toMatchObject({ syncNotes: [{ code: "gone_removed" }] });
+    await page.reload();
+    await openPage(page, "knowledge");
+    await expect(page.getByRole("row").filter({ hasText: services }).locator(".badge.ok")).toHaveText("up to date");
   } finally {
     for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
     site.close();

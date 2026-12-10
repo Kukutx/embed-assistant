@@ -21,6 +21,7 @@ import { LANGUAGES } from "../i18n/languages/index.js";
 import { defaultLanguage, translatesItself } from "../i18n/messages.js";
 import { ASSISTANT_FIELDS, holds, publicTextsOf, type PublicTexts } from "../i18n/versions.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
+import { refusedState, syncNotes } from "../knowledge/apiSyncState.js";
 import { analysisAliases } from "../insights/topics.js";
 import { languagePrivacyUrls } from "../lib/privacyAck.js";
 import { iso } from "../lib/time.js";
@@ -174,7 +175,7 @@ async function contexts(
     });
     const ctx = contextOf(w, a, {
       retention,
-      sources: sources.filter((x) => a.source_ids.includes(x.id)).map((x) => ({ id: x.id, name: x.name, status: x.status, lastIngestedAt: x.last_ingested_at })),
+      sources: sources.filter((x) => a.source_ids.includes(x.id)).map(readinessSource),
       languageModel: models.hasLanguageModel(a.model_alias),
       writers,
       writerKeys: [...new Set(configured.writers(a.model_alias).map((m) => m.key))].sort(),
@@ -248,6 +249,19 @@ export async function readinessItem(
   if (!def || !one || !applies(def, one.ctx)) return null;
   return assess(def, one.ctx, one.confirmations, one.revisions);
 }
+
+/**
+ * A source as the checks read it. Read in part and a refused list as Knowledge and Overview show them: the pages found
+ * gone that a read removed are not a part left unread, and a refused list counts on a source that synced.
+ */
+export const readinessSource = (x: SourceRow): ReadinessContext["sources"][number] => ({
+  id: x.id,
+  name: x.name,
+  status: x.status,
+  lastIngestedAt: x.last_ingested_at,
+  readInPart: syncNotes(x).some((n) => n.code !== "gone_removed"),
+  listRefused: x.status === "succeeded" && refusedState(x) !== null,
+});
 
 function contextOf(
   w: WidgetRow,

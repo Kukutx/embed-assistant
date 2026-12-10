@@ -86,7 +86,7 @@ POST /v1/admin/mcp-servers/{id}/approve
 { "tools": [ { "name": "get_ticket", "digest": "sha256:…", "confirm": false }, { "name": "create_ticket", "digest": "sha256:…" } ] }
 ```
 
-A tool that is no longer listed, or whose digest differs from the one sent (it changed after it was shown), makes the whole request fail with `409`, `reason: changed` and `tools` (their names); nothing is approved. Approving an approved tool again changes its `confirm`. In the console: *MCP servers* → *Tools*.
+A tool that is no longer listed, or whose digest differs from the one sent (it changed after it was shown), makes the whole request fail with `409`, `reason: changed` and `tools` (their names); nothing is approved. Approving an approved tool again changes its `confirm`. In the console: *MCP servers* → *Tools*, where each tool's heading is the text visitors see in the chat, on every call and when asked to confirm one: its `title`, or without one (or with spaces only) the name the chat makes of it (`<server title>: <tool name>`, with `_` and `-` as spaces).
 
 **Tools cached or approved before 1.0.46.** At the upgrade, the stored tool lists and approvals lose the characters a refresh now removes as well (variation selectors among them), and their line and paragraph separators become line feeds; a cached tool that had some is marked `hidden_characters`. Approved tools stay approved, with the digest of the texts kept: what is left is what the person saw.
 

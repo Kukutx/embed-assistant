@@ -250,21 +250,35 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   }
   const playbookChecks = playbookList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.playbookIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("code", { text: x.name }), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: x.title }), h("code", { text: x.name }), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   const actionChecks = actionList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.actionIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("code", { text: x.name }), x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: x.title }), h("code", { text: x.name }), x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   const mcpChecks = mcpList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.mcpServerIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("span", { class: "muted small", text: plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length))) }), x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    // In use: approved as listed now, allowed and the server on; the API says how a call runs only for those (confirm).
+    const inUse = x.tools.filter((t) => typeof t.confirm === "boolean").length;
+    const count = x.tools.length
+      ? plural(x.tools.length, tx("{0} of 1 tool in use", fmtNumber(inUse)), tx("{0} of {1} tools in use", fmtNumber(inUse), fmtNumber(x.tools.length)))
+      : plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length)));
+    return h(
+      "label",
+      { class: "check parts" },
+      c,
+      h("span", { class: "check-name", text: x.title }),
+      h("span", { class: "muted small", text: count }),
+      x.pendingTools ? h("span", { class: "badge warn", text: plural(x.pendingTools, tx("1 tool to approve"), tx("{0} tools to approve", fmtNumber(x.pendingTools))) }) : null,
+      x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null,
+      x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
+    );
   });
   f.modelAlias.value = a?.modelAlias ?? "standard";
   // A feed of suggested questions holds no knowledge: it is chosen under "Also show".
   const sourceChecks = sources.filter((s) => s.type !== "suggestions").map((s) => {
     const c = h("input", { type: "checkbox", value: s.id, checked: a?.sourceIds.includes(s.id) });
-    return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: s.name }), h("span", { class: "badge", text: s.access.join(", ") }));
   });
   /** The ids ticked, and the assigned ones the form has no box for (attached since its lists were read): kept. */
   const picked = (checks, assigned = []) => {
@@ -334,8 +348,16 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       control: messageInput,
       path: `handoff.messages.${code}`,
       value: () => messageInput.value.trim() || undefined,
-      main: () => ownText("handoff", f.handoffMessage),
-      builtIn: BUILT_IN(),
+      // Without one, visitors writing this language read the built-in message in it, or, when the main one is the
+      // team's own, a line in their language before it as written (i18n/messages.ts handoffMessage). It follows the main field.
+      main: () => {
+        const own = ownText("handoff", f.handoffMessage);
+        return own ? tx("“{0}”", own.length > 120 ? `${own.slice(0, 120)}…` : own) : "";
+      },
+      lead: tx("Empty: visitors who write in this language read one line in their language, then the main message as written:"),
+      // That sentence takes four lines on a phone: two more show how the main message begins.
+      lines: 6,
+      builtIn: tx("Empty: visitors who write in this language read the built-in message, in this language."),
       counts: () => handoffOn() && !!ownText("handoff", f.handoffMessage),
     });
     const all = [...Object.values(fields), message];

@@ -2,7 +2,7 @@ import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, fmtDate, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, notice, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
-import { pauseText, readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
+import { onlyIn, pausedExtras, pauseText, readinessBox, showReadinessIfOpen, sentences } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
@@ -27,8 +27,10 @@ export async function widgets(main) {
   // opener gave it up (the person left the page, say): the form belongs to the page it was asked on.
   const edit = async (w, signal) => {
     const [now, assistantsNow] = await Promise.all([w && api("GET", `/widgets/${w.id}`), api("GET", "/assistants")]);
-    if (!signal.aborted) widgetForm(now, assistantsNow, () => route(), settings);
+    if (!signal.aborted) return widgetForm(now, assistantsNow, () => route(), settings);
   };
+  // From the pause dialog of a widget without a notice for every visitor: its form, on the Notice field.
+  const addTexts = (w) => opener(async (e, signal) => (await edit(w, signal))?.showNotice(), forms)();
   main.append(
     canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener((e, signal) => edit(null, signal), forms), text: tx("New widget") })) : "",
     h(
@@ -45,14 +47,14 @@ export async function widgets(main) {
               list.map((w) =>
                 h(
                   "tr",
-                  {},
+                  { "data-widget": w.id },
                   h(
                     "td",
                     { "data-label": tx("Name") },
                     h("strong", { dir: "auto", text: w.name }),
                     h("div", { class: "muted small mono", text: w.id }),
                     w.identitySecretUnreadable ? h("div", { class: "small bad", text: tx("Identity secret not readable: rotate it and give the new one to your site.") }) : null,
-                    w.paused ? h("div", { class: "small" }, h("span", { class: "badge warn", text: tx("Paused") }), " ", h("span", { class: "muted", text: pauseText(w.paused, true) })) : null,
+                    w.paused ? h("div", { class: "small" }, h("span", { class: "badge warn", text: tx("Paused") }), " ", h("span", { class: "muted", text: pauseText(w.paused, true, pausedExtras(w)) })) : null,
                   ),
                   h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
                   h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? address(w.allowedOrigins.join(", ")) : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
@@ -63,7 +65,7 @@ export async function widgets(main) {
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
                     h("button", { class: "btn", type: "button", onclick: opener((e, signal) => edit(w, signal), forms), text: canWrite ? tx("Edit") : tx("View") }),
-                    canWrite ? pauseButton(w, () => route()) : null,
+                    canWrite ? pauseButton(w, () => backToToggle(w.id), () => addTexts(w)) : null,
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -107,14 +109,28 @@ export async function widgets(main) {
 }
 
 /**
- * Pause or Resume (config:write), each asked first; acts at once, apart from the widget's form (the API keeps the pause
- * out of PATCH). `done(widget)`: the widget as it is after the change.
+ * After Pause or Resume in the list the page shows again (its row reads otherwise, so the page cannot tell it is the
+ * same): the focus goes to that widget's Resume or Pause, unless the person moved it meanwhile.
  */
-function pauseButton(w, done) {
+async function backToToggle(id) {
+  await route();
+  const at = document.activeElement;
+  if (at && at !== document.body && at.id !== "page-title") return;
+  document.querySelector(`section.page:not(.pending) tr[data-widget="${CSS.escape(id)}"] [data-focus-key="pause"]`)?.focus();
+}
+
+/**
+ * Pause or Resume (config:write), each asked first; acts at once, apart from the widget's form (the API keeps the pause
+ * out of PATCH). `done(widget)`: the widget as it is after the change. `addTexts()`: opens where its notice is written,
+ * after "Pause and add a notice" in the pause dialog of a widget whose main texts have none (it pauses first).
+ */
+function pauseButton(w, done, addTexts = null) {
   if (w.paused) {
     return h("button", {
       class: "btn",
       type: "button",
+      // One toggle: Resume and Pause take each other's place, and the focus (see backToToggle and pauseBox).
+      "data-focus-key": "pause",
       text: tx("Resume"),
       onclick: safely(async () => {
         const ask = tx("Resume \"{0}\"? Visitors can ask the assistant again at once; pages show the chat again within a minute.", w.name);
@@ -126,28 +142,78 @@ function pauseButton(w, done) {
   return h("button", {
     class: "btn",
     type: "button",
+    "data-focus-key": "pause",
     text: tx("Pause"),
     onclick: safely(async () => {
-      const mode = await pauseDialog(w);
-      if (mode) done(await api("POST", `/widgets/${w.id}/pause`, { mode }));
+      const mode = await pauseDialog(w, Boolean(addTexts));
+      if (!mode) return;
+      // Paused at once, with the notice mode: visitors read that the chat is paused until the notice is saved.
+      const paused = await api("POST", `/widgets/${w.id}/pause`, { mode: mode === ADD_TEXTS ? "notice" : mode });
+      await done(paused);
+      if (mode === ADD_TEXTS) addTexts();
     }),
   });
 }
 
+/** What the pause dialog resolves with for "Pause and add a notice": the notice mode, then the form's Notice field. */
+const ADD_TEXTS = "add-texts";
+
 /**
  * Asks what pausing does and what visitors see meanwhile (hide the chat, the default, or a notice); resolves with the mode,
- * or null. On a paused widget it changes only what visitors see (it stays paused).
+ * or null. On a paused widget it changes only what visitors see (it stays paused). It says what visitors will read, from
+ * the widget's main texts and the languages that have their own (see pausedExtras). When the main texts have no notice
+ * and `canAdd`, the notice option offers "Pause and add a notice" (resolves ADD_TEXTS).
  */
-function pauseDialog(w) {
+function pauseDialog(w, canAdd = false) {
   return new Promise((resolve) => {
     let mode = null;
     const current = w.paused?.mode ?? "hide";
-    const options = [
-      ["hide", tx("Hide the chat"), tx("No chat button on your pages (pages loaded from now on, within a minute). A chat already open says it is paused at the next question.")],
-      ["notice", tx("Show a notice instead"), tx("The button stays. The chat says it is paused and shows the widget's notice and links, so visitors know where else to get help.")],
-    ].map(([value, label, hint]) =>
-      h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: value === current }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint }))),
+    const shows = pausedExtras(w);
+    const noticeHint = sentences(
+      shows.notice && shows.links
+        ? tx("The button stays. The chat says it is paused and shows the widget's notice and links, so visitors know where else to get help.")
+        : shows.notice
+          ? tx("The button stays. The chat says it is paused and shows the widget's notice, so visitors know where else to get help.")
+          : shows.links
+            ? tx("The button stays. The chat says it is paused and shows the widget's links, so visitors know where else to get help.")
+            : shows.noticeIn.length || shows.linksIn.length
+              ? tx("The button stays. The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help.")
+              : tx("The button stays. The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help."),
+      ...onlyIn(shows),
     );
+    const option = (value, label, hint) =>
+      h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: value === current }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint })));
+    // No notice every visitor reads: inside the notice option, the way to write one, the pause made first.
+    const add =
+      canAdd && !shows.notice
+        ? h(
+            "div",
+            { class: "choice-more" },
+            h("button", {
+              class: "btn small",
+              type: "button",
+              text: w.paused ? tx("Add a notice") : tx("Pause and add a notice"),
+              onclick: () => {
+                mode = ADD_TEXTS;
+                dlg.close();
+              },
+            }),
+            // Until then, what the paused chat shows: the main texts' links, or nothing besides saying so (a language with
+            // its own notice or links, named just above, shows those).
+            h("span", {
+              class: "small muted",
+              text: shows.links
+                ? tx("Until it is saved, visitors read that the chat is paused, with the widget's links.")
+                : shows.noticeIn.length || shows.linksIn.length
+                  ? tx("Until it is saved, the other visitors read only that the chat is paused.")
+                  : tx("Until it is saved, visitors read only that the chat is paused."),
+            }),
+          )
+        : null;
+    const options = [
+      option("hide", tx("Hide the chat"), tx("No chat button on your pages (pages loaded from now on, within a minute). A chat already open says it is paused at the next question.")),
+      add ? h("div", { class: "choice-box" }, option("notice", tx("Show a notice instead"), noticeHint), add) : option("notice", tx("Show a notice instead"), noticeHint),
+    ];
     const id = `pause-msg-${w.id}`;
     const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
     const act = h("button", {
@@ -177,12 +243,21 @@ function pauseDialog(w) {
     dlg.classList.add("narrow");
     // Leaving the page closes the dialog (see modal), which cancels.
     dlg.addEventListener("close", () => resolve(mode));
+    // The way to a notice shows only while the notice option is chosen.
+    if (add) {
+      const follow = () => (add.hidden = dlg.querySelector("input[name=pause-mode]:checked")?.value !== "notice");
+      dlg.addEventListener("change", follow);
+      follow();
+    }
     cancel.focus();
   });
 }
 
-/** At the top of an existing widget's form: whether it is paused, with Pause or Resume. `changed(widget)` after a change. */
-function pauseBox(w, changed) {
+/**
+ * At the top of an existing widget's form: whether it is paused, with Pause or Resume. `changed(widget)` after a change;
+ * `addTexts()` goes to the form's notice (see pauseButton).
+ */
+function pauseBox(w, changed, addTexts = null) {
   const canWrite = allowed("config:write");
   const box = h("div", { class: "pause-box" });
   const after = (now) => {
@@ -209,27 +284,34 @@ function pauseBox(w, changed) {
     // The button pressed is gone: the focus goes to what replaced it.
     note.focus();
   };
-  const draw = (now) =>
+  const draw = (now) => {
+    // The button pressed is replaced: the focus goes to the one in its place (Resume for Pause, and back).
+    const had = box.contains(document.activeElement) ? (document.activeElement.dataset.focusKey ?? "pause") : null;
     box.replaceChildren(
       now.paused
         ? h(
             "div",
             { class: "notice warn row", role: "status" },
-            h("span", { style: "flex:1;min-width:16rem", text: pauseText(now.paused) }),
+            h("span", { style: "flex:1;min-width:16rem", text: pauseText(now.paused, false, pausedExtras(now)) }),
             // What visitors see changes without resuming (no moment when questions are taken).
             canWrite
               ? h("button", {
                   class: "btn",
                   type: "button",
+                  "data-focus-key": "visitors",
                   text: tx("Change what visitors see"),
                   // As the widget is now, not as the form opened; whilePaused: a resume while the dialog is open wins too.
                   onclick: safely(async () => {
                     const fresh = await api("GET", `/widgets/${now.id}`);
                     if (!fresh.paused) return resumedMeanwhile(fresh);
-                    const mode = await pauseDialog(fresh);
-                    if (!mode || mode === fresh.paused.mode) return;
+                    const chosen = await pauseDialog(fresh, Boolean(addTexts));
+                    // Add a notice: the notice mode (unless it has it), then the form's Notice.
+                    const mode = chosen === ADD_TEXTS ? "notice" : chosen;
+                    if (!mode) return;
+                    if (mode === fresh.paused.mode) return chosen === ADD_TEXTS ? addTexts() : undefined;
                     try {
                       after(await api("POST", `/widgets/${now.id}/pause`, { mode, whilePaused: true }));
+                      if (chosen === ADD_TEXTS) addTexts();
                     } catch (err) {
                       if (err.status !== 409 || err.details?.reason !== "not_paused") throw err;
                       const again = await api("GET", `/widgets/${now.id}`);
@@ -241,12 +323,14 @@ function pauseBox(w, changed) {
                   }),
                 })
               : null,
-            canWrite ? pauseButton(now, after) : null,
+            canWrite ? pauseButton(now, after, addTexts) : null,
           )
         : canWrite
-          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after))
+          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after, addTexts))
           : "",
     );
+    if (had) (box.querySelector(`[data-focus-key="${had}"]`) ?? box.querySelector('[data-focus-key="pause"]'))?.focus();
+  };
   draw(w);
   return box;
 }
@@ -858,6 +942,10 @@ function widgetForm(w, assistantsList, done, settings = null) {
   for (const [k, el] of Object.entries(f)) {
     if (el instanceof HTMLElement) el.name = PATHS[k] ?? (TOP.includes(k) ? k : FEATURES.includes(k) ? `features.${k}` : `theme.${k}`);
   }
+  // After "Pause and add a notice": the notice is the start screen's too, so it stays once the widget is resumed.
+  const noticeStays = h("span", { class: "hint", hidden: true, text: tx("It stays visible after you resume too: remove it when you are done.") });
+  const noticeField = field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours."));
+  noticeField.append(noticeStays);
   // The visitor texts of the start screen and header in the widget's language, then a tab per other language.
   const texts = widgetTexts(f, w, assistantsList, [
     h("div", { class: "two" }, field(tx("Default UI language"), f.locale, tx("The chat's language when the site does not set one, and the language of the texts below."))),
@@ -865,7 +953,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
     field(tx("Introduction"), f.intro, tx("A paragraph under the greeting, e.g. what the assistant can help with.")),
     h("div", { class: "two" }, field(tx("Heading of the suggested questions"), f.suggestionsTitle), field(tx("Heading of the links"), f.linksTitle)),
     rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
-    h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
+    h("div", { class: "two" }, noticeField, field(tx("Notice link (optional)"), f.noticeUrl)),
     privacyNotice,
     f.privacyAck.el,
     f.links.el,
@@ -1039,8 +1127,14 @@ function widgetForm(w, assistantsList, done, settings = null) {
   // Read-only roles see the settings without being able to change them.
   if (canWrite) guardUnsaved(form);
   else readOnly(form);
+  // The Notice field, on the main texts' tab: where "Pause and add a notice" sends the person, with what it does after.
+  const showNotice = () => {
+    noticeStays.hidden = false;
+    texts.bar.reveal(f.notice);
+  };
   // Pause and Resume act at once, apart from Save: the list behind follows.
-  const dlg = modal(w ? (canWrite ? tx("Edit {0}", w.name) : w.name) : tx("New widget"), w ? h("div", {}, pauseBox(w, done), form) : form, { wide: true });
+  const dlg = modal(w ? (canWrite ? tx("Edit {0}", w.name) : w.name) : tx("New widget"), w ? h("div", {}, pauseBox(w, done, showNotice), form) : form, { wide: true });
+  return { showNotice };
 }
 
 /**

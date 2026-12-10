@@ -2,7 +2,7 @@
 import { allowed } from "../lib/auth.js";
 import { brandSlug } from "../lib/brand.js";
 import { plural, tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, hashParam, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -234,12 +234,38 @@ function schemaFields(schema, path = "", out = [], depth = 0) {
   return out;
 }
 
+/**
+ * A text of a remote tool as the server wrote it (its spaces and line breaks show, see .tool-text), with long runs
+ * folded into a marker that says how many there were: 3 or more empty lines, 10 or more spaces or tabs. So text after
+ * them stays in view, and nothing can hide far below or far to the side. Blank is any white space but the line feed
+ * (the CR of CRLF line ends, no-break and ideographic spaces); U+2028 and U+2029 are drawn as spaces there, not breaks.
+ */
+function verbatim(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(/\n(?:[^\S\n]*\n){3,}|[^\S\n]{10,}/g)) {
+    out.push(text.slice(at, m.index));
+    const run = m[0];
+    const lines = (run.match(/\n/g)?.length ?? 0) - 1;
+    const label =
+      lines > 0
+        ? tx("[{0} empty lines]", fmtNumber(lines))
+        : run.includes("\t")
+          ? tx("[{0} spaces and tabs]", fmtNumber(run.length))
+          : tx("[{0} spaces]", fmtNumber(run.length));
+    out.push(lines > 0 ? "\n" : " ", h("span", { class: "ws-fold", text: label }), lines > 0 ? "\n" : " ");
+    at = m.index + run.length;
+  }
+  out.push(text.slice(at));
+  return out.filter((x) => x !== "");
+}
+
 /** A tool's input fields as a list, open, then its JSON Schema folded away. */
 function inputFields(schema) {
   const fields = schemaFields(schema);
   return [
     h("p", { class: "small" }, h("strong", { text: tx("Input fields") })),
-    typeof schema?.description === "string" && schema.description ? h("p", { class: "small", dir: "auto", text: schema.description }) : null,
+    typeof schema?.description === "string" && schema.description ? h("p", { class: "small tool-text", dir: "auto" }, verbatim(schema.description)) : null,
     fields.length
       ? h(
           "ul",
@@ -250,7 +276,7 @@ function inputFields(schema) {
               { dir: "auto" },
               h("code", { text: f.path }),
               [f.type, f.required ? tx("required") : null, f.def !== null ? tx("default {0}", f.def) : null].filter(Boolean).map((x) => ` · ${x}`).join(""),
-              f.description ? `: ${f.description}` : "",
+              f.description ? h("div", { class: "tool-text", dir: "auto" }, verbatim(f.description)) : "",
             ),
           ),
         )
@@ -268,6 +294,9 @@ const toolValue = (def, key) => {
   return typeof v === "string" ? v : JSON.stringify(v, null, 2);
 };
 
+/** A field of a changed tool, side by side: its texts as the server wrote them (see verbatim), the rest as JSON. */
+const cmpText = (def, key) => (typeof def?.[key] === "string" && def[key] ? verbatim(def[key]) : toolValue(def, key));
+
 /**
  * The server's tools, as offered now and as approved (GET /mcp-servers/{id}/tools): a person signed in as Owner or Admin
  * approves each tool as shown, and sets whether the visitor is asked before each call. The rules are the server's.
@@ -275,8 +304,14 @@ const toolValue = (def, key) => {
 async function mcpTools(x) {
   let shown = await api("GET", `/mcp-servers/${x.id}/tools`);
   const body = h("div", { class: "readiness" });
-  // As many requests as the server's limit per approval needs (maxPerApproval), one after the other.
-  const approve = async (items, done) => {
+  // What visitors see of a tool in the chat, on every call and when asked to confirm one: its title, else (none, or
+  // only spaces) the name the server makes of its own label and the tool's name (mcp/servers.ts mcpRunTools).
+  const ownTitle = (def) => Boolean(def?.title?.trim());
+  const visitorTitle = (t, def) => (ownTitle(def) ? def.title : `${x.title}: ${t.name.replace(/[_-]+/g, " ")}`);
+  // As many requests as the server's limit per approval needs (maxPerApproval), one after the other. `one`: the tool
+  // whose own button was pressed. The list is drawn again, so the focus goes where the person goes on: to that tool's
+  // button that took the place of the one pressed, else (Approve all, a refusal) to the notice that says what happened.
+  const approve = async (items, done, one = null) => {
     const size = shown.maxPerApproval || items.length;
     let approved = 0;
     try {
@@ -286,22 +321,28 @@ async function mcpTools(x) {
         approved += Math.min(size, items.length - i);
       }
       // Said to screen readers once (announce); the notice stays in view.
-      render(r, h("p", { class: "notice", text: done }));
+      const note = h("p", { class: "notice", tabindex: "-1", text: done });
+      render(r, note);
       announce(done);
+      (body.querySelector(`li[data-tool="${CSS.escape(one ?? "")}"] .row button`) ?? note).focus();
     } catch (err) {
       // Changed since shown: nothing more was approved; the tools are shown again as they are now.
       if (err?.status !== 409) throw err;
       const why = approved
         ? tx("{0} tools were approved. The server changed the others while you were reading: they were not approved. Check them again below.", approved)
         : tx("The server changed these tools while you were reading: nothing was approved. Check them again below.");
-      render(await api("GET", `/mcp-servers/${x.id}/tools`), h("div", { class: "notice error", role: "alert", text: why }));
+      const alert = h("div", { class: "notice error", role: "alert", tabindex: "-1", text: why });
+      render(await api("GET", `/mcp-servers/${x.id}/tools`), alert);
+      alert.focus();
     }
     route();
   };
   const item = (t, can) => {
     const [cls, label, meaning] = TOOL_STATE()[t.state];
     const def = t.state === "new" ? t.current : t.approved;
-    const hints = (t.current ?? t.approved)?.annotations ?? {};
+    // As offered now (what an approval approves), or as approved once the server no longer offers it.
+    const shownDef = t.current ?? t.approved;
+    const hints = shownDef?.annotations ?? {};
     // A changed tool starts ticked: what ran without asking may now do more.
     const ask = h("input", { type: "checkbox", checked: t.state === "changed" || (t.approved?.confirm ?? true) });
     const a = t.approved;
@@ -316,7 +357,7 @@ async function mcpTools(x) {
               type: "button",
               text: t.state === "approved" ? tx("Save") : tx("Approve"),
               "aria-label": t.state === "approved" ? tx("Save {0}", t.name) : tx("Approve {0}", t.name),
-              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", t.name))),
+              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", visitorTitle(t, t.current)), t.name)),
             }),
           )
         : null;
@@ -327,8 +368,16 @@ async function mcpTools(x) {
       h(
         "div",
         { class: "rd-body" },
-        h("strong", {}, h("code", { text: t.name })),
-        t.allowed ? null : h("span", { class: "muted small rd-who", text: `· ${tx("hidden (not in Allowed tools)")}` }),
+        // The title is the heading (the dialog says once that visitors see it); the tool's name under it, and whether
+        // the server gave no title, so the chat makes this one.
+        h("strong", { class: "tool-title", dir: "auto", text: visitorTitle(t, shownDef) }),
+        h(
+          "div",
+          { class: "small muted" },
+          h("code", { text: t.name }),
+          ownTitle(shownDef) ? null : ` · ${tx("The server gives no title: visitors see this one in the chat.")}`,
+          t.allowed ? null : ` · ${tx("hidden (not in Allowed tools)")}`,
+        ),
         h("p", { class: "small", text: meaning }),
         (t.current?.warnings ?? []).map((w) => h("p", { class: "small rd-outdated", text: TOOL_WARNINGS()[w] ?? w })),
         t.state === "changed"
@@ -344,13 +393,15 @@ async function mcpTools(x) {
                     "tr",
                     {},
                     h("td", { "data-label": tx("What changed") }, h("strong", { text: TOOL_FIELDS()[k] ?? k })),
-                    h("td", { "data-label": tx("Approved") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.approved, k) })),
-                    h("td", { "data-label": tx("Offered now") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.current, k) })),
+                    h("td", { "data-label": tx("Approved") }, h("div", { class: "cmp-value", dir: "auto" }, cmpText(t.approved, k))),
+                    h("td", { "data-label": tx("Offered now") }, h("div", { class: "cmp-value", dir: "auto" }, cmpText(t.current, k))),
                   ),
                 ),
               ),
             )
-          : h("p", { class: "small", dir: "auto", text: def?.description || tx("(no description)") }),
+          : def?.description
+            ? h("p", { class: "small tool-text", dir: "auto" }, verbatim(def.description))
+            : h("p", { class: "small", text: tx("(no description)") }),
         t.state === "changed" ? null : inputFields(def?.inputSchema),
         // The server's word, not checked: who can approve is told what to do with it.
         hints.readOnlyHint
@@ -398,7 +449,14 @@ async function mcpTools(x) {
     body.replaceChildren(
       ...[
         note,
-        h("p", { class: "muted", text: tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved.") }),
+        // One paragraph: what an approval does, then what the title is.
+        h(
+          "p",
+          { class: "muted" },
+          tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved."),
+          " ",
+          tx("The title is what visitors see in the chat, also when they are asked to confirm."),
+        ),
         r.approveBlocked === "person_only" ? h("p", { class: "notice", text: tx("Only a person signed in to the console as Owner or Admin can approve tools. With an admin key you can see them, not approve them.") }) : null,
         r.approveBlocked === "permission" ? h("p", { class: "notice", text: tx("Only an Owner or Admin can approve tools. With your role you can see them, not approve them.") }) : null,
         x.confirm ? null : h("p", { class: "small muted", text: tx("This server is set never to ask the visitor (Edit), so the setting of each tool has no effect.") }),

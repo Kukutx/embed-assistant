@@ -54,6 +54,7 @@ export function languageName(code) {
  * - builtIn: what the hint says when the main text is empty and visitors get a built-in text instead;
  * - empty: a hint said instead of the main text (suggested questions: none is used);
  * - lead, none: how the hint names the main text, and says there is none (an address is not a text);
+ * - lines: how many lines the hint shows at most (3), more for a long lead, so the main text still begins on a phone;
  * - counts(): whether this version should have its own text (default: the main text is not empty).
  */
 export function versionField(code, spec) {
@@ -66,7 +67,7 @@ export function versionField(code, spec) {
     control.dir = "auto";
   }
   const text = h("span", { dir: "auto" });
-  const hint = h("span", { class: "clamp" });
+  const hint = h("span", { class: "clamp", style: spec.lines ? `-webkit-line-clamp:${spec.lines}` : null });
   const refresh = (mainLanguage) => {
     if (empty) return hint.replaceChildren(empty);
     const m = main();
