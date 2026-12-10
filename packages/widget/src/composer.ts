@@ -1,6 +1,6 @@
 /** The composer: the input box and its buttons, dictation, images and files, and the footer notice. */
 import type { ChatController } from "./chat/controller.js";
-import type { PendingFile } from "./chat/model.js";
+import type { PendingFile, ViewMessage } from "./chat/model.js";
 import { I, fileLabel, h, label, link } from "./dom.js";
 import type { Strings } from "./i18n/types.js";
 import { webUrl } from "./links.js";
@@ -468,8 +468,13 @@ export class Composer {
   }
 
   /** A picture's address freed, unless a question on screen (one not sent) still shows it. */
-  private revoke(p: PendingFile) {
+  private revoke(p: { url?: string | null }) {
     if (p.url && !this.d.chat.messages.some((m) => m.images?.some((i) => i.url === p.url))) URL.revokeObjectURL(p.url);
+  }
+
+  /** The pictures of a question removed unsent, freed unless `files` (sent now) or the tray still use them. */
+  free(m: ViewMessage, files: PendingFile[]) {
+    for (const i of m.images ?? []) if (![...files, ...this.pending].some((p) => p.url === i.url)) this.revoke(i);
   }
 
   clearPending() {

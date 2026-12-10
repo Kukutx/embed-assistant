@@ -74,6 +74,8 @@ export interface ChatView {
    * `off`: files cannot be attached in this chat at all.
    */
   filesBack(files: PendingFile[], text: string, off: boolean): void;
+  /** The pictures of a question removed unsent, freed unless `files` (sent now) or the tray still use them. */
+  free(m: ViewMessage, files: PendingFile[]): void;
 }
 
 export interface ChatDeps {
@@ -494,8 +496,13 @@ export class ChatController {
       return;
     }
     if (retried) this.remove(retried);
-    // A question not sent because of a pause gives way to this one (its text was put back in the box for it).
-    for (const m of this.messages) if (m.unsent) this.remove(m);
+    // A question not sent because of a pause gives way to this one (its text was put back in the box for it): its
+    // pictures are freed unless they go again now, or wait in the tray.
+    for (const m of this.messages)
+      if (m.unsent) {
+        this.remove(m);
+        view.free(m, files);
+      }
     if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",

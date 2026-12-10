@@ -342,6 +342,7 @@ class App {
       },
       unread: () => this.addUnread(),
       filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
+      free: (m, files) => this.composer.free(m, files),
       cleared: (focus) => {
         this.syncHandoff();
         this.composer.filesOff = false;

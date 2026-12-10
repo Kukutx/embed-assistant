@@ -62,7 +62,8 @@ function api(theme: Json = {}, route?: Route) {
     if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
     const path = new URL(url).pathname;
     const method = init?.method ?? "GET";
-    const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+    // JSON, or the bytes of an upload.
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
     sent.push({ method, path, body });
     const own = route?.(path, method, body, init) ?? languageFile(path);
     if (own) return own;
@@ -2805,6 +2806,62 @@ describe("a paused widget (1.0.45)", () => {
     await until(() => w.$(".ga-tray-item"));
     w.$<HTMLButtonElement>(".ga-tray-x")!.click();
     expect(revoked).toEqual(["blob:t/2"]);
+    // Another question takes the place of the one not sent: its image, shown nowhere else now, is freed.
+    input.value = "Grazie";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
+    expect(img()).toBeUndefined();
+    expect(revoked).toEqual(["blob:t/2", "blob:t/1"]);
+  });
+
+  it("a question not sent, sent again with its image: the image stays; one left in the tray when Retry is pressed stays too (1.0.46)", async () => {
+    const revoked: string[] = [];
+    let n = 0;
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => `blob:t/${++n}`, revokeObjectURL: (u: string) => void revoked.push(u) }));
+    const sent: string[] = [];
+    const w = mount(undefined, {}, (path, method, body) => {
+      if (path.endsWith("/config")) return json({ ...config(), features: { ...(config().features as Json), attachments: true }, paused: null });
+      if (path === "/v1/conversations/conv_1/attachments" && method === "POST") return json({ id: "att_1", conversationId: "conv_1", name: "a.png", mediaType: "image/png", size: 3, createdAt: OLD }, 201);
+      // The second and third questions are refused by a pause; every answer fails, with a Retry.
+      if (path === "/v1/conversations/conv_1/runs" && method === "POST" && [2, 3].includes(sent.push((body as { content: string }).content)))
+        return json({ error: { code: "widget_paused", message: "paused" } }, 403);
+      return path === "/v1/runs/run_1/events" ? sse([["message.started", { messageId: "msg_a" }], ["run.failed", { code: "model_error", message: "Nessun modello ha risposto." }]]) : undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-error .ga-link-btn"));
+    const files = w.$<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(files, "files", { configurable: true, get: () => [new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" })] });
+    files.dispatchEvent(new Event("change"));
+    await until(() => w.$(".ga-tray-item"));
+    typeAndSend(w, "Che cos'è?");
+    await until(() => w.$("#ga-paused-text"));
+    const img = () => w.$(".ga-msg-user img")?.getAttribute("src");
+    const now = Date.now.bind(Date);
+    const resume = async (after: number) => {
+      w.handle.close();
+      const later = vi.spyOn(Date, "now").mockImplementation(() => now() + after);
+      w.handle.open();
+      await until(() => !w.$("#ga-paused-text") && w.$(".ga-error .ga-link-btn"));
+      later.mockRestore();
+    };
+    // Resumed a minute later: the question not sent shows its image, which waits in the tray too.
+    await resume(61_000);
+    expect(img()).toBe("blob:t/1");
+    // Sent again from the box, with its image: the one not sent gives way, the image stays (refused again here).
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$("#ga-paused-text"));
+    expect(sent).toEqual(["Orari dell'anagrafe", "Che cos'è?", "Che cos'è?"]);
+    expect(img()).toBe("blob:t/1");
+    expect(revoked).toEqual([]);
+    // Retry on the failed answer: the question not sent gives way; its image, still in the tray, is not freed.
+    await resume(122_000);
+    w.$<HTMLButtonElement>(".ga-error .ga-link-btn")!.click();
+    await until(() => !w.$(".ga-msg-user img"));
+    expect(w.$(".ga-tray-item img")!.getAttribute("src")).toBe("blob:t/1");
+    expect(revoked).toEqual([]);
   });
 
   it("refused during a conversation: the conversation stays readable, the paused text, notice and links in the input's place (1.0.46)", async () => {

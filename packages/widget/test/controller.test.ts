@@ -172,6 +172,7 @@ function setup(o: Setup = {}) {
     askAck: vi.fn(),
     unread: vi.fn(),
     filesBack: vi.fn(),
+    free: vi.fn(),
   } satisfies ChatView;
   const ctx = {
     emit: (e: string, d?: unknown) => void emitted.push([e, d]),
