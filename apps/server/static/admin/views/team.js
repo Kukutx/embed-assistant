@@ -173,7 +173,7 @@ export async function team(main) {
                   text: u.disabled ? tx("Enable") : tx("Disable"),
                   onclick: safely(async () => {
                     // Nothing tells the person (no e-mail): the one who disables them does.
-                    const ask = `${tx("Disable {0}? They are signed out and cannot sign in until someone enables them again.", who)} ${tx("They get no notice: tell them yourself.")}`;
+                    const ask = tx("Disable {0}? They are signed out and cannot sign in until someone enables them again. They get no notice: tell them yourself.", who);
                     if (!u.disabled && !(await confirmAction(ask, tx("Disable")))) return;
                     await api("PATCH", `/users/${u.id}`, { disabled: !u.disabled });
                     await backToRow(u.id);
