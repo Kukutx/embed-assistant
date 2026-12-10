@@ -2510,6 +2510,20 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     return w.$<HTMLButtonElement>(".ga-confirm .ga-btn-primary")!;
   };
 
+  it("an approval card with no text yet stands alone: no empty answer box under it (1.0.46)", async () => {
+    const { live, route } = liveRun();
+    const w = mount("institutional", {}, route);
+    await askedToConfirm(w, live);
+    const answer = w.$(".ga-msg-assistant")!;
+    expect(answer.querySelector(".ga-confirm")).not.toBeNull();
+    expect(answer.querySelector(".ga-content")).toBeNull();
+    // The step under way says it is working; the line with the name and time stays under the card.
+    expect(answer.querySelector(".ga-confirm")!.nextElementSibling!.className).toBe("ga-meta");
+    // Text from the model: its box, as before.
+    live.push!("message.delta", { messageId: "msg_a", text: "Annullo l'ordine." });
+    await until(() => answer.querySelector(".ga-content")?.textContent === "Annullo l'ordine.");
+  });
+
   /** As Chromium does, the removal of the focused button is told as a focusout first, while it is still there. */
   function focusoutOnRemoval(w: ReturnType<typeof mount>, button: HTMLButtonElement) {
     const wrap = button.closest<HTMLElement>(".ga-msg")!;

@@ -218,8 +218,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     content.appendChild(h("div", { class: "ga-status" }, h("span", { class: "ga-dots", html: DOTS }), h("span", { text: vm.phase ? phase[vm.phase] : t.thinking })));
   }
   if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
-  // A failed answer with no text shows only the error (no empty box).
-  if (vm.content || streaming) wrap.appendChild(content);
+  // Never an empty box: a failed answer with no text shows only the error, a step under way (an approval card) only itself.
+  if (content.firstChild) wrap.appendChild(content);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
