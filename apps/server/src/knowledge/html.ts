@@ -455,12 +455,24 @@ function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
   for (const run of sectionLinkRuns(main, baseUrl)) drop(run);
 }
 
-/** Runs of at least PAGE_INDEX_MIN sibling paragraphs that each hold one link to a section of this page and nothing else. */
+/**
+ * Runs of at least PAGE_INDEX_MIN sibling paragraphs that each hold one link to a section of this page and nothing
+ * else, where every section exists and its heading repeats the link's words. A list of questions linked to their
+ * answers, footnotes, or anchors with no section hold words found nowhere else, and stay.
+ */
 function sectionLinkRuns(main: HTMLElement, baseUrl: string): HTMLElement[][] {
+  const targets = new Map<string, HTMLElement>();
+  for (const el of main.querySelectorAll("[id],a[name]")) {
+    const key = el.getAttribute("id") ?? el.getAttribute("name")!;
+    if (!targets.has(key)) targets.set(key, el);
+  }
   const isItem = (el: HTMLElement) => {
     if (el.tagName !== "P") return false;
     const links = el.querySelectorAll("a");
-    return links.length === 1 && !togglesPane(links[0]!) && samePageSection(links[0]!.getAttribute("href"), baseUrl) && !textOutsideLinks(el).trim();
+    const href = links[0]?.getAttribute("href");
+    if (links.length !== 1 || togglesPane(links[0]!) || !samePageSection(href, baseUrl) || textOutsideLinks(el).trim()) return false;
+    const target = targets.get(safeDecode(new URL(href!, baseUrl).hash.slice(1)) ?? "");
+    return !!target && repeats(links[0]!.text, sectionHeading(target));
   };
   const runs: HTMLElement[][] = [];
   for (const parent of [main, ...main.querySelectorAll("*")]) {
@@ -478,6 +490,29 @@ function sectionLinkRuns(main: HTMLElement, baseUrl: string): HTMLElement[][] {
   }
   return runs;
 }
+
+const HEADING = /^H[1-6]$/;
+
+/** The heading of the section an anchor points to: the anchor itself, a heading in it, or the heading right after it. */
+function sectionHeading(target: HTMLElement): string {
+  if (HEADING.test(target.tagName)) return target.text;
+  const inside = target.querySelector("h1,h2,h3,h4,h5,h6");
+  if (inside) return inside.text;
+  // An empty anchor element placed just before its heading.
+  if (plain(target.text)) return "";
+  const next = target.nextElementSibling;
+  return next && HEADING.test(next.tagName) ? next.text : "";
+}
+
+/** Every word of three letters or more of `label` is a word of `heading` (case and accents aside). */
+function repeats(label: string, heading: string): boolean {
+  const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
+  const own = words(label);
+  const there = new Set(words(heading));
+  return own.length > 0 && own.every((w) => there.has(w));
+}
+
+const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
 
 function isPageIndex(list: HTMLElement, baseUrl: string): boolean {
   if (list.getAttribute("role") === "tablist") return false;

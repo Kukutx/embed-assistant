@@ -275,6 +275,33 @@ describe("page reader", () => {
     expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p>`)).toContain("INDICE DELLA PAGINA");
     expect(event(`<p><a href="#quando">Quando</a></p><p>Vedi <a href="#dove">Dove</a></p><p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
     expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p> oppure <p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
+    // An empty anchor just before its heading, and a section heading in other words of the same link: still the index.
+    const anchors = extractPage(
+      `<main><h1>Ufficio</h1><div class="laterale"><div class="titolo"><h3>INDICE DELLA PAGINA</h3></div><p><a href="#cosa">Cosa fa</a></p><p><a href="#orari">Orari di apertura</a></p><p><a href="#gestito">Gestito da</a></p></div>
+        <div id="cosa"></div><h5>Cosa fa</h5><p>Rilascia certificati.</p><div id="orari"></div><h5>Orari apertura</h5><p>Lunedì 9-12.</p><div id="gestito"></div><h5>Questo ufficio è gestito da:</h5><p>Area servizi.</p></main>`,
+      `${site}/uffici/anagrafe`,
+    ).text;
+    expect(anchors).not.toContain("INDICE DELLA PAGINA");
+    expect(anchors.match(/Cosa fa/g)).toHaveLength(1);
+    // Links whose words are found nowhere else stay: questions linked to their answers, footnotes, anchors with no section.
+    const faq = extractPage(
+      `<main><h1>TARI: domande frequenti</h1><p><a href="#r1">Come si paga la TARI?</a></p><p><a href="#r2">Posso pagare a rate?</a></p><p><a href="#r3">Cosa succede se pago in ritardo?</a></p><div id="r1"><p>Con il modello F24 o pagoPA.</p></div><div id="r2"><p>Sì, in due rate.</p></div><div id="r3"><p>Si paga una sanzione del 30%.</p></div></main>`,
+      `${site}/tari/faq`,
+    ).text;
+    expect(faq).toContain("Posso pagare a rate?");
+    const notes = extractPage(
+      `<main><h1>Regolamento</h1><p>Testo<sup id="n1"><a href="#f1">1</a></sup>.</p><h2>Note</h2><p><a href="#n1">1. Legge 7 agosto 1990, n. 241</a></p><p><a href="#n1">2. D.Lgs. 14 marzo 2013, n. 33</a></p><p><a href="#n1">3. Regolamento UE 2016/679</a></p></main>`,
+      `${site}/regolamento`,
+    ).text;
+    expect(notes).toContain("D.Lgs. 14 marzo 2013");
+    // Every word of the link must be in its section's heading.
+    const partly = extractPage(
+      `<main><h1>Piscina</h1><p><a href="#a">Orari e tariffe estive</a></p><p><a href="#b">Corsi per adulti</a></p><p><a href="#c">Iscrizioni online</a></p><h2 id="a">Orari</h2><p>Dalle 9.</p><h2 id="b">Corsi per adulti</h2><p>Nuoto.</p><h2 id="c">Iscrizioni online</h2><p>Sul portale.</p></main>`,
+      `${site}/piscina`,
+    ).text;
+    expect(partly).toContain("Orari e tariffe estive");
+    const missing = extractPage(`<main><h1>Bandi</h1><p><a href="#b1">Bando contributi affitto</a></p><p><a href="#b2">Bando borse di studio</a></p><p><a href="#b3">Bando mense scolastiche</a></p></main>`, `${site}/bandi`).text;
+    expect(missing).toContain("Bando borse di studio");
     // Paragraphs only, as the templates write them: other elements with one link each stay as they are.
     expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
   });
