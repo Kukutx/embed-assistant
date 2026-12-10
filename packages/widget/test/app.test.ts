@@ -2441,6 +2441,47 @@ describe("a paused widget (1.0.45)", () => {
     expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
   });
 
+  it("paused during a conversation: no follow-up questions and no Retry to press, nothing is sent (1.0.46)", async () => {
+    const sent: string[] = [];
+    let streams = 0;
+    const w = mount(undefined, {}, (path, method, body) => {
+      if (path === "/v1/conversations/conv_1/runs" && method === "POST") {
+        sent.push((body as { content: string }).content);
+        if (sent.length > 2) return json({ error: { code: "widget_paused", message: "paused" } }, 403);
+      }
+      if (path !== "/v1/runs/run_1/events") return undefined;
+      // The first answer comes with follow-up questions, the second fails (Retry).
+      if (++streams > 1) return sse([["message.started", { messageId: "msg_b" }], ["run.failed", { code: "model_error", message: "Nessun modello ha risposto." }]]);
+      const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: ANSWER, citations: [], status: "complete", feedback: null, createdAt: OLD };
+      return sse([
+        ["message.started", { messageId: "msg_a" }],
+        ["message.delta", { messageId: "msg_a", text: ANSWER }],
+        ["message.completed", { message }],
+        ["message.suggestions", { messageId: "msg_a", suggestions: ["Serve l'appuntamento?", "Dove si trova?"] }],
+        ["run.completed", { usage: null }],
+      ]);
+    });
+    await ask(w);
+    await until(() => w.$(".ga-followup"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    const type = (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      w.$<HTMLButtonElement>(".ga-send")!.click();
+    };
+    type("Serve la tessera sanitaria?");
+    await until(() => w.$(".ga-error .ga-link-btn"));
+    // Paused: the next question is refused.
+    type("Ci siete?");
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$$(".ga-msg-assistant").length).toBe(2);
+    expect(w.$(".ga-followup")).toBeNull();
+    expect(w.$(".ga-error")!.textContent).toContain("Nessun modello ha risposto.");
+    expect(w.$(".ga-error .ga-link-btn")).toBeNull();
+    expect(input.value).toBe("Ci siete?");
+    expect(sent).toEqual(["Orari dell'anagrafe", "Serve la tessera sanitaria?", "Ci siete?"]);
+  });
+
   it("resumed: a desktop open a minute later shows the chat with the focus in the input box, not left on the page", async () => {
     const state = { paused: "notice" as string | null };
     let slow = false;

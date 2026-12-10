@@ -316,6 +316,7 @@ class App {
         this.ready(true)
           .catch(() => {})
           .then(() => !!this.raw?.paused),
+      pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {
         if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
       },

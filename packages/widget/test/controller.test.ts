@@ -164,6 +164,7 @@ function setup(o: Setup = {}) {
     signIn: vi.fn(),
     paused: vi.fn(),
     readPaused: vi.fn(async () => false),
+    pausedOnScreen: vi.fn(() => false),
     taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
@@ -270,6 +271,16 @@ describe("asking", () => {
     expect(s.view.signIn).toHaveBeenCalledTimes(3);
     expect(s.view.restore).toHaveBeenLastCalledWith("And on Saturday?");
     expect(events(s, "error")).toEqual([]);
+  });
+
+  it("the paused view on screen: nothing is asked, nothing changes in the conversation (1.0.46)", async () => {
+    const s = setup();
+    s.view.pausedOnScreen.mockReturnValue(true);
+    await s.chat.send("Ci siete?");
+    expect(s.client.createConversation).not.toHaveBeenCalled();
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(s.chat.messages).toEqual([]);
+    expect(s.view.restore).not.toHaveBeenCalled();
   });
 
   it("paused: the paused screen, the question and its files back in the box, no error for the host", async () => {

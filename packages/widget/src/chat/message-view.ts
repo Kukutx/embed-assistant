@@ -232,7 +232,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (stopped && vm.paused && d.nav.view !== "paused") wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
     const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
-    if (vm.retryText) {
+    // Nothing to ask while paused: no Retry (the paused text, notice and links stand in the input's place).
+    if (vm.retryText && d.nav.view !== "paused") {
       const retry = h("button", { class: "ga-link-btn", type: "button", text: t.retry });
       retry.addEventListener("click", () => chat.retry(vm));
       err.appendChild(retry);
@@ -250,7 +251,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const repeats = !!said && text.includes(said);
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
   if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
-  if (done && vm.suggestions.length && !chat.answering && last) {
+  if (done && vm.suggestions.length && !chat.answering && last && d.nav.view !== "paused") {
     const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
       const b = h("button", { class: "ga-followup", type: "button", text: q });
