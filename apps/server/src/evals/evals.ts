@@ -23,6 +23,7 @@ import { getVersion, rowAtVersion } from "../assistants/versions.js";
 import { auxAlias, helperModels } from "../runs/assist.js";
 import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
 import { forModel } from "../runs/visitorText.js";
+import { citedAnswer } from "../runs/prompt.js";
 import { evalLimits } from "../config.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -595,7 +596,7 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         await sql`
           INSERT INTO eval_results (run_id, case_id, question, answer, citations, outcome, guardrail, passed, score, checks,
                                     latency_ms, input_tokens, output_tokens, error, model)
-          VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? partial.trim()}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
+          VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? citedAnswer(partial, [], false).text.trim()}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
                   ${r?.guardrail?.kind ?? null}, ${passed}, ${score}, ${sql.json(checks as never)}, ${Date.now() - started},
                   ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error}, ${r?.model ? sql.json(r.model as never) : null})
           ON CONFLICT DO NOTHING`;

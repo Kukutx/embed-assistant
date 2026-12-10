@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -377,6 +377,84 @@ describe("prompt", () => {
     const code = "Use `a[9]`, [9](https://example.com/n) or:\n\n```js\nconst b = a[9];\n```\n\n[9]: https://example.com/form";
     expect(withKnownCitationMarks(code, cited)).toBe(code);
   });
+  it("leaves links, addresses and reference-style labels as written, and reads numbers as the widget shows them", () => {
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const cited = (text: string) => citedAnswer(text, three);
+    const same = (text: string, indexes: number[]) => {
+      const r = cited(text);
+      expect(r.text, text).toBe(text);
+      expect(r.citations.map((c) => c.index), text).toEqual(indexes);
+    };
+    // A number inside a link's target or a bare address is part of it, not a source.
+    same("[Modulo](https://comune.example/a[7]) ok [1].", [1]);
+    same("Indirizzo https://comune.example/p?a[7]=1&b[1]=2 qui.", []);
+    // A link whose text is a number in brackets, and a reference-style label: shown as numbers, never changed.
+    same("Link [[7]](https://comune.example/fonte) e [[1]](https://comune.example/uno).", [1]);
+    same("Vedi il [modulo][7] e [modulo][1].\n\n[7]: https://comune.example/m", [1]);
+    // Code is not read as sources, and stays as written.
+    same("Usa `a[1]` e\n\n```\nb[2]\n```\n", []);
+    // The same in an earlier answer: only its markers go.
+    expect(withoutCitationMarks("[Modulo](https://comune.example/a[7]) ok [1]. Vedi https://comune.example/p?a[7]=1 [2].")).toBe(
+      "[Modulo](https://comune.example/a[7]) ok. Vedi https://comune.example/p?a[7]=1.",
+    );
+  });
+  it("reads numbers written loosely as markers", () => {
+    const two = [1, 2].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const r = citedAnswer("Valori [1.2] e [1,2] e [1, 2] e [ 1 ] e [2、1] e [1, 7] e [2024].", two);
+    expect(r.text).toBe("Valori [1.2] e [1][2] e [1][2] e [1] e [2][1] e [1] e [2024].");
+    expect(r.citations.map((c) => c.index)).toEqual([1, 2]);
+    // A range of sources the answer has; one that goes past them, backwards or too far may name something else.
+    expect(normalizeCitationMarks("A [1-2] B [1–2] C [1-3] D [2-1] E [1-30]", new Set([1, 2]))).toBe("A [1][2] B [1][2] C [1-3] D [2-1] E [1-30]");
+    expect(citedAnswer("Online [1-3].", two).text).toBe("Online [1-3].");
+    // Links, code and addresses stay as written.
+    expect(normalizeCitationMarks("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]", new Set([1, 2]))).toBe("[1, 2](https://e.com/x) `[1, 2]` https://e.com/?a[1,2]");
+    // An answer that cites nothing keeps no marker, loose ones included.
+    expect(citedAnswer("Sì [1, 2], vedi [ 2 ].", two, false)).toEqual({ text: "Sì, vedi.", citations: [] });
+  });
+  it("reads and removes source numbers in linear time, whatever the model writes", () => {
+    const N = 32_000;
+    /** Each input built for a given length: runs of spaces, brackets, links and addresses left open. */
+    const inputs: Record<string, (n: number) => string> = {
+      "spaces, then a letter": (n) => `${" ".repeat(n)}x`,
+      "tabs, then an open bracket": (n) => `${"\t".repeat(n)}[1`,
+      "spaces around a number in brackets": (n) => `(${" ".repeat(n / 2)}[1]${" ".repeat(n / 2)}x`,
+      "spaces after a number": (n) => `[1]${" ".repeat(n)}x`,
+      "commas and spaces after a number": (n) => `[1]${" , ".repeat(n / 3)}x`,
+      "numbers and spaces": (n) => `${"[1] ".repeat(n / 4)}(`,
+      "open brackets": (n) => "[".repeat(n),
+      "open brackets and spaces": (n) => "[ ".repeat(n / 2),
+      "lists left open": (n) => "[1, ".repeat(n / 4),
+      "ranges left open": (n) => "[1 - ".repeat(n / 5),
+      "link targets left open": (n) => "](".repeat(n / 2),
+      "links with a number, left open": (n) => "[[1]](a".repeat(n / 7),
+      "labels left open": (n) => "[a".repeat(n / 2),
+      addresses: (n) => "https://a".repeat(n / 9),
+      backticks: (n) => "`".repeat(n),
+      "backticks and spaces": (n) => "` ".repeat(n / 2),
+    };
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const time = (text: string) => {
+      const t0 = performance.now();
+      citedAnswer(text, three);
+      withoutCitationMarks(text);
+      return performance.now() - t0;
+    };
+    for (const [name, make] of Object.entries(inputs)) {
+      const whole = make(N);
+      const part = make(N / 4);
+      // Linear: well under a millisecond per thousand characters, so only time that grows faster than the text fails.
+      // The fastest of up to five interleaved runs: a pause of a busy machine hits one run, not all of them.
+      let full = Infinity;
+      let quarter = Infinity;
+      let linear = false;
+      for (let i = 0; i < 5 && !linear; i++) {
+        full = Math.min(full, time(whole));
+        quarter = Math.min(quarter, time(part));
+        linear = full < 20 || full < 8 * quarter + 20;
+      }
+      expect(linear, `${name}: ${Math.round(full)} ms for the whole text, ${Math.round(quarter)} ms for a quarter of it`).toBe(true);
+    }
+  }, 120_000);
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([
       { role: "assistant", content: "hello" },

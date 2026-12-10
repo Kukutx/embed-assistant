@@ -22,7 +22,7 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -806,10 +806,11 @@ export class RunExecutor {
       await flush();
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
-      // Refusals cite nothing, even when the model numbered sources in them.
-      const citations = refused || guardrail ? [] : extractCitations(text, cited ?? sources);
-      // Stored, sent and shown without markers that name no citation (message.completed replaces the streamed text).
-      text = withKnownCitationMarks(text, citations);
+      // Refusals cite nothing, even when the model numbered sources in them. Stored, sent and shown with loose numbers
+      // as markers and without markers that name no citation (message.completed replaces the streamed text).
+      const cleaned = citedAnswer(text, cited ?? sources, !(refused || guardrail));
+      text = cleaned.text;
+      const citations = cleaned.citations;
       if (toolLog.length) await sql`UPDATE messages SET tool_calls = ${sql.json(toolLog)} WHERE id = ${assistantMsg.id}`;
       // Stored with the answer: it only quotes the sources, and why.
       const why = quotedHandoff ? "none" : extractiveReason(job, builtin);
@@ -939,7 +940,7 @@ export class RunExecutor {
             this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : err);
             // A complete answer stays as it is (the run ended while adding suggestions).
             // Stored without citations, so without their markers too.
-            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, withKnownCitationMarks(text, []), [], cancelled ? "cancelled" : "failed");
+            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, citedAnswer(text, [], false).text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
             if (cancelled) await bus.appendNext(job.runId, "run.cancelled", paused ? { reason: "widget_paused", message: t.paused } : {});
