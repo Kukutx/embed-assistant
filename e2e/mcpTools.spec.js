@@ -291,12 +291,12 @@ test("the assistant form counts the tools in use and those waiting for approval"
   );
   try {
     await signInAs(page, "admin");
-    const form = async (go = true) => {
+    const form = async (go = true, name = "Help desk") => {
       if (go) await openPage(page, "assistants");
       await page.getByRole("button", { name: "Edit" }).first().click();
       const dialog = page.locator("dialog[open]");
       await dialog.locator("summary", { hasText: "Advanced settings" }).click();
-      return dialog.locator("fieldset", { has: page.locator("legend", { hasText: /^MCP servers$/ }) }).locator("label", { hasText: "Help desk" });
+      return dialog.locator("fieldset", { has: page.locator("legend", { hasText: /^MCP servers$/ }) }).locator("label", { hasText: name });
     };
     // None approved yet: the assistant can use none of them.
     let server = await form();
@@ -347,6 +347,13 @@ test("the assistant form counts the tools in use and those waiting for approval"
         return text.left >= box.right && text.top < box.bottom && text.bottom > box.top;
       }, start);
     expect(await besideBox(server, "Help desk")).toBe(true);
+    // A name without spaces (an address) breaks anywhere instead of overflowing its label and the dialog.
+    await page.keyboard.press("Escape");
+    const address = "Registry-office-helpdesk.services.example.com/residents/registry";
+    expect((await request.patch(`/v1/admin/mcp-servers/${desk.id}`, { headers: headers(), data: { title: address } })).status()).toBe(200);
+    server = await form(false, address);
+    expect(await server.evaluate((label) => [label.scrollWidth - label.clientWidth, label.closest(".dlg-body").scrollWidth - label.closest(".dlg-body").clientWidth])).toEqual([0, 0]);
+    expect(await besideBox(server, "Registry-office")).toBe(true);
     const pageTools = page.locator("dialog[open] label.check", { hasText: "Accept tools registered by the host page" });
     expect(await pageTools.evaluate((el) => el.getBoundingClientRect().height > 30)).toBe(true);
     expect(await besideBox(pageTools, "Accept tools")).toBe(true);

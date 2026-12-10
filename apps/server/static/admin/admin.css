@@ -151,7 +151,7 @@ input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px s
 /* A list's tick box with more than a name (its code, a count, badges): on a phone those go to the next line, not
    past the edge, and the name stays beside its box. */
 label.check.parts{flex-wrap:wrap;row-gap:2px}
-label.check.parts > .check-name{max-width:calc(100% - 32px)}
+label.check.parts > .check-name{max-width:calc(100% - 32px);overflow-wrap:anywhere}
 label.check.parts > code{overflow-wrap:anywhere}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 /* Under a status: a line that says what it means, and its action (a refused list, a read in part). A variable with a default, for the tokens to come. */
