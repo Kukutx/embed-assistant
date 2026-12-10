@@ -9,7 +9,9 @@ test("refuses a wrong admin key and stays on the sign-in page", async ({ page })
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
   await form.locator('button[type="submit"]').click();
-  await expect(page.locator(".login .notice")).toBeVisible();
+  // A new installation (no account has a password yet) shows a notice of its own above the form: find the refusal by its text.
+  await expect(page.locator(".login .notice", { hasText: "This key is wrong or has been revoked" })).toBeVisible();
+  await expect(form.locator("input")).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 
