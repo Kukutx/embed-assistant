@@ -147,12 +147,12 @@ La chat **non imposta cookie**. Nella memoria locale del browser, con chiavi che
 - finché una richiesta di un operatore è aperta, a quale conversazione si riferisce e quante risposte non sono ancora state lette (dimenticata 24 ore dopo l'ultima attività);
 - se il widget chiede di confermare la lettura dell'informativa privacy, quale versione è stata confermata e quando;
 - la lingua scelta dal visitatore nel menu della chat, se ne ha scelta una;
-- per un'ora, quali passaggi di una risposta questo browser ha già gestito, così che ricaricando la pagina non vengano ripetuti;
+- quali passaggi di una risposta questo browser ha già gestito, così che ricaricando la pagina non vengano ripetuti (cancellati la prima volta che la chat si carica dopo un'ora, quindi possono restare più a lungo);
 - solo nella scheda aperta, se il messaggio di invito accanto al pulsante è già stato mostrato.
 
 Nessuno di questi elementi contiene ciò che il visitatore ha scritto. I nomi degli elementi e per quanto tempo viene conservato ciascuno, in inglese: [privacy (tecnico)](../../privacy.md#in-the-visitors-browser).
 
-Servono a fornire il servizio richiesto dal visitatore (ritrovare la propria conversazione, seguire una richiesta a un operatore), per cui di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso. Le regole su cookie e strumenti analoghi valgono anche per la memoria locale del browser: decidete secondo la vostra policy. Se il widget è impostato su **Solo nella scheda aperta**, questi elementi vengono cancellati alla chiusura della scheda (scelta consigliata sui computer condivisi); resta solo, per un'ora, la traccia dei passaggi già gestiti.
+Servono a fornire il servizio richiesto dal visitatore (ritrovare la propria conversazione, seguire una richiesta a un operatore), per cui di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso. Le regole su cookie e strumenti analoghi valgono anche per la memoria locale del browser: decidete secondo la vostra policy. Se il widget è impostato su **Solo nella scheda aperta**, questi elementi vengono cancellati alla chiusura della scheda (scelta consigliata sui computer condivisi); resta solo la traccia dei passaggi già gestiti, fino al primo caricamento della chat dopo un'ora.
 
 ## Trasparenza sull'uso dell'IA
 

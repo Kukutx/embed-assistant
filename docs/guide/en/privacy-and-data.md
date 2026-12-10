@@ -147,12 +147,12 @@ The chat sets **no cookies**. In the browser's local storage, under keys that st
 - while a request for a person is open, which conversation it is and how many replies are unread (forgotten 24 hours after the last activity);
 - if the widget asks visitors to confirm they have read the privacy notice, which version they confirmed and when;
 - the language the visitor chose in the chat's menu, if they chose one;
-- for an hour, which steps of an answer this browser already handled, so that reloading the page does not repeat them;
+- which steps of an answer this browser already handled, so that reloading the page does not repeat them (deleted the first time the chat loads after they are an hour old, so they can stay longer);
 - in the open tab only, whether the hint message next to the button was already shown.
 
 None of them holds what the visitor wrote. The names of the items and how long each is kept: [privacy (technical)](../../privacy.md#in-the-visitors-browser).
 
-They are needed for the service the visitor asks for (finding their conversation again, following a request for a person), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers); only the record of the steps already handled stays, for an hour.
+They are needed for the service the visitor asks for (finding their conversation again, following a request for a person), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers); only the record of the steps already handled stays, until the chat loads again after an hour.
 
 ## AI transparency
 
