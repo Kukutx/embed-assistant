@@ -552,6 +552,7 @@ The **Passwords** card shows whether **Allow passwords in this organization** is
 - **Forgot their password**: **Forgot password?** on the sign-in page (shown when the server can send e-mail), or send them a set-password link.
 - **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset second factor**.
 - **"E-mail or password is wrong, or there were too many attempts"**: check the e-mail, wait a few minutes, or **Unlock**.
+- **"Your access has been deactivated: ask an owner or administrator."** (from version 1.0.46): the person was disabled. Only someone who enters the right password reads this; anyone else gets the message above. **Enable** them if they should get back in.
 - **Nobody can get in** (the only Owner lost their second factor, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
 
 The address of a webhook, action, MCP server, AI model server, or API or feed source may hold a key (a Slack or Teams webhook address is one). People who cannot change it (Editors, Analysts, Agents and Viewers) see only its site, such as `https://hooks.example.com`. Website, page and sitemap sources show their whole address to everyone, since their pages are cited to visitors.

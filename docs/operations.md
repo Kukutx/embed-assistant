@@ -667,6 +667,16 @@ links and hand them over. Behind a reverse proxy, set `TRUST_PROXY`: sign-in
 attempts are held per client address, and without it every person shares the
 proxy's.
 
+**The first sign-in.** A new installation has no person yet: its sign-in page
+shows the admin key first (no account has a password and no single sign-on is
+set up). `seed` prints the key on the first run (`/opt/m-ai-a/first-run.txt`
+with the single-server kit and Oracle Cloud; the Helm chart's notes give the
+`seed` command). Sign in with it, invite yourself as Owner under **Team and
+sign-in**, set your password from the link and set up two-step verification.
+Keep the key for automation and emergencies; from then on it is under **Other
+ways to sign in**. Approving the tools of MCP servers needs a person: an admin
+key cannot (`person_only`, [MCP](mcp.md#approving-tools)).
+
 ### The `console-access` command
 
 When nobody can get into an organization's console (its only owner lost

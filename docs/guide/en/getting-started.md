@@ -50,14 +50,16 @@ Everyone who uses the console has one role. You see only the pages your role all
 
 **Team and sign-in**, **Audit log** and **Settings** are for **Owner** and **Admin** only.
 
-Personal accounts need **single sign-on** with your organization's identity provider (see the [admin guide](admin-guide.md#team-and-sign-in)). Without it, the console accepts only **admin keys**: long codes that start with `ga_admin_` and have every right. Keep them for the installation and for emergencies, and do not share them.
+Everyone signs in with a personal account: with e-mail and password (owners and admins also use two-step verification, with an authenticator app or a passkey), or with **single sign-on** through your organization's identity provider once it is set up (see the [admin guide](admin-guide.md#team-and-sign-in)). **Admin keys** are long codes that start with `ga_admin_` (`ea_admin_` for keys made before version 1.0.45) and have every right: keep them for the first sign-in after installation, for automation and for emergencies, and do not share them.
 
 ## Signing in to the console
 
 1. Open the console address in your browser, for example `https://assistant.example.com/admin/` (technical support gives you the real one).
-2. If your organization uses single sign-on, press **Sign in with single sign-on** and use your usual work account.
-3. Otherwise paste the admin key in **Admin key** and press **Sign in with key**. The key is kept only in that browser tab: closing the tab signs you out.
-4. To change the console language or switch between light and dark, open the menu with your name at the bottom left: **Language**, **Theme**. The same menu has **Sign out**. Until you choose one, the console speaks your browser's language if it has it (English, Italian or Chinese), else the installation's, else English.
+2. Type your **E-mail** and **Password** and press **Sign in**. If you use two-step verification (owners and admins must; others can turn it on in **My account**), enter the **Code from your authenticator app**, or press **Use a passkey**; with your phone lost, **Use a recovery code**. The first time, use the link to set your password that you received by e-mail or from your administrator.
+3. If your organization uses single sign-on, press **Sign in with single sign-on** and use your usual work account.
+4. The admin key is under **Other ways to sign in** → **Admin key** → **Sign in with key**. On a new installation, while no account has a password yet and there is no single sign-on, the page shows the key first: sign in with it, then invite yourself as **Owner** under **Team and sign-in**.
+5. You stay signed in only in that browser tab: closing the tab signs you out.
+6. To change the console language or switch between light and dark, open the menu with your name at the bottom left: **Language**, **Theme** and, with a personal account, **My account** (password, two-step verification, sessions). The same menu has **Sign out**. Until you choose one, the console speaks your browser's language if it has it (English, Italian or Chinese), else the installation's, else English.
 
 The menu on the left groups the pages: **Overview**; **Activity** (Inbox, Conversations, Insights); **Build** (Assistants, AI models, Knowledge, Actions, Playbooks, MCP servers, Quality tests); **Deploy** (Widgets, Webhooks); **Administration** (Team and sign-in, Audit log, Settings).
 
@@ -72,7 +74,7 @@ Work through these in order. The **Getting started** card on the **Overview** pa
 5. **Try it.** **Deploy → Widgets → Try** opens a sample page with your chat. Ask ten questions your visitors really ask and check that the sources are the right pages.
 6. **Check the assistant's texts.** In **Build → Assistants → Edit**: the **Name** (visitors see it as the chat title), the **Greeting**, the **Suggested questions**, the **Disclaimer** (the line that tells visitors answers come from AI) and **Human handoff**.
 7. **Settle privacy before going live.** Set how long conversations are kept (**Settings → Delete conversations after (days)**; an **Owner** sets it), add the link to your privacy notice (**Widgets → Edit → Privacy notice**) and go through the [privacy guide](privacy-and-data.md) with your data protection officer.
-8. **Invite your colleagues.** **Administration → Team and sign-in**, once single sign-on is set up. Give each person the smallest role they need.
+8. **Invite your colleagues.** **Administration → Team and sign-in → Invite**: each person gets a link to set their password (by e-mail, or for you to hand over), or signs in with single sign-on if it is set up. Give each person the smallest role they need.
 9. **Write a quality test.** **Build → Quality tests → New test set**, with 10 to 20 real questions. Run it after every change.
 10. **Add the chat to the site.** Give your web team the code and the [website integration guide](website-integration.md). Start on a test site.
 11. **Make it a habit.** Once a week, look at **Overview** and **Insights** and fix what they point to (see the [weekly routine](admin-guide.md#a-weekly-routine)).

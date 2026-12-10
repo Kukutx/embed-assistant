@@ -32,7 +32,7 @@ Run `docker compose up -d` again after changing `.env`. On a single VM (for exam
 
 ## 3. Connect the knowledge
 
-In the console (`/admin`):
+In the console (`/admin`; sign in with the admin key the script printed, then invite yourself and your team under **Team and sign-in**, [access](access.md)):
 
 1. **Knowledge → Add knowledge**: a **Website (follow links)** source with the start page of the section to cover (links are followed on the same site, under that folder, respecting `robots.txt`), or the site's sitemap or `llms.txt`, with a re-sync schedule (daily is typical). Upload files for content that is not public.
 2. **Knowledge → Test search**: try five of your questions. If the right page is not in the results, the assistant cannot answer it; fix the source (missing pages, pages behind a login, content rendered only by JavaScript) before going on.

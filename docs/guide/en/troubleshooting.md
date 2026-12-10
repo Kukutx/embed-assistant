@@ -175,9 +175,13 @@ The tests and the comparison with reference answers need a language model; with 
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| "This key is wrong or has been revoked…" | Wrong or revoked key | Ask an owner for a valid key, or sign in with single sign-on |
+| "E-mail or password is wrong, or there were too many attempts…" | A wrong e-mail or password, or attempts held after many failures | Check the e-mail, wait a few minutes, or use **Forgot password?** (when the page shows it); an administrator can press **Unlock** in **Team and sign-in** |
+| "Your access has been deactivated: ask an owner or administrator." (from version 1.0.46) | An owner or administrator disabled your account. The page says so only after the right password: anyone else gets the message above | Ask an owner or administrator: they press **Enable** on your row in **Team and sign-in** |
+| "The code is wrong. Check that your phone's time is correct." or "Too many wrong codes…" | The authenticator app's code is wrong or the phone's clock is off; after 5 wrong codes the sign-in ends | Correct the phone's time and start again from **Back to sign-in**; with the phone lost, **Use a recovery code**, or ask an administrator for **Reset verification** |
+| "This link has expired, was used or was replaced…" | A set-password link lasts 72 hours (a reset 30 minutes), works once, and a new one ends the older ones | Ask whoever invited you for a new link |
+| "This key is wrong or has been revoked…" | Wrong or revoked key | Sign in with your e-mail and password (or single sign-on) instead: the key is only for automation and emergencies. If you really need one, ask an owner for a valid key |
 | Single sign-on refuses you | Not invited, a different e-mail, a domain not allowed, account disabled | Ask an administrator to check **Team and sign-in** |
-| You were signed out | The tab was closed (keys are kept per tab), the session expired, or your role changed | Sign in again |
+| You were signed out | The tab was closed (the sign-in is kept per tab), the session expired, or your role changed | Sign in again |
 | An error after pressing a button | Your role does not allow that action | Ask an administrator |
 | Text in English in an Italian console | Some error messages come from the server in English | Note the text and pass it to technical support if needed |
 

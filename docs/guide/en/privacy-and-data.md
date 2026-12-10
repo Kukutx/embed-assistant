@@ -29,7 +29,7 @@ Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-
 | **Long-term memory** (only if enabled, only signed-in users) | Short facts users share, such as preferred language | Visible to the user, who can delete it. Off by default |
 | **Searches** | Words typed in the help search, with the number of results, for statistics | No visitor id |
 | **Topic reports** | Groups of similar questions with a few examples | Follow the retention period |
-| **Staff data** | Console users' name, e-mail, role and sign-ins; the audit log with each person's changes and IP address | Data of your staff |
+| **Staff data** | Console users' name, e-mail, role and sign-ins (with IP address and browser); for password sign-ins, the password as a one-way hash and the two-step verification data (authenticator secret encrypted, passkeys with their names, recovery codes as one-way codes); the audit log with each person's changes and IP address | Data of your staff |
 | **Technical counters** | Limits per visitor and per IP address are counted under a one-way code, not the address itself | Kept at most 2 days |
 | **Usage totals** | Per widget and day: the model tokens used and the number of answers | Numbers only: no text, no visitor id. They stay when a conversation is deleted, so the daily token budget and the usage figures still count it |
 | **Server logs** | Technical logs of the server, which may contain IP addresses | Kept as decided by whoever runs the server |
@@ -120,7 +120,7 @@ Expired data is deleted permanently by a job that runs every hour; it is not hid
 
 ## Access control and audit log
 
-- Staff sign in with **personal accounts** through your organization's single sign-on, each with one role (owner, admin, editor, analyst, agent, viewer) that gives only what that person needs; the viewer sees statistics, never what visitors wrote. Changing a role or disabling someone ends their sessions at once.
+- Staff sign in with **personal accounts**: with e-mail and password, where owners and admins must also use two-step verification (an authenticator app or a passkey, with one-time recovery codes), or through your organization's single sign-on, which relies on your identity provider for multi-factor authentication. Each person has one role (owner, admin, editor, analyst, agent, viewer) that gives only what that person needs; the viewer sees statistics, never what visitors wrote. Changing a role or disabling someone ends their sessions at once.
 - **Admin keys** (for installation and integrations) have every right; they are shown once and stored only as hashes. Keep them few and revoke unused ones.
 - The **audit log** records every change of configuration, every export and erasure, every sign-in and refused sign-in, with who, when and from which IP address. Entries cannot be changed or deleted; they are kept 400 days by default and can be forwarded to a security monitoring system. Reading a conversation is not recorded.
 
@@ -171,7 +171,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 - [ ] **AI transparency**: the default disclaimer, or your own, in every assistant.
 - [ ] **Masking** turned on; choices made on attachments, voice input and memory.
 - [ ] **Data protection impact assessment** (Art. 35): assess whether it is needed. Points to weigh: new technology (AI), the number of people concerned, signed-in services handling personal data, possibly vulnerable people, the national authority's list of processing that requires one.
-- [ ] **Access**: personal accounts through single sign-on, smallest role for each person, periodic review; audit log checks of exports and erasures.
+- [ ] **Access**: personal accounts (password with two-step verification, or single sign-on with multi-factor authentication at your identity provider), smallest role for each person, periodic review; audit log checks of exports and erasures.
 - [ ] **Procedure for requests** from the people concerned: who receives them, who erases or exports, within which time.
 - [ ] **Data breach procedure** that includes this service and its technical support.
 - [ ] **Operators instructed** not to ask for personal data they do not need ([operator guide](operator-guide.md)).

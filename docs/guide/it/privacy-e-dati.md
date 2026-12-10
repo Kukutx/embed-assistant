@@ -29,7 +29,7 @@ Indice: [In sintesi](#in-sintesi) · [Dati trattati](#quali-dati-vengono-trattat
 | **Memoria a lungo termine** (solo se attivata, solo utenti autenticati) | Brevi informazioni condivise dall'utente, come la lingua preferita | Visibile all'utente, che può cancellarla. Disattivata per impostazione predefinita |
 | **Ricerche** | Le parole cercate nella sezione di aiuto, con il numero di risultati, a fini statistici | Senza identificativo del visitatore |
 | **Report per argomento** | Gruppi di domande simili con alcuni esempi | Seguono il periodo di conservazione |
-| **Dati del personale** | Nome, e-mail, ruolo e accessi degli utenti della console; il registro delle attività con le modifiche di ciascuno e l'indirizzo IP | Dati dei vostri dipendenti o collaboratori |
+| **Dati del personale** | Nome, e-mail, ruolo e accessi degli utenti della console (con indirizzo IP e browser); per chi accede con la password, la password in forma di hash non reversibile e i dati della verifica in due passaggi (segreto dell'app di autenticazione cifrato, passkey con il loro nome, codici di recupero in forma non reversibile); il registro delle attività con le modifiche di ciascuno e l'indirizzo IP | Dati dei vostri dipendenti o collaboratori |
 | **Contatori tecnici** | I limiti per visitatore e per indirizzo IP sono conteggiati con un codice non reversibile, non con l'indirizzo in chiaro | Conservati al massimo 2 giorni |
 | **Totali di consumo** | Per widget e per giorno: i token del modello usati e il numero di risposte | Solo numeri: nessun testo, nessun identificativo del visitatore. Restano quando una conversazione viene eliminata, così il limite giornaliero di token e i dati di consumo continuano a contarla |
 | **Log del server** | Registri tecnici del server, che possono contenere indirizzi IP | Conservati secondo le scelte di chi gestisce il server |
@@ -120,7 +120,7 @@ I dati scaduti vengono eliminati definitivamente da un'attività che gira ogni o
 
 ## Controllo degli accessi e registro delle attività
 
-- Il personale accede con **account personali** tramite il single sign-on della vostra organizzazione; ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore, visualizzatore) che concede solo ciò che serve; il visualizzatore vede le statistiche, mai ciò che hanno scritto i visitatori. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
+- Il personale accede con **account personali**: con e-mail e password, e proprietari e amministratori devono usare anche la verifica in due passaggi (app di autenticazione o passkey, con codici di recupero monouso), oppure con il single sign-on della vostra organizzazione, che per l'autenticazione a più fattori si affida al vostro sistema di autenticazione. Ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore, visualizzatore) che concede solo ciò che serve; il visualizzatore vede le statistiche, mai ciò che hanno scritto i visitatori. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
 - Le **chiavi di amministrazione** (per installazione e integrazioni) hanno tutti i permessi; vengono mostrate una sola volta e conservate solo in forma di hash. Tenetene poche e revocate quelle inutilizzate.
 - Il **registro delle attività** annota ogni modifica della configurazione, ogni esportazione e cancellazione, ogni accesso alla console e ogni accesso negato, con chi, quando e da quale indirizzo IP. Le voci non si possono modificare né eliminare; si conservano per 400 giorni salvo diversa impostazione e possono essere inoltrate a un sistema di monitoraggio della sicurezza. La semplice lettura di una conversazione non viene registrata.
 
@@ -171,7 +171,7 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 - [ ] **Trasparenza sull'IA**: l'avvertenza predefinita, o una vostra, in ogni assistente.
 - [ ] **Oscuramento** attivato; decisi allegati, dettatura vocale e memoria.
 - [ ] **Valutazione d'impatto** (DPIA, art. 35): valuta se è necessaria. Elementi da considerare: l'uso di una tecnologia nuova (l'IA), il numero di persone coinvolte, i servizi con accesso che trattano dati personali, la possibile presenza di persone vulnerabili, l'elenco dei trattamenti soggetti a valutazione pubblicato dall'autorità di controllo nazionale.
-- [ ] **Accessi**: account personali tramite single sign-on, ruolo minimo per ciascuno, revisione periodica; verifica nel registro delle attività di esportazioni e cancellazioni.
+- [ ] **Accessi**: account personali (password con verifica in due passaggi, oppure single sign-on con autenticazione a più fattori nel vostro sistema di autenticazione), ruolo minimo per ciascuno, revisione periodica; verifica nel registro delle attività di esportazioni e cancellazioni.
 - [ ] **Procedura per le richieste degli interessati**: chi le riceve, chi cancella o esporta, in quali tempi.
 - [ ] **Procedura per le violazioni dei dati** (data breach) che comprenda questo servizio e la sua assistenza tecnica.
 - [ ] **Operatori istruiti** a non chiedere dati personali non necessari ([guida per gli operatori](guida-operatori.md)).

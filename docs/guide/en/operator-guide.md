@@ -14,7 +14,7 @@ Contents: [How it works](#how-it-works-in-one-minute) · [Before you start](#bef
 
 ## Before you start
 
-- **Sign in with your own account** (single sign-on), not with a shared admin key: the audit log records who did what, and visitors see your name.
+- **Sign in with your own account** (e-mail and password, or single sign-on), not with a shared admin key: the audit log records who did what, and visitors see your name.
 - **Your role.** **Agent**, **Admin** or **Owner** can answer. **Editor** and **Analyst** can read the Inbox but not reply.
 - **Keep the console open.** The Inbox list updates about every 8 seconds and an open conversation every few seconds. On every page of the console, the number of visitors waiting shows on the **Inbox** menu item and in the browser tab's title, such as "(2) …" (checked about every 25 seconds). Under the Inbox tabs you can turn on **Sound when a visitor starts waiting** and **Browser notification when a visitor starts waiting**: both are off at first, apply only to this browser, and work only while the console is open in a tab (the browser asks for permission to show notifications the first time). There is no e-mail: if nobody looks, the visitor waits.
 - **The assistant must offer the handoff.** If no request ever arrives, ask your administrator whether **Talk to a person** is turned on.
