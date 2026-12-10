@@ -74,13 +74,18 @@ export const handoffToolDef: ToolDef = {
 /**
  * The handoff tool's result. The user already sees `message` (and the link) in the chat, so the model
  * must not say it again; anything else it writes is in the question's language (`answerIn`, when known).
+ * `foreign`: the message is in another language than the user's (see handoffForeign), so the model tells them once in
+ * theirs that a person will reply.
  */
-export function handoffResult(message: string, url: string | null, answerIn: string | undefined): string {
+export function handoffResult(message: string, url: string | null, answerIn: string | undefined, foreign = false): string {
+  const language = answerIn ? `in ${answerIn}, the language of their question` : "in the language of their question";
   return (
     `The team has been notified. The user already sees this confirmation in the chat: "${message}"${url ? `, with a link to ${url}` : ""}. ` +
-    `Do not repeat, paraphrase or translate it${url ? ", and do not repeat the link" : ""}. ` +
-    "If the user asked only for a person, write nothing more. If they also asked something else, answer only that, " +
-    (answerIn ? `in ${answerIn}, the language of their question.` : "in the language of their question.")
+    (foreign
+      ? `It is in another language than the user's: tell them once, in one short sentence ${language}, that the team has been notified and a person will reply here. Do not translate the rest of it${url ? " or repeat the link" : ""}. `
+      : `Do not repeat, paraphrase or translate it${url ? ", and do not repeat the link" : ""}. `) +
+    (foreign ? "If the user asked only for a person, write nothing more than that sentence. " : "If the user asked only for a person, write nothing more. ") +
+    `If they also asked something else, answer only that, ${language}.`
   );
 }
 

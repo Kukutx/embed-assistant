@@ -37,7 +37,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, handoffForeign, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
@@ -607,7 +607,7 @@ export class RunExecutor {
           handedOff = true;
           await send("handoff.requested", { message: r.message, url: r.url });
         }
-        return handoffResult(r.message, r.url, answerIn);
+        return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
       };
       const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];

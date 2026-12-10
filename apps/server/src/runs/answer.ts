@@ -19,7 +19,7 @@ import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sou
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
-import { answerLanguage, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage } from "../i18n/messages.js";
+import { answerLanguage, handoffForeign, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage } from "../i18n/messages.js";
 
 const MAX_STEPS = 4;
 
@@ -226,7 +226,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       if (call.name === SEARCH_TOOL) content = withAnswerLanguage((await search(String(call.input.query ?? ""))).text, answerIn);
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = handoffResult(confirmation, a.handoff.url, answerIn);
+        content = handoffResult(confirmation, a.handoff.url, answerIn, handoffForeign(a, spoken, confirmation));
       } else if (call.name === PLAYBOOK_TOOL) content = withAnswerLanguage(openPlaybook(playbooks, String(call.input.name ?? "")).content, answerIn);
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });

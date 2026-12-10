@@ -3,7 +3,8 @@
  * failures), in the language of the run, and short texts for the team (reply drafts). Texts an
  * admin stored on an assistant (guardrail messages, handoff message...) are used as written,
  * except the built-in defaults and the templates' texts, which each visitor gets in their language,
- * and the versions the admin wrote in the visitor's language (see ownVersion). The texts of each language are in
+ * and the versions the admin wrote in the visitor's language (see ownVersion); a handoff message in another language
+ * than the visitor's gives way to the built-in one in theirs (see handoffMessage). The texts of each language are in
  * languages/; the last fallback is the installation's default language (DEFAULT_LANGUAGE), not a fixed one.
  */
 import { type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@m-ai-a/protocol";
@@ -774,11 +775,38 @@ export function ownVersion(a: AssistantTexts, key: ServerChosenText, visitor: Pi
 }
 
 /**
- * The handoff message for a visitor: the one the admin wrote in their language (see ownVersion), else the
- * main message as before (a built-in or template text in their language, any other as written).
+ * The handoff message for a visitor: the one the admin wrote in their language (see ownVersion), else the main
+ * message (a built-in or template text in their language). A main message the admin wrote in another language than the
+ * visitor's, which has no version in theirs: the built-in one in their language, when the server has texts for it
+ * (the confirmation must be understood; the admin's wording reaches visitors of each language they wrote it in).
  */
 export function handoffMessage(a: AssistantTexts, visitor: VisitorLanguage): string {
-  return ownVersion(a, "handoff", visitor) ?? localizedDefault(a.handoff.message, visitor.language, "handoff");
+  const own = ownVersion(a, "handoff", visitor);
+  if (own) return own;
+  const main = localizedDefault(a.handoff.message, visitor.language, "handoff");
+  const theirs = baseLanguage(visitor.found);
+  return main === a.handoff.message && isLanguage(theirs) && foreign(main, theirs, a.main_language) ? MESSAGES[theirs].handoff : main;
+}
+
+/**
+ * Whether `text` is clearly in another language than `language`: by its own words, else by the language the
+ * assistant's main texts are in (null: unknown, so not).
+ */
+function foreign(text: string, language: string, main: string | null | undefined): boolean {
+  const written = textLanguage(text) ?? baseLanguage(main);
+  return !!written && written !== language;
+}
+
+/**
+ * Whether the handoff message a visitor sees (`message`, from handoffMessage) is clearly in another language than the
+ * one they write in: one the server has no texts for (e.g. Arabic, Ukrainian), with no version of the admin's. The
+ * model then tells them in their language.
+ */
+export function handoffForeign(a: AssistantTexts, visitor: VisitorLanguage, message: string): boolean {
+  const theirs = baseLanguage(visitor.found);
+  if (!theirs || message === ownVersion(a, "handoff", visitor)) return false;
+  // Unsure by its words: the main message is in the main texts' language, a built-in one in the server's language for them.
+  return foreign(message, theirs, message === a.handoff.message ? a.main_language : visitor.language);
 }
 
 /**

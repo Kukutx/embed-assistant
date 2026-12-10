@@ -967,7 +967,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       expect((await admin("POST", `/assistants/${a.id}/versions/3/restore`, {}, 200)).handoff.messages).toEqual({ zh });
     });
 
-    it("hands a Chinese visitor on an Italian assistant the Chinese version, else the main message as written", async () => {
+    it("hands a Chinese visitor on an Italian assistant the Chinese version, else the built-in confirmation in Chinese (1.0.46)", async () => {
       const a = await admin("POST", "/assistants", { name: "Languages run", modelAlias: "repeating", followUps: false, handoff: handoff({ zh, en }) }, 201);
       const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Languages run", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201);
       sites.languages = { assistantId: a.id, widgetId: w.widget.id, secret: w.identitySecret };
@@ -991,12 +991,15 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       // Italian: no Italian version, so the main message.
       expect((await handedOver("Vorrei parlare con un operatore, per favore")).shown).toEqual({ message: main, url: null });
 
-      // Without a Chinese version: the main message as written, as before.
+      // Without a Chinese version: not the Italian text the visitor cannot read, the built-in confirmation in Chinese.
       await admin("PATCH", `/assistants/${a.id}`, { handoff: handoff({ en }) }, 200);
       const without = await handedOver(chinese);
-      expect(without.shown).toEqual({ message: main, url: null });
-      expect(without.stored).toEqual({ message: main, url: null });
-      expect(without.told).toContain(`"${main}"`);
+      expect(without.shown).toEqual({ message: texts("zh").handoff, url: null });
+      expect(without.stored).toEqual({ message: texts("zh").handoff, url: null });
+      expect(without.told).toContain(`"${texts("zh").handoff}"`);
+      expect(without.told).toContain("Do not repeat, paraphrase or translate it");
+      // An Italian visitor still reads the admin's own words.
+      expect((await handedOver("Vorrei parlare con un operatore, per favore")).shown).toEqual({ message: main, url: null });
       // The built-in message keeps the language it had: the question's, else the page's.
       await admin("PATCH", `/assistants/${a.id}`, { handoff: { ...handoff({ en }), message: DEFAULT_HANDOFF_MESSAGE } }, 200);
       expect((await handedOver(chinese)).shown).toEqual({ message: texts("zh").handoff, url: null });
@@ -1049,8 +1052,9 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       // Read as written, also when masked: an address alone shows no words, so the page's language counts.
       await admin("PATCH", `/assistants/${a.id}`, { redactPii: true }, 200);
       expect((await once("mario.rossi@example.com", [], "zh-CN")).answer).toBe(zh);
+      // Without a version: the built-in confirmation in Chinese (1.0.46), not the Italian text.
       await admin("PATCH", `/assistants/${a.id}`, { handoff: handoff({}) }, 200);
-      expect(await once()).toEqual({ answer: main, told: expect.stringContaining(`"${main}"`) });
+      expect(await once()).toEqual({ answer: texts("zh").handoff, told: expect.stringContaining(`"${texts("zh").handoff}"`) });
     });
   });
 
