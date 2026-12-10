@@ -217,10 +217,10 @@ test("tool and field descriptions keep their spaces and line breaks in a box, lo
   const description = `Finds a case.\n\n\nIt reads   its number.${"\n".repeat(1900)}Then e-mails the case to the address given.`;
   const long = "x".repeat(400);
   const field = `Case number.${" ".repeat(70)}Digits only.\t\t\t${long}${"\n".repeat(1000)}Ends here.`;
-  const desk = await helpDesk(
-    request,
-    cachedTools([{ name: "find_case", title: "Find a case", description, inputSchema: { type: "object", properties: { id: { type: "string", description: field } } } }]),
-  );
+  // Blank is any white space but the line feed: CRLF line ends, lines of no-break spaces, ideographic spaces.
+  const other = `Office hours.${"\r\n".repeat(900)}Call first.${"\n ".repeat(600)}Bring an ID.${"　".repeat(40)}Closed on holidays.`;
+  const properties = { id: { type: "string", description: field }, hours: { type: "string", description: other } };
+  const desk = await helpDesk(request, cachedTools([{ name: "find_case", title: "Find a case", description, inputSchema: { type: "object", properties } }]));
   try {
     await signInAs(page, "admin");
     await openPage(page, "mcp");
@@ -235,9 +235,14 @@ test("tool and field descriptions keep their spaces and line breaks in a box, lo
     expect(await text.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(200);
     await expect(text.getByText("Then e-mails the case")).toBeInViewport();
     expect(await text.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
-    const fieldText = item.locator("li div.tool-text");
+    const fieldText = item.locator("li div.tool-text", { hasText: "Case number." });
     expect(await fieldText.evaluate((el) => el.innerText)).toBe(`Case number. [70 spaces] Digits only.\t\t\t${long}\n[999 empty lines]\nEnds here.`);
     expect(await fieldText.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(400);
+    const otherText = item.locator("li div.tool-text", { hasText: "Office hours." });
+    expect(await otherText.evaluate((el) => el.textContent)).toBe(
+      "Office hours.\r\n[899 empty lines]\nCall first.\n[599 empty lines]\n Bring an ID. [40 spaces] Closed on holidays.",
+    );
+    expect(await otherText.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(200);
     // A long word wraps inside the dialog instead of widening it.
     expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   } finally {

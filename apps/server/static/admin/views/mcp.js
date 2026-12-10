@@ -237,12 +237,13 @@ function schemaFields(schema, path = "", out = [], depth = 0) {
 /**
  * A text of a remote tool as the server wrote it (its spaces and line breaks show, see .tool-text), with long runs
  * folded into a marker that says how many there were: 3 or more empty lines, 10 or more spaces or tabs. So text after
- * them stays in view, and nothing can hide far below or far to the side.
+ * them stays in view, and nothing can hide far below or far to the side. Blank is any white space but the line feed
+ * (the CR of CRLF line ends, no-break and ideographic spaces); U+2028 and U+2029 are drawn as spaces there, not breaks.
  */
 function verbatim(text) {
   const out = [];
   let at = 0;
-  for (const m of text.matchAll(/\n(?:[ \t]*\n){3,}|[ \t]{10,}/g)) {
+  for (const m of text.matchAll(/\n(?:[^\S\n]*\n){3,}|[^\S\n]{10,}/g)) {
     out.push(text.slice(at, m.index));
     const run = m[0];
     const lines = (run.match(/\n/g)?.length ?? 0) - 1;
