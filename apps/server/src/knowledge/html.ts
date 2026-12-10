@@ -17,7 +17,14 @@ export interface ExtractedPage {
 /** The base address of HTML that has none (a Word file, an API field, an uploaded page): its relative links lead nowhere. */
 export const NO_BASE_URL = "https://invalid.local/";
 
-const DROP = "script,style,noscript,svg,canvas,iframe,form,nav,footer,header,aside,template,[aria-hidden=true],[hidden]";
+/**
+ * Chrome and controls, not content: by tag, and by the ARIA roles that mean the same (a feedback block written as
+ * `<div role="form">`, a `<div role="navigation">`). ARIA menus and toolbars hold commands (share, print, options).
+ */
+const DROP = [
+  "script,style,noscript,svg,canvas,iframe,form,nav,footer,header,aside,template,[aria-hidden=true],[hidden]",
+  ...["form", "navigation", "search", "complementary", "banner", "contentinfo", "menu", "menubar", "toolbar"].map((r) => `[role=${r}]`),
+].join(",");
 
 const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscript: false, pre: true } };
 /**

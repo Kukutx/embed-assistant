@@ -198,4 +198,21 @@ describe("page reader", () => {
     expect(text).toBe("# Evento\n\n##### Costo\n\n##### Gratuito");
     expect(chunkText(`${text}\n\nIngresso libero.`, "Evento").map((c) => c.heading)).toEqual(["Evento › Gratuito"]);
   });
+
+  it("leaves out what ARIA marks as chrome, menus and toolbars", () => {
+    const read = (inner: string) => extractPage(`<main><h1>Notizia</h1><p>Il testo della notizia.</p>${inner}</main>`, `${site}/notizie/1`).text;
+    // The roles that mean the same as the tags left out: a feedback form, navigation, search, side panels, header, footer.
+    for (const role of ["form", "navigation", "search", "complementary", "banner", "contentinfo"]) {
+      expect(read(`<div role="${role}"><h2>Blocco</h2><p>Quanto sono chiare le informazioni?</p></div>`), role).toBe("# Notizia\n\nIl testo della notizia.");
+    }
+    // Menus, menu bars and toolbars hold commands.
+    expect(read(`<div role="toolbar"><button>A+</button><button>A-</button></div><ul role="menu"><li role="menuitem">Stampa</li></ul><div role="menubar"><span>File</span></div>`)).toBe(
+      "# Notizia\n\nIl testo della notizia.",
+    );
+    // A share bar with no ARIA role stays: no rule by class names or by the share services' addresses.
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).toContain("Condividi");
+    // Other roles are content.
+    expect(read(`<div role="region" aria-label="Orari"><p>Orari estivi.</p></div><div role="dialog"><p>Avviso.</p></div>`)).toContain("Orari estivi.");
+  });
 });
