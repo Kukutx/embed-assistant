@@ -50,6 +50,8 @@ export interface ChatView {
    * `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
    */
   paused(keep?: boolean): void;
+  /** Whether the widget is paused, by its settings read again from the server now (else as last known). */
+  readPaused(): Promise<boolean>;
   /** The server took a question: a pause the widget assumed from a refusal or a stopped answer is over. */
   taken(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */

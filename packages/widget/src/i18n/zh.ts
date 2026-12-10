@@ -127,6 +127,7 @@ export default {
   quotesOnly: "此回答直接列出来源中的相关内容，没有总结。",
   personUnread: "工作人员发来了新消息",
   handoffReleased: "已切换回 AI 助手。您的请求仍在排队，工作人员仍可在这里回复您。",
+  handoffReleasedPaused: "AI 助手暂时停用。您的请求仍在排队，工作人员仍可在这里回复您。",
   handoffWaitLong: "等待期间，您可以继续向 AI 助手提问。工作人员的回复会显示在这里。",
   aiTag: "AI",
   aiAssistant: "人工智能助手",

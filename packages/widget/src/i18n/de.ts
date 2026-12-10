@@ -127,6 +127,7 @@ export default {
   quotesOnly: "Diese Antwort zeigt Auszüge aus den Quellen, ohne Zusammenfassung.",
   personUnread: "Neue Nachricht vom Team",
   handoffReleased: "Der Assistent antwortet wieder. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
+  handoffReleasedPaused: "Der Assistent ist vorübergehend pausiert. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
   handoffWaitLong: "Während Sie warten, können Sie dem Assistenten weiter Fragen stellen. Die Antwort des Teams erscheint hier.",
   aiTag: "KI",
   aiAssistant: "Assistent mit künstlicher Intelligenz",

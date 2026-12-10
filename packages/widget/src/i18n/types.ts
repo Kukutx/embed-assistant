@@ -173,6 +173,8 @@ export interface Strings {
   personUnread: string;
   /** Handed back to the assistant while the request stays in the team's queue. */
   handoffReleased: string;
+  /** The same while the widget is paused: the assistant does not answer, a person still can. */
+  handoffReleasedPaused: string;
   /** After a while waiting for a person. */
   handoffWaitLong: string;
   /** Short fixed tag next to the assistant's name: it is an AI system. */

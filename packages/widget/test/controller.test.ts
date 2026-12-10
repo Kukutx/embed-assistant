@@ -163,6 +163,7 @@ function setup(o: Setup = {}) {
     cleared: vi.fn(),
     signIn: vi.fn(),
     paused: vi.fn(),
+    readPaused: vi.fn(async () => false),
     taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
@@ -1064,7 +1065,9 @@ describe("a person on the team", () => {
     const released = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }) });
     s.conversation.push(released);
     expect(s.chat.human.pending).toBe(true);
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+    // Its text once the settings are read again (a pause since the chat opened changes it).
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased }));
+    expect(s.view.readPaused).toHaveBeenCalledOnce();
     // The same state again (after a reconnect): nothing new.
     s.conversation.push(released);
     expect(s.chat.messages.filter((m) => m.content === T.handoffReleased)).toHaveLength(1);
@@ -1081,7 +1084,22 @@ describe("a person on the team", () => {
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
     expect(s.chat.human.pending).toBe(true);
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased }));
+  });
+
+  it("handed back while the widget is paused: says so, a person can still reply; notices after it keep their order (1.0.46)", async () => {
+    const s = setup();
+    s.view.readPaused.mockResolvedValueOnce(true);
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
+    // Taken again at once, before the settings are read.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Luca" }) }));
+    expect(s.chat.human.pending).toBe(false);
+    const notices = () => s.chat.messages.filter((m) => m.role === "notice" && !m.handoff).map((m) => m.content);
+    await vi.waitFor(() => expect(notices()).toHaveLength(3));
+    expect(notices()).toEqual([T.agentJoined.replace("{name}", "Maria"), T.handoffReleasedPaused, T.agentJoined.replace("{name}", "Luca")]);
+    expect(s.view.announce).toHaveBeenCalledWith(T.handoffReleasedPaused);
   });
 
   it("a person answers, then closes the request: the visitor is told it is closed", async () => {
@@ -2491,6 +2509,8 @@ describe("a request for a person, across pages and reloads", () => {
     s.conversation.push(update(1, { mode: "human", agentName: "Maria" }));
     s.conversation.push(update(2, { mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }));
     s.conversation.push(update(3, { mode: "human", agentName: "Maria" }));
+    // The hand-back's notice waits for the settings, the one after it for that one.
+    await vi.waitFor(() => expect(s.chat.messages.filter((m) => m.role === "notice")).toHaveLength(5));
     const again = setup({ shared: s.store });
     again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })], nextCursor: null });
     again.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));

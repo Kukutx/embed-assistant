@@ -45,6 +45,8 @@ export class Human {
   private at: { c: string; e: string } | null = null;
   /** The visitor looks at the chat (open, page shown). */
   looking = false;
+  /** A notice still waiting for its text (a hand-back's, see setMode): the notices after it wait, so all keep their order. */
+  private waitingNotice: Promise<void> | null = null;
 
   constructor(
     private readonly chat: ChatController,
@@ -154,16 +156,37 @@ export class Human {
     this.d.view.modeChanged();
     if ((joined || back) && notify) {
       const t = this.d.env.t;
-      const text = joined
-        ? t.agentJoined.replace("{name}", agentName ?? "")
-        : ended === "resolved"
-          ? t.handoffClosed
-          : ended === "released"
-            ? t.handoffReleased
-            : t.backToAssistant;
+      this.notice(
+        joined
+          ? t.agentJoined.replace("{name}", agentName ?? "")
+          : ended === "resolved"
+            ? t.handoffClosed
+            : ended === "released"
+              ? // Handed back: the assistant answers again, unless the widget was paused meanwhile (which its settings,
+                // read when the chat opened, may not say yet); a person can still reply either way.
+                this.d.view.readPaused().then((paused) => (paused ? this.d.env.t.handoffReleasedPaused : this.d.env.t.handoffReleased))
+              : t.backToAssistant,
+        key,
+      );
+    }
+  }
+
+  /** A notice in the conversation, read out; after the one still waiting for its text, if any (none once it was left). */
+  private notice(text: string | Promise<string>, key?: string) {
+    const id = this.chat.conversationId;
+    const say = (text: string) => {
+      if (id !== this.chat.conversationId || this.chat.destroyed) return;
       this.chat.append(localMessage("notice", text), key);
       this.d.view.announce(text);
-    }
+    };
+    if (typeof text === "string" && !this.waitingNotice) return say(text);
+    const next: Promise<void> = (this.waitingNotice ?? Promise.resolve())
+      .then(() => text)
+      .then(say)
+      .finally(() => {
+        if (this.waitingNotice === next) this.waitingNotice = null;
+      });
+    this.waitingNotice = next;
   }
 
   /** A loaded conversation: its mode, and whether a person was asked for and has not joined yet. */

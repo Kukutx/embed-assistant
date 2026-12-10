@@ -311,6 +311,11 @@ class App {
       },
       signIn: () => this.showSignIn(),
       paused: (keep) => this.pausedByServer(keep),
+      // Unreadable now: as the settings last said.
+      readPaused: () =>
+        this.ready(true)
+          .catch(() => {})
+          .then(() => !!this.raw?.paused),
       taken: () => {
         if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
       },
@@ -393,9 +398,11 @@ class App {
     return ok;
   }
 
-  private ready(): Promise<void> {
+  /** The settings, read once (and again when needed); `fresh`: read again now, from the server. */
+  private ready(fresh = false): Promise<void> {
+    if (fresh) this.configPromise = null;
     this.configPromise ??= this.client
-      .config()
+      .config(fresh)
       .then(async (cfg) => {
         this.raw = cfg;
         this.settingsAt = Date.now();

@@ -1616,6 +1616,54 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
+  /** The person hands the conversation back without closing the request. */
+  const handBack = (id: number) =>
+    frame(id, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "released", mode: "assistant", agentName: null } });
+  /** Settings not paused when the chat opens; paused from the `pausedFrom`-th read on, each read's cache mode recorded. */
+  const pausedLater = (route: Route, pausedFrom: number) => {
+    const reads: (RequestCache | undefined)[] = [];
+    const routed: Route = (path, method, body, init) => {
+      if (!path.endsWith("/config")) return route(path, method, body, init);
+      reads.push(init?.cache);
+      return json({ ...config(), paused: reads.length >= pausedFrom ? { mode: "notice" } : null });
+    };
+    return { reads, route: routed };
+  };
+
+  it("handed back while the widget was paused since the chat opened: the assistant is paused, a person can still reply (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    const settings = pausedLater(route, 2);
+    const w = mount(undefined, {}, settings.route);
+    w.handle.open();
+    await until(() => w.$(".ga-msg-user") && follows.length === 1);
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    // Paused by an administrator meanwhile; the person hands the conversation back.
+    follows[0]!.push(handBack(10));
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleasedPaused));
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleased);
+    // Read again past the browser's copy, which may predate the pause.
+    expect(settings.reads).toEqual([undefined, "no-cache"]);
+    await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.handoffReleasedPaused);
+    // The request stays in the queue: the conversation goes on, not the paused screen.
+    expect(w.$("#ga-paused-text")).toBeNull();
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+  });
+
+  it("handed back while the widget runs: the assistant answers again, as before", async () => {
+    const { follows, route } = unasked();
+    const settings = pausedLater(route, 99);
+    const w = mount(undefined, {}, settings.route);
+    w.handle.open();
+    await until(() => w.$(".ga-msg-user") && follows.length === 1);
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    follows[0]!.push(handBack(10));
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleased));
+    expect(settings.reads).toEqual([undefined, "no-cache"]);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
+  });
+
   it("paused, with a conversation a person already handles: the chat, not the paused screen (1.0.45)", async () => {
     const { route } = unasked();
     const w = mount(
