@@ -45,12 +45,15 @@ describe.skipIf(!DB)("privacy acknowledgement before uploads, new conversations 
   let widgetId = "";
   let theme: Record<string, unknown> = {};
   let visitors = 0;
+  /** Each visitor comes from an address of their own (behind the trusted proxy), so one upload an hour per address is theirs. */
+  let address = "198.51.100.1";
 
   const req = (method: string, path: string, o: { token?: string; body?: unknown; raw?: Uint8Array; admin?: boolean } = {}) =>
     app.request(path, {
       method,
       headers: {
         origin: SITE,
+        "x-forwarded-for": address,
         ...(o.token ? { authorization: `Bearer ${o.token}` } : {}),
         ...(o.admin ? { authorization: `Bearer ${key}` } : {}),
         ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
@@ -69,6 +72,7 @@ describe.skipIf(!DB)("privacy acknowledgement before uploads, new conversations 
   /** A new visitor each time, so the limits per visitor never interfere. */
   const session = async () => {
     const anonymousId = `anon-before-${String(++visitors).padStart(4, "0")}-abcdefghijkl`;
+    address = `198.51.100.${visitors + 1}`;
     return (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId, locale: "en-GB" } }), 201)).token as string;
   };
   const create = (token: string, body: object = {}) => req("POST", "/v1/conversations", { token, body });
@@ -88,7 +92,11 @@ describe.skipIf(!DB)("privacy acknowledgement before uploads, new conversations 
     sql = createSql(DB!, 5);
     await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sql);
-    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
+    // One upload an hour per address: a refused upload must not use it (the acknowledgement is checked before the limits).
+    const cfg = loadConfig({
+      SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false",
+      TRUST_PROXY: "true", UPLOADS_PER_HOUR_IP: "1",
+    });
     const models = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
     models.register(new Seeing(), ["standard"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
@@ -117,7 +125,7 @@ describe.skipIf(!DB)("privacy acknowledgement before uploads, new conversations 
     }
   });
 
-  it("refuses an upload until the conversation holds the acknowledgement, and stores nothing of it", async () => {
+  it("refuses an upload until the conversation holds the acknowledgement, and stores nothing of it nor counts it", async () => {
     await setAck({ enabled: true });
     const v = await version();
     const token = await session();

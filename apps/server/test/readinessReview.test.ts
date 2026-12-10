@@ -226,6 +226,9 @@ describe("confirmations hold for what they covered", () => {
       const offConfirmed = confirmedOn(off, "privacy_review");
       expect(itemIn(withAck({ enabled: true }), "privacy_review", offConfirmed).state).toBe("todo");
       expect(itemIn(withAck({ enabled: false, texts: { it: "Altro testo, non mostrato" }, reaskDays: 30 }), "privacy_review", offConfirmed).state).toBe("confirmed");
+      // A widget confirmed on 1.0.45 keeps its confirmation after the upgrade: the same fingerprint, computed with the
+      // 1.0.45 code for this context.
+      expect(fingerprint(checkById("privacy_review")!, ready(), null)).toBe("vENzL0xgq5MukYiKroj8YpEMv7wHwIz4yUWikeL-qQA");
       // Nothing else asked before it (1.0.46), said or not: a widget confirmed before keeps its confirmation.
       expect(itemIn(withAck({ alsoBefore: [] }), "privacy_review", c).state).toBe("confirmed");
       const both = confirmedOn(withAck({ alsoBefore: ["search", "conversation"] }), "privacy_review");

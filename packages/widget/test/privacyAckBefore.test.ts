@@ -33,10 +33,14 @@ function sse(text: string): Response {
 /**
  * The server asks for the acknowledgement of version `v1` before questions and uploads, and before a search when
  * `search` is set (the widget then has the help center). `config`: the acknowledgement as the public config has it
- * (null: a config read before it was on).
+ * (null: a config read before it was on). `searchVersion`: the version a search needs (the notice changed after the
+ * config was read); `refuseSearch`: called on each refused search, which is refused whatever it sends when it returns true.
  */
-function server(o: { config: Json | null; search?: boolean }) {
-  const state = { acked: false, sent: [] as { method: string; path: string; body: unknown; query: string }[] };
+function server(o: { config: Json | null; search?: boolean; searchVersion?: string; refuseSearch?: (n: number) => boolean }) {
+  const state = { acked: false, sent: [] as { method: string; path: string; body: unknown; query: string }[], searches: 0 };
+  const current = o.searchVersion ?? "v1";
+  const searchNotice = { version: current, text: "Ho letto l'informativa aggiornata", markdown: `Ho letto l'[informativa aggiornata](${NOTICE})`, links: [{ label: "informativa aggiornata", url: NOTICE }], url: NOTICE, reaskDays: null };
+  const searchRefused = () => json({ error: { code: "privacy_ack_required", message: "ack", details: searchNotice } }, 428);
   const notice = { version: "v1", text: "Ho letto l'informativa privacy", markdown: `Ho letto l'[informativa privacy](${NOTICE})`, links: [{ label: "informativa privacy", url: NOTICE }], url: NOTICE, reaskDays: null };
   const refused = () => json({ error: { code: "privacy_ack_required", message: "ack", details: notice } }, 428);
   vi.stubGlobal(
@@ -83,7 +87,10 @@ function server(o: { config: Json | null; search?: boolean }) {
       if (path === "/v1/conversations/conv_1/events") return { ok: true, status: 200, headers: new Headers(), body: new ReadableStream() } as unknown as Response;
       if (path === "/v1/help/collections") return json({ items: [{ id: "src_1", name: "Guide", articleCount: 1 }] });
       if (path === "/v1/help/articles") {
-        if (o.search && u.searchParams.has("q") && u.searchParams.get("privacyAckVersion") !== "v1") return refused();
+        if (o.search && u.searchParams.has("q")) {
+          state.searches++;
+          if (o.refuseSearch?.(state.searches) || u.searchParams.get("privacyAckVersion") !== current) return searchRefused();
+        }
         return json({ items: [{ id: "doc_1", collectionId: "src_1", title: "Carta d'identità", url: null, date: null, snippet: "Si richiede in Comune." }], nextCursor: null });
       }
       if (path === "/v1/search") {
@@ -217,6 +224,43 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     expect(new URLSearchParams(searches()[1]!.query).get("privacyAckVersion")).toBe("v1");
     expect(window.localStorage.getItem("m-ai-a:wgt_1:privacyAck")).toMatch(/^v1,\d+$/);
     expect(w.$(".ga-help .ga-ack")).toBeNull();
+  });
+
+  it("a notice changed after the settings were read: given in the Help tab, the search goes on with the new version", async () => {
+    // The settings read at load hold v1; the administrator has since changed the notice, so the server asks for v2.
+    const s = server({ config: ACK, search: true, searchVersion: "v2" });
+    const w = mount();
+    w.handle.showHelp();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    const box = w.$<HTMLInputElement>(".ga-help .ga-search-input")!;
+    box.value = "carta d'identità";
+    box.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await until(() => w.$(".ga-help .ga-ack") && !w.$(".ga-help .ga-ack")!.hidden);
+    expect(w.$(".ga-help .ga-ack-text")!.textContent).toContain("informativa aggiornata");
+    w.$<HTMLButtonElement>(".ga-help .ga-ack-btn")!.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    const sent = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(sent.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v2"]);
+    expect(w.$(".ga-banner")).toBeNull();
+  });
+
+  it("a search refused again for the version just given is tried once more, then the visitor reads an error", async () => {
+    // Given in another tab while the first search was on its way; the server refuses that version all the same.
+    const s = server({
+      config: ACK,
+      search: true,
+      refuseSearch: (n) => {
+        if (n === 1) window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+        return true;
+      },
+    });
+    const w = mount();
+    w.handle.showHelp({ query: "carta d'identità" });
+    await until(() => w.$(".ga-banner"));
+    await new Promise((r) => setTimeout(r, 200));
+    const sent = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(sent.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
+    expect(s.searches).toBe(2);
   });
 
   it("the page's search() sends the acknowledgement kept in the browser, also before the chat was opened", async () => {
