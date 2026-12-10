@@ -2237,5 +2237,8 @@
 "Until it is saved, visitors read only that the chat is paused.": "保存公告之前，访客只会看到聊天已暂停。",
 "It stays visible after you resume too: remove it when you are done.": "恢复后公告仍会显示：处理完后请将其删除。",
 "{0} of 1 tool in use": "1 个工具中 {0} 个在用",
-"{0} of {1} tools in use": "{1} 个工具中 {0} 个在用"
+"{0} of {1} tools in use": "{1} 个工具中 {0} 个在用",
+"[{0} empty lines]": "[{0} 个空行]",
+"[{0} spaces]": "[{0} 个空格]",
+"[{0} spaces and tabs]": "[{0} 个空格和制表符]"
 }

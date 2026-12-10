@@ -2,7 +2,7 @@
 import { allowed } from "../lib/auth.js";
 import { brandSlug } from "../lib/brand.js";
 import { plural, tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, hashParam, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -234,12 +234,37 @@ function schemaFields(schema, path = "", out = [], depth = 0) {
   return out;
 }
 
+/**
+ * A text of a remote tool as the server wrote it (its spaces and line breaks show, see .tool-text), with long runs
+ * folded into a marker that says how many there were: 3 or more empty lines, 10 or more spaces or tabs. So text after
+ * them stays in view, and nothing can hide far below or far to the side.
+ */
+function verbatim(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(/\n(?:[ \t]*\n){3,}|[ \t]{10,}/g)) {
+    out.push(text.slice(at, m.index));
+    const run = m[0];
+    const lines = (run.match(/\n/g)?.length ?? 0) - 1;
+    const label =
+      lines > 0
+        ? tx("[{0} empty lines]", fmtNumber(lines))
+        : run.includes("\t")
+          ? tx("[{0} spaces and tabs]", fmtNumber(run.length))
+          : tx("[{0} spaces]", fmtNumber(run.length));
+    out.push(lines > 0 ? "\n" : " ", h("span", { class: "ws-fold", text: label }), lines > 0 ? "\n" : " ");
+    at = m.index + run.length;
+  }
+  out.push(text.slice(at));
+  return out.filter((x) => x !== "");
+}
+
 /** A tool's input fields as a list, open, then its JSON Schema folded away. */
 function inputFields(schema) {
   const fields = schemaFields(schema);
   return [
     h("p", { class: "small" }, h("strong", { text: tx("Input fields") })),
-    typeof schema?.description === "string" && schema.description ? h("p", { class: "small tool-text", dir: "auto", text: schema.description }) : null,
+    typeof schema?.description === "string" && schema.description ? h("p", { class: "small tool-text", dir: "auto" }, verbatim(schema.description)) : null,
     fields.length
       ? h(
           "ul",
@@ -250,7 +275,7 @@ function inputFields(schema) {
               { dir: "auto" },
               h("code", { text: f.path }),
               [f.type, f.required ? tx("required") : null, f.def !== null ? tx("default {0}", f.def) : null].filter(Boolean).map((x) => ` · ${x}`).join(""),
-              f.description ? [": ", h("span", { class: "tool-text", text: f.description })] : "",
+              f.description ? h("div", { class: "tool-text", dir: "auto" }, verbatim(f.description)) : "",
             ),
           ),
         )
@@ -267,6 +292,9 @@ const toolValue = (def, key) => {
   if (v === null || v === undefined || v === "") return "—";
   return typeof v === "string" ? v : JSON.stringify(v, null, 2);
 };
+
+/** A field of a changed tool, side by side: its texts as the server wrote them (see verbatim), the rest as JSON. */
+const cmpText = (def, key) => (typeof def?.[key] === "string" && def[key] ? verbatim(def[key]) : toolValue(def, key));
 
 /**
  * The server's tools, as offered now and as approved (GET /mcp-servers/{id}/tools): a person signed in as Owner or Admin
@@ -362,13 +390,15 @@ async function mcpTools(x) {
                     "tr",
                     {},
                     h("td", { "data-label": tx("What changed") }, h("strong", { text: TOOL_FIELDS()[k] ?? k })),
-                    h("td", { "data-label": tx("Approved") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.approved, k) })),
-                    h("td", { "data-label": tx("Offered now") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.current, k) })),
+                    h("td", { "data-label": tx("Approved") }, h("div", { class: "cmp-value", dir: "auto" }, cmpText(t.approved, k))),
+                    h("td", { "data-label": tx("Offered now") }, h("div", { class: "cmp-value", dir: "auto" }, cmpText(t.current, k))),
                   ),
                 ),
               ),
             )
-          : h("p", { class: "small tool-text", dir: "auto", text: def?.description || tx("(no description)") }),
+          : def?.description
+            ? h("p", { class: "small tool-text", dir: "auto" }, verbatim(def.description))
+            : h("p", { class: "small", text: tx("(no description)") }),
         t.state === "changed" ? null : inputFields(def?.inputSchema),
         // The server's word, not checked: who can approve is told what to do with it.
         hints.readOnlyHint

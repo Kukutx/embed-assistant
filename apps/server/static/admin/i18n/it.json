@@ -2237,5 +2237,8 @@
 "Until it is saved, visitors read only that the chat is paused.": "Finché non lo salvi, i visitatori leggono solo che la chat è sospesa.",
 "It stays visible after you resume too: remove it when you are done.": "Resta visibile anche dopo la ripresa: toglilo quando hai finito.",
 "{0} of 1 tool in use": "{0} di 1 strumento in uso",
-"{0} of {1} tools in use": "{0} di {1} strumenti in uso"
+"{0} of {1} tools in use": "{0} di {1} strumenti in uso",
+"[{0} empty lines]": "[{0} righe vuote]",
+"[{0} spaces]": "[{0} spazi]",
+"[{0} spaces and tabs]": "[{0} spazi e tabulazioni]"
 }

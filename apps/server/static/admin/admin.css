@@ -498,8 +498,11 @@ label.choice > span{display:flex;flex-direction:column;gap:2px}
 .rd-body{min-width:0;overflow-wrap:anywhere}
 .rd-body p{margin:4px 0 0}
 .rd-body .row{margin-top:8px}
-/* A remote tool's texts as the server sent them: runs of spaces, tabs and line breaks show, so nothing hides in them (long words still wrap). */
-.tool-text{white-space:pre-wrap}
+/* A remote tool's texts as the server sent them, in a box of their own: runs of spaces, tabs and line breaks show, so nothing hides
+   in them (long words still wrap); long runs are folded into a marker that says how long they were (views/mcp.js verbatim). */
+.tool-text{white-space:pre-wrap;background:var(--code);border-radius:6px;padding:6px 8px}
+.rd-body li .tool-text{margin:3px 0 4px}
+.ws-fold{color:var(--muted);font-style:italic;white-space:nowrap}
 .rd-widget+.rd-widget{margin-top:18px}
 .rd-widget h3{margin:0 0 8px;font-size:15px}
 .rd-box{margin-top:8px}
