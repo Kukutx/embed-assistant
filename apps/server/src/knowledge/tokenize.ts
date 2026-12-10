@@ -72,15 +72,28 @@ function* pieces(text: string): Generator<{ cjk: boolean; text: string }> {
   }
 }
 
+/**
+ * Text as its words are read: a Markdown link's web address (`[text](https://…)`, as the page reader writes
+ * links) is left out, since a page's links would add the site's name, "https", "www" and path words to every
+ * passage that has one; an e-mail address (`[text](mailto:…)`) stays as words, since people search for it.
+ */
+export const wordsText = (text: string): string =>
+  text.replace(/\]\(https?:\/\/(?:[^()\s]|\([^()\s]*\))+\)/gi, "] ").replace(/\]\(mailto:((?:[^()\s]|\([^()\s]*\))+)\)/gi, "] $1 ");
+
+/** The words of a text (see wordsText), CJK runs as character pairs. Every rule that compares words uses these. */
 export function searchTokens(text: string): string[] {
   const out: string[] = [];
-  for (const p of pieces(text)) {
+  for (const p of pieces(wordsText(text))) {
     if (p.cjk) out.push(...cjkPairs(p.text));
     else out.push(p.text);
   }
   return out;
 }
 
+/** Text without the addresses of its Markdown links (`[text](https://…)` becomes `[text]`), for its visible length. */
+export const withoutLinkTargets = (text: string): string => text.replace(/\]\((?:[^()\s]|\([^()\s]*\))+\)/g, "]");
+
+/** The words a passage is found by. */
 export function toSearchText(text: string): string {
   return searchTokens(text).join(" ");
 }
