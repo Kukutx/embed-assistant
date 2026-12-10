@@ -238,24 +238,25 @@ export function pageTitle(title: string, h1: string, siteName: string): string {
 }
 
 /**
- * A landmark with less than this share of the page's readable text does not hold its content. Measured on 31
- * public pages of 18 sites (portals, ministries, news, docs, wikis): a main landmark parsed right holds 60 to
- * 100% of the text, those of the portal pages whose `<main>` the parser lost 6 to 8%.
+ * A lone `<article>` with less than this share of the page's readable text is one card or one block, not the
+ * content. Measured on 31 public pages of 18 sites (portals, ministries, news, docs, wikis): the content area of
+ * a page holds 60 to 100% of its text, the first `<article>` of the portal pages whose `<main>` was lost 6 to 8%.
  */
-const MAIN_SHARE_MIN = 0.25;
+const ARTICLE_SHARE_MIN = 0.25;
 
 /**
- * The element that holds the page's content: its main landmark (`<main>`, `role="main"`), else its article when
- * it has only one (of several, the first is one card or one section), else the body. One that holds a small part
- * of the page's readable text (markup the parser could not follow) gives way to the body.
+ * The element that holds the page's content: its main landmark (`<main>`, `role="main"`), which the page itself
+ * declares; else its `<article>` when it has only one (of several, the first is one card or one section) and that
+ * holds a fair share of the page's text; else the body.
  */
 function contentRoot(root: HTMLElement): HTMLElement {
   const body = root.querySelector("body") ?? root;
+  const landmark = root.querySelector("main") ?? root.querySelector("[role=main]");
+  if (landmark) return landmark;
   const articles = root.querySelectorAll("article");
-  const landmark = root.querySelector("main") ?? root.querySelector("[role=main]") ?? (articles.length === 1 ? articles[0]! : null);
-  if (!landmark) return body;
+  if (articles.length !== 1) return body;
   const skip = new Set(root.querySelectorAll(DROP));
-  return readableLength(landmark, skip) < MAIN_SHARE_MIN * readableLength(body, skip) ? body : landmark;
+  return readableLength(articles[0]!, skip) < ARTICLE_SHARE_MIN * readableLength(body, skip) ? body : articles[0]!;
 }
 
 /** Characters of text (without spaces) outside the elements in `skip`. */

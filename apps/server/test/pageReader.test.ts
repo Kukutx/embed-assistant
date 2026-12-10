@@ -99,7 +99,7 @@ describe("page reader", () => {
     expect(text).not.toContain("Contatti del Comune");
   });
 
-  it("reads the body when the landmark holds a small part of the page's text, or when the page has several articles", () => {
+  it("reads the body when a lone article holds a small part of the page's text, or when the page has several articles", () => {
     const words = (label: string, n: number) => Array.from({ length: n }, (_, i) => `${label}${i}`).join(" ");
     // No <main>: of three news articles, the first is one card, so the page is the body, every card included.
     const cards = Array.from({ length: 3 }, (_, i) => `<article><h2>Notizia ${i + 1}</h2><p>${words(`n${i}x`, 30)}</p></article>`).join("");
@@ -108,12 +108,21 @@ describe("page reader", () => {
     // One article is the page's content.
     const single = extractPage(`<html><body><div class="banner"><p>${words("banner", 20)}</p></div><article><h1>Notizia</h1><p>${words("testo", 40)}</p></article></body></html>`, `${site}/n`);
     expect(single.text).not.toContain("banner1");
-    // The threshold, on both sides: a <main> with 30% of the text is the content, one with 20% is not.
-    const page = (inside: number, outside: number) =>
-      extractPage(`<html><body><main><h1>Titolo</h1><p>${words("dentro", inside)}</p></main><div class="extra"><p>${words("fuori", outside)}</p></div></body></html>`, `${site}/p`).text;
+    // The threshold, on both sides: a lone <article> with 30% of the text is the content, one with 20% is not.
+    const page = (inside: number, outside: number, tag = "article") =>
+      extractPage(`<html><body><${tag}><h1>Titolo</h1><p>${words("dentro", inside)}</p></${tag}><div class="extra"><p>${words("fuori", outside)}</p></div></body></html>`, `${site}/p`).text;
     expect(page(30, 70)).not.toContain("fuori1");
     expect(page(20, 80)).toContain("fuori1");
     expect(page(20, 80)).toContain("dentro1");
+    // A main landmark is what the page declares as its content, however short.
+    expect(page(20, 80, "main")).not.toContain("fuori1");
+    // The share counts readable text: navigation, header and footer around the article do not count.
+    const chrome = extractPage(
+      `<html><body><header><p>${words("testata", 60)}</p></header><nav><p>${words("menu", 60)}</p></nav><div class="nota"><p>${words("nota", 5)}</p></div><article><h1>Titolo</h1><p>${words("dentro", 30)}</p></article><footer><p>${words("piede", 60)}</p></footer></body></html>`,
+      `${site}/p`,
+    ).text;
+    expect(chrome).toContain("dentro1");
+    expect(chrome).not.toContain("nota1");
   });
 
   it("takes role=main before an article, as it takes <main>", () => {
