@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Changed
+
+- **Every page is read once more after the upgrade.** The page reader changed (below), so the next sync of each website, sitemap, llms.txt and API source reads every page in full once, without the site's `ETag`. Only pages whose text changes are chunked and embedded again; since almost every page has a link, expect most pages of a site to be embedded again, once (on a large site, about as long and, with a paid embeddings service, about as costly as its first sync). Uploaded HTML and Word files keep the text they were read with until they are uploaded again.
+
+### Fixes
+
+- **A page whose markup leaves an element open keeps its content.** When a `<div>` or a `<span>` inside `<main>` was never closed (as on the office pages of one municipal portal and the service sheets of a template many municipalities use), the HTML parser dropped the page's `<main>` and `<body>`, and the reader took the first `<article>` instead, often one section or the share bar: those pages reached the index nearly empty. Pages are now parsed as browsers build them, so the `<main>` stays; where that parse would end `<main>` early, the page is parsed again keeping every element open, and the tree whose `<main>` holds more of the page is used. Of several `<article>`s, the first is no longer taken as the page (it is one card or one section): the whole page is. A main area or article that holds less than a quarter of the page's readable text gives way to the whole page too (measured on 31 public pages of 18 sites: a main area parsed right holds 60 to 100% of the page's text, those of the office pages that lost it 6 to 8%); a `role="main"` area now comes before an `<article>`, as `<main>` does.
+
 ## 1.0.45
 
 ### Before you upgrade

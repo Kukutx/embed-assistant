@@ -15,9 +15,50 @@ export interface ExtractedPage {
 
 const DROP = "script,style,noscript,svg,canvas,iframe,form,nav,footer,header,aside,template,[aria-hidden=true],[hidden]";
 
+const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscript: false, pre: true } };
+/**
+ * As a browser builds the page: an end tag also closes the elements left open inside it, and an element
+ * still open at the end of the page stays. By default the parser skips an end tag that does not match the
+ * innermost open element and at the end unwraps every element still open, so one `<div>` left unclosed
+ * inside `<main>` made the page lose its `<main>` and `<body>`.
+ */
+const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClosedTags: true };
+/** Every element left open stays open to the end of the page: nothing is lost, though `<main>` may run on past its end. */
+const KEEP_OPEN = { ...TEXT_ELEMENTS, parseNoneClosedTags: true };
+/**
+ * The page's tree. The browser-like parse closes one element too many when an end tag also closes elements
+ * left open inside it and the element it closes sits in one of the same name (node-html-parser 9), and every
+ * later end tag then closes one level too high, which can end `<main>` early. So when its `<main>` holds less
+ * text than the source has between `<main>` and `</main>`, the page is parsed again keeping every element
+ * open, and that tree is taken when its `<main>` holds more.
+ */
+function parsePage(html: string): HTMLElement {
+  const root = parse(html, BROWSER_LIKE);
+  const main = root.querySelector("main");
+  if (!main) return root;
+  const length = (el: HTMLElement | null) => (el ? el.rawText.replace(/\s+/g, "").length : 0);
+  const kept = length(main);
+  if (kept >= sourceMainLength(html)) return root;
+  const again = parse(html, KEEP_OPEN);
+  return length(again.querySelector("main")) > kept ? again : root;
+}
+
+/** Characters of text (without spaces, scripts and styles) between the source's first `<main>` and last `</main>`. */
+function sourceMainLength(html: string): number {
+  const start = html.search(/<main[\s>]/i);
+  const end = html.toLowerCase().lastIndexOf("</main>");
+  if (start < 0 || end < start) return 0;
+  return html
+    .slice(start, end)
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+    .replace(/\s+/g, "").length;
+}
+
 /** Readable text (markdown-ish, keeps headings and lists) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
-  const root = parse(html, { blockTextElements: { script: false, style: false, noscript: false, pre: true } });
+  const root = parsePage(html);
   const meta = (sel: string) => decode(root.querySelector(sel)?.getAttribute("content")?.trim() ?? "");
   const h1 = decode(root.querySelector("h1")?.text.replace(/\s+/g, " ").trim() ?? "");
   const title =
@@ -38,7 +79,7 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
     .filter((u): u is string => u !== null);
 
   const dates = pageDates(html, meta);
-  const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector("[role=main]") ?? root.querySelector("body") ?? root;
+  const main = contentRoot(root);
   for (const el of main.querySelectorAll(DROP)) el.remove();
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
@@ -202,6 +243,36 @@ export function pageTitle(title: string, h1: string, siteName: string): string {
     if (same(parts[0]!, siteName)) return title.slice(first.index! + first[0].length).trim();
   }
   return title;
+}
+
+/**
+ * A landmark with less than this share of the page's readable text does not hold its content. Measured on 31
+ * public pages of 18 sites (portals, ministries, news, docs, wikis): a main landmark parsed right holds 60 to
+ * 100% of the text, those of the portal pages whose `<main>` the parser lost 6 to 8%.
+ */
+const MAIN_SHARE_MIN = 0.25;
+
+/**
+ * The element that holds the page's content: its main landmark (`<main>`, `role="main"`), else its article when
+ * it has only one (of several, the first is one card or one section), else the body. One that holds a small part
+ * of the page's readable text (markup the parser could not follow) gives way to the body.
+ */
+function contentRoot(root: HTMLElement): HTMLElement {
+  const body = root.querySelector("body") ?? root;
+  const articles = root.querySelectorAll("article");
+  const landmark = root.querySelector("main") ?? root.querySelector("[role=main]") ?? (articles.length === 1 ? articles[0]! : null);
+  if (!landmark) return body;
+  const skip = new Set(root.querySelectorAll(DROP));
+  return readableLength(landmark, skip) < MAIN_SHARE_MIN * readableLength(body, skip) ? body : landmark;
+}
+
+/** Characters of text (without spaces) outside the elements in `skip`. */
+function readableLength(node: Node, skip: Set<HTMLElement>): number {
+  if (node.nodeType === NodeType.TEXT_NODE) return node.rawText.replace(/\s+/g, "").length;
+  if (node.nodeType !== NodeType.ELEMENT_NODE || skip.has(node as HTMLElement)) return 0;
+  let n = 0;
+  for (const child of node.childNodes) n += readableLength(child, skip);
+  return n;
 }
 
 /** Appends the node's text to `out`; returns how many headings it holds. */
