@@ -59,6 +59,8 @@ class Scripted implements ChatModel {
   readonly id = "scripted";
   readonly provider = "test";
   readonly model = "scripted";
+  /** Can see images, so a visitor may attach one. */
+  readonly vision = true;
   available() {
     return true;
   }
@@ -228,7 +230,7 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     expect(ins).toMatchObject({ unanswered: 1, resolution: { resolved: 8, noKnowledge: 1 } });
   }, 60_000);
 
-  it("does not count an answer that may come from a file or a remembered fact, counts one handed to a person, and reads loose numbers", async () => {
+  it("does not count an answer that may come from a file, an image or a remembered fact, counts one handed to a person, and reads loose numbers", async () => {
     const w = widgets.extras;
     // A file shared in the conversation.
     const visitor = await anonymous(w);
@@ -236,6 +238,11 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     const csv = Uint8Array.from(Buffer.from("request,status\nR-17,waiting\n"));
     const file = await json(req("POST", `/v1/conversations/${filed}/attachments?name=requests.csv`, { token: visitor, raw: csv, type: "text/csv" }), 201);
     await ask(visitor, filed, { content: "When do the registry results come out, lacking, filed?", attachmentIds: [file.id] });
+    // An image attached to the question, in another conversation.
+    const pictured = await conversation(visitor);
+    const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64"));
+    const image = await json(req("POST", `/v1/conversations/${pictured}/attachments?name=shot.png`, { token: visitor, raw: png, type: "image/png" }), 201);
+    await ask(visitor, pictured, { content: "When do the registry results come out, lacking, pictured?", attachmentIds: [image.id] });
     // A signed-in visitor with a remembered fact.
     const userToken = await new SignJWT({ name: "ana" }).setProtectedHeader({ alg: "HS256" }).setSubject("ana").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(secret));
     const ana = (await json(req("POST", "/v1/sessions", { body: { widgetId: w, userToken } }), 201)).token as string;
@@ -255,6 +262,7 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
       WHERE cv.widget_id = ${w} ORDER BY r.created_at`;
     expect(runs.map((r) => [r.question, r.status, r.source_count > 0, r.unanswered])).toEqual([
       ["When do the registry results come out, lacking, filed?", "completed", true, false],
+      ["When do the registry results come out, lacking, pictured?", "completed", true, false],
       ["When do the registry results come out, lacking, remembered?", "completed", true, false],
       ["When do the registry results come out, handed?", "completed", true, true],
       ["When does the registry office open, searchcite?", "completed", true, false],
