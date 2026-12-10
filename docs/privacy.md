@@ -171,15 +171,31 @@ managed database. All traffic to the server is HTTPS (Caddy or your ingress).
 
 ## In the visitor's browser
 
-The widget sets no cookies. It keeps, in `localStorage` under a key per
-widget: a random anonymous id, the anonymous session token (short-lived) and
-the id of the open conversation, and, when the widget asks for an
-acknowledgement of the privacy notice, the version acknowledged and when (where
-the browser blocks storage or refuses to write it, for example when it is full,
-the widget keeps it in memory for the page only, so the visitor is asked again
-on the next page).
-Signed-in users' tokens come from your site and are not stored. These items are needed for the service the visitor asks
-for (keeping their conversation), which is why most sites list them as
+The widget sets no cookies and uses no other browser storage than `localStorage` and `sessionStorage`. Its items are
+named `m-ai-a:<widget id>:<name>`, except the hint's. "The widget's storage" below is `localStorage`, or
+`sessionStorage` (gone when the tab closes) when the widget keeps the conversation only in the open tab
+(*Widgets → Edit*, `features.storage: "session"`, or `data-storage="session"` on the page); switching to it deletes
+what the widget kept in `localStorage`, except the two `mark:` items. Where the browser blocks storage or refuses
+to write (for example when it is full), the widget keeps what it needs in memory for the page only.
+
+| Item | Where | What it holds, and why | How long |
+| --- | --- | --- | --- |
+| `anon` | The widget's storage | A random anonymous id (the visitor's subject id is `anon:` followed by it), so the visitor finds their conversations again | Until the visitor clears the site's data; removed when the page identifies a signed-in user and when it signs the visitor out |
+| `session` | The widget's storage | The anonymous session token, with its expiry, subject and language, so a new page does not start a new session | Valid for `SESSION_TTL_SECONDS` (12 hours by default), then replaced at the next use; removed when the server refuses it and at sign-out. Never stored for signed-in users: their tokens come from your site |
+| `who` | The widget's storage | Whose items these are: `a` (anonymous) or `u` (signed in) followed by a short tag computed from the subject id (not the id itself), `r…` after a refused sign-in, `x` after a sign-out, so the next person on a shared browser never sees the previous one's conversation | Until the visitor clears the site's data; replaced when someone else uses the widget in this browser |
+| `conversation` | The widget's storage | The id of the open conversation | Until the visitor starts a new chat or deletes it, or someone else uses the widget in this browser |
+| `handoff` | The widget's storage | An open request for a person: the conversation id, the last event seen, the number of unread replies and when it was last active, so the next pages keep following the replies (the unread badge) | Removed when the request is over; forgotten 24 hours after its last activity |
+| `notices` | The widget's storage | The notices the chat showed in the last 5 conversations (at most 20 each) that are not stored with the messages, such as the confirmation of a request for a person: the notice's text and the message it follows | Kept for the last 5 conversations; removed when someone else uses the widget in this browser |
+| `privacyAck` | The widget's storage | Only when the widget asks for the acknowledgement of the privacy notice: the version acknowledged and when (`<version>,<time>`) | Until the visitor clears the site's data; asked for again after the days set and when the notice changes; removed when someone else uses the widget in this browser |
+| `lang` | The widget's storage | The language the visitor chose in the chat's menu (only when they choose one) | Until the visitor clears the site's data; removed when someone else uses the widget in this browser |
+| `mark:<answer id>` | The widget's storage, and `sessionStorage` for this tab | The last event of an answer this browser, and this tab, has handled (`<number>,<time>`), so a reload neither shows nor runs it twice | Once an hour old, deleted the next time the chat loads on a page of the site |
+| `mark:<answer id>:<call id>` | `localStorage`, whatever the setting | That a tool of your page, called by an answer, was started or answered in this browser (`r` or `a`, and the time), so a reload or another tab never runs it twice | Once an hour old, deleted the next time the chat loads on a page of the site |
+| `m-ai-a:teaser:<widget id>` | `sessionStorage` | `1` once the hint message next to the button was shown or the chat was opened, so the hint shows once per tab. Written when the chat opens even if the widget has no hint message | Until the tab closes |
+
+Items a version before 1.0.45 kept under the project's former name are moved to these names once, when the page loads (until 1.0.48).
+
+None of them holds what the visitor wrote. They are needed for the service the visitor asks for (keeping their
+conversation, following a request for a person, not running a step twice), which is why most sites list them as
 strictly necessary rather than asking for consent; check with your own policy.
 
 ## Where data goes

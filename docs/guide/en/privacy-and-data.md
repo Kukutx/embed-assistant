@@ -15,7 +15,7 @@ Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-
 | Where is it stored? | In the database of the server that runs the service, chosen by you or your supplier. |
 | Who else receives text? | The AI model provider you connect, to write the answers. With a model on your own servers, nothing leaves them. Other recipients only if you configure them. |
 | How long is it kept? | As many days as you set; deletion is automatic and permanent. |
-| Cookies? | None. Three small items in the browser's local storage. |
+| Cookies? | None. A few small items in the browser's storage, listed under [In the visitor's browser](#in-the-visitors-browser). |
 | Can a person's data be erased? | Yes, from the console, in one step. |
 
 ## What data is processed
@@ -139,14 +139,20 @@ Technical details: [security](../../security.md) and [privacy (technical)](../..
 
 ## In the visitor's browser
 
-The chat sets **no cookies**. In the browser's local storage, under one key per widget, it keeps:
+The chat sets **no cookies**. In the browser's local storage, under keys that start with `m-ai-a:` and the widget id (items kept under the project's former name before version 1.0.45 are moved to these once), it keeps:
 
-- a random visitor id;
-- a short-lived session token;
-- the id of the open conversation;
-- if the widget asks visitors to confirm they have read the privacy notice, which version of the notice they confirmed and when.
+- a random visitor id, and a session token that lasts a few hours (not for signed-in users: their access comes from your site);
+- a short tag saying whose items these are (anonymous, signed in, signed out), so the next person on a shared computer does not see the previous one's conversation;
+- the id of the open conversation, and the notices shown in the last 5 conversations (such as the confirmation of a request for a person);
+- while a request for a person is open, which conversation it is and how many replies are unread (forgotten 24 hours after the last activity);
+- if the widget asks visitors to confirm they have read the privacy notice, which version they confirmed and when;
+- the language the visitor chose in the chat's menu, if they chose one;
+- for an hour, which steps of an answer this browser already handled, so that reloading the page does not repeat them;
+- in the open tab only, whether the hint message next to the button was already shown.
 
-They are needed for the service the visitor asks for (finding their conversation again), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers).
+None of them holds what the visitor wrote. The names of the items and how long each is kept: [privacy (technical)](../../privacy.md#in-the-visitors-browser).
+
+They are needed for the service the visitor asks for (finding their conversation again, following a request for a person), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers); only the record of the steps already handled stays, for an hour.
 
 ## AI transparency
 
@@ -211,6 +217,6 @@ A starting point for the section of your privacy notice about the assistant. Rep
 >
 > **Retention.** Conversations are kept for [number] days and then deleted automatically.
 >
-> **Your browser.** The assistant uses no cookies. It keeps in your browser's local storage a random identifier and the reference to your conversation, which are needed for it to work. [On shared computers they are deleted when you close the tab.]
+> **Your browser.** The assistant uses no cookies. It keeps in your browser's local storage a random identifier, the reference to your conversation and a few settings needed for it to work (for example the language you chose and whether you confirmed reading this notice). [On shared computers they are deleted when you close the tab.]
 >
 > **Your rights.** You can delete a conversation from the assistant at any time. To access or erase your data, or for any other right under the GDPR, contact [controller's contact] or our data protection officer at [DPO contact]. You can also lodge a complaint with [supervisory authority].
