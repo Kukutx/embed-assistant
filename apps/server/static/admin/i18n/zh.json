@@ -2211,7 +2211,6 @@
 "{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。",
 "Title visitors read when asked to confirm": "请求访客确认时访客看到的标题",
 "No title from the server: visitors read this one when asked to confirm": "服务器未提供标题：请求访客确认时访客看到的是这个",
-"{0} of {1} in use": "{1} 个中有 {0} 个在用",
 "list to confirm": "列表待确认",
 "updated in part": "部分更新",
 "Read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分：{0}。知识库页面会说明原因和处理方法。",
@@ -2236,5 +2235,7 @@
 "Add a notice": "添加公告",
 "Pause and add a notice": "暂停并添加公告",
 "Until it is saved, visitors read only that the chat is paused.": "保存公告之前，访客只会看到聊天已暂停。",
-"It stays visible after you resume too: remove it when you are done.": "恢复后公告仍会显示：处理完后请将其删除。"
+"It stays visible after you resume too: remove it when you are done.": "恢复后公告仍会显示：处理完后请将其删除。",
+"{0} of 1 tool in use": "1 个工具中 {0} 个在用",
+"{0} of {1} tools in use": "{1} 个工具中 {0} 个在用"
 }

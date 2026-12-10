@@ -148,6 +148,8 @@ input[type=checkbox]:focus,input[type=radio]:focus{box-shadow:none}
 /* input:focus drops the outline: tick boxes and radios get it back for the keyboard. */
 input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400}
+/* A choice with its counts and badges in a form: what does not fit goes to the next line, not past a phone's edge. */
+fieldset label.check{flex-wrap:wrap;row-gap:2px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 /* Under a status: a line that says what it means, and its action (a refused list, a read in part). A variable with a default, for the tokens to come. */
 .status-line{margin-top:var(--space-xs,.375rem)}

@@ -259,7 +259,7 @@ test("the assistant form counts the tools in use and those waiting for approval"
     };
     // None approved yet: the assistant can use none of them.
     let server = await form();
-    await expect(server).toContainText("0 of 4 in use");
+    await expect(server).toContainText("0 of 4 tools in use");
     await expect(server.locator(".badge.warn")).toHaveText("4 tools to approve");
     await page.keyboard.press("Escape");
 
@@ -273,14 +273,24 @@ test("the assistant form counts the tools in use and those waiting for approval"
     }
     await tools.getByRole("button", { name: "Close" }).click();
     server = await form();
-    await expect(server).toContainText("2 of 4 in use");
+    await expect(server).toContainText("2 of 4 tools in use");
     await expect(server.locator(".badge.warn")).toHaveText("2 tools to approve");
     // A tool hidden by Allowed tools is not in use, and does not wait either.
     await page.keyboard.press("Escape");
     expect((await request.patch(`/v1/admin/mcp-servers/${desk.id}`, { headers: headers(), data: { allowedTools: ["a_one", "a_two"] } })).status()).toBe(200);
     server = await form();
-    await expect(server).toContainText("1 of 4 in use");
+    await expect(server).toContainText("1 of 4 tools in use");
     await expect(server.locator(".badge.warn")).toHaveText("1 tool to approve");
+    // On a phone (390 px with text at 130 %: 300 px), the count and the badges go to the next line, not past the edge.
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 300, height: 700 });
+    server = await form();
+    await expect(server.locator(".badge.warn")).toBeVisible();
+    const overflow = await server.evaluate((label) => {
+      const body = label.closest(".dlg-body");
+      return { label: label.scrollWidth - label.clientWidth, body: body.scrollWidth - body.clientWidth };
+    });
+    expect(overflow).toEqual({ label: 0, body: 0 });
   } finally {
     await desk.remove();
   }

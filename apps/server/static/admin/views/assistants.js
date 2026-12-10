@@ -261,7 +261,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     // In use: approved as listed now, allowed and the server on; the API says how a call runs only for those (confirm).
     const inUse = x.tools.filter((t) => typeof t.confirm === "boolean").length;
     const count = x.tools.length
-      ? tx("{0} of {1} in use", fmtNumber(inUse), fmtNumber(x.tools.length))
+      ? plural(x.tools.length, tx("{0} of 1 tool in use", fmtNumber(inUse)), tx("{0} of {1} tools in use", fmtNumber(inUse), fmtNumber(x.tools.length)))
       : plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length)));
     return h(
       "label",
