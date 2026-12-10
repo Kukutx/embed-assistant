@@ -216,6 +216,24 @@ describe("page reader", () => {
     expect(read(`<div role="region" aria-label="Orari"><p>Orari estivi.</p></div><div role="dialog"><p>Avviso.</p></div>`)).toContain("Orari estivi.");
   });
 
+  it("leaves out an in-page index written as paragraphs, and keeps the links after it", () => {
+    const sections = `<div class="contenuto"><h5 id="quando">Quando</h5><p>Sabato 14 giugno.</p><h5 id="dove">Dove</h5><p>Piazza Grande.</p><h5 id="costi">Costi</h5><p>Ingresso libero.</p></div>`;
+    const event = (index: string) =>
+      extractPage(`<main><h1>Festa d'estate</h1><div class="laterale"><div class="titolo"><h3>INDICE DELLA PAGINA</h3></div>${index}</div>${sections}</main>`, `${site}/eventi/festa`).text;
+    const text = event(`<p><a href="#quando">Quando</a></p>
+      <p><a href="#dove">Dove</a></p><p><a href="${site}/eventi/festa#costi">Costi</a></p><p><a href="/prenota?evento=4">Prenota il posto</a></p>`);
+    expect(text).not.toContain("INDICE DELLA PAGINA");
+    expect(text.match(/Quando/g)).toHaveLength(1);
+    expect(text).toContain(`[Prenota il posto](${site}/prenota?evento=4)`);
+    expect(chunkText(text, "Festa d'estate").map((c) => c.heading)).toEqual(["Festa d'estate", "Festa d'estate › Quando", "Festa d'estate › Dove", "Festa d'estate › Costi"]);
+    // Two paragraphs, a paragraph with other words, or a run broken by text: not an index.
+    expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p>`)).toContain("INDICE DELLA PAGINA");
+    expect(event(`<p><a href="#quando">Quando</a></p><p>Vedi <a href="#dove">Dove</a></p><p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
+    expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p> oppure <p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
+    // Paragraphs only, as the templates write them: other elements with one link each stay as they are.
+    expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
+  });
+
   it("decodes every named character reference of HTML5, once", () => {
     const page = extractPage(
       `<html><head><title>Attivit&agrave; &amp;amp; Co &ndash; Comune</title><meta property="og:site_name" content="Comune"></head><body><main>

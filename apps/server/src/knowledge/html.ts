@@ -450,17 +450,44 @@ const PAGE_INDEX_MIN = 3;
  * holds only a heading, or the element around it when nothing but a heading is left there. A list
  * with text besides its links, or with links mostly to other pages, stays, and so do tabs (their
  * labels are the panes' only titles). A bare heading right before the list stays too: without
- * fixed words it cannot be told from the section heading the list belongs to.
+ * fixed words it cannot be told from the section heading the list belongs to. Some templates write
+ * the index as paragraphs, one link each: a run of them is dropped the same way, and the
+ * paragraphs after it that link elsewhere (booking, a report form) stay.
  */
 function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
-  for (const list of main.querySelectorAll("ul,ol")) {
-    if (!isPageIndex(list, baseUrl)) continue;
-    const before = list.previousElementSibling;
-    const holder = list.parentNode;
-    list.remove();
+  const drop = (items: HTMLElement[]) => {
+    const before = items[0]!.previousElementSibling;
+    const holder = items[0]!.parentNode;
+    for (const el of items) el.remove();
     if (before && onlyHeading(before)) before.remove();
     else if (holder && onlyHeading(holder)) holder.remove();
+  };
+  for (const list of main.querySelectorAll("ul,ol")) if (isPageIndex(list, baseUrl)) drop([list]);
+  for (const run of sectionLinkRuns(main, baseUrl)) drop(run);
+}
+
+/** Runs of at least PAGE_INDEX_MIN sibling paragraphs that each hold one link to a section of this page and nothing else. */
+function sectionLinkRuns(main: HTMLElement, baseUrl: string): HTMLElement[][] {
+  const isItem = (el: HTMLElement) => {
+    if (el.tagName !== "P") return false;
+    const links = el.querySelectorAll("a");
+    return links.length === 1 && !togglesPane(links[0]!) && samePageSection(links[0]!.getAttribute("href"), baseUrl) && !textOutsideLinks(el).trim();
+  };
+  const runs: HTMLElement[][] = [];
+  for (const parent of [main, ...main.querySelectorAll("*")]) {
+    let run: HTMLElement[] = [];
+    for (const child of [...parent.childNodes, null]) {
+      if (child && child.nodeType !== NodeType.ELEMENT_NODE) {
+        if (!child.rawText.trim()) continue;
+      } else if (child && isItem(child as HTMLElement)) {
+        run.push(child as HTMLElement);
+        continue;
+      }
+      if (run.length >= PAGE_INDEX_MIN) runs.push(run);
+      run = [];
+    }
   }
+  return runs;
 }
 
 function isPageIndex(list: HTMLElement, baseUrl: string): boolean {
