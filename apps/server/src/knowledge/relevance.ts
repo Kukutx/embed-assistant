@@ -3,13 +3,16 @@
  * judge them). Language-neutral: the question's words are those the keyword search uses, without
  * the stop words of stopwords.ts; they are compared as the search compares them, also without
  * accents and final vowels ("identita" finds "identità", "certificato" finds "certificati",
- * "scolastica" finds "scolastiche"). Chinese and Japanese count by character, matched in pairs.
+ * "scolastica" finds "scolastiche"). In a question clearly in a language with known endings, a word's
+ * root counts too (see stem): fully in a title or heading only as a form of the same word ("pratiche" and
+ * "pratica"), as text when the word there only starts with it ("assegno" and "assegnazione"). Chinese and
+ * Japanese count by character, matched in pairs.
  * Computed only when such an answer is written with a floor on, for a bounded number of words and
  * passages.
  */
 import type { SourcePassage } from "../models/types.js";
 import { questionPart } from "./answerText.js";
-import { queryParts, searchTokens, stripAccents, termMatches, type QueryParts } from "./tokenize.js";
+import { foldLanguage, queryParts, searchTokens, stem, stripAccents, termMatches, wordsText } from "./tokenize.js";
 
 /** What retrieval knows about a passage's fit to the question it was found for. */
 export interface PassageMatch {
@@ -53,7 +56,7 @@ interface Words {
 
 function words(text: string): Words {
   const exact = new Set(searchTokens(text).map(stripAccents));
-  return { exact, folded: new Set([...exact].map(fold)), chars: new Set(Array.from(stripAccents(text.normalize("NFKC").toLowerCase()))) };
+  return { exact, folded: new Set([...exact].map(fold)), chars: new Set(Array.from(stripAccents(wordsText(text).normalize("NFKC").toLowerCase()))) };
 }
 
 const found = (term: string, w: Words) => {
@@ -61,6 +64,26 @@ const found = (term: string, w: Words) => {
   const f = fold(t);
   return termMatches(t, w.exact) || (f !== t && f.length >= 4 && w.folded.has(f));
 };
+
+/** A word of the question as the search folds it without a language (`word`), and its root in the question's `language`. */
+interface Term {
+  word: string;
+  root: string;
+  language: string | null;
+}
+
+/**
+ * Where a word of the question is (see Place). Its root counts in the title or heading only when a word there
+ * is a form of the same word (the same root, "pratica" for "pratiche"); a word there that only starts with it
+ * ("assegnazione" for "assegno") counts as text, as the root anywhere in the text does.
+ */
+function placeOf(t: Term, head: Words, body: Words): Place {
+  if (found(t.word, head)) return 2;
+  const root = t.root === t.word ? null : stripAccents(t.root);
+  if (root && [...head.exact].some((d) => d.startsWith(root) && stem(d, t.language) === root)) return 2;
+  if (found(t.word, body)) return 1;
+  return root && (termMatches(root, head.exact) || termMatches(root, body.exact)) ? 1 : 0;
+}
 
 /** Where a part of the question is: 2 in the title or heading, 1 only in the text, 0 nowhere. */
 type Place = 0 | 1 | 2;
@@ -78,9 +101,16 @@ function cjkPlaces(piece: string, head: Words, body: Words): Place[] {
 }
 
 /** The question's words and Chinese or Japanese pieces that count, within the bounds above. */
-function questionParts(query: string): QueryParts {
+function questionParts(query: string): { words: Term[]; cjk: string[] } {
   const q = queryParts(query);
-  const words = [...new Set(q.words)].slice(0, MAX_WORDS);
+  const language = foldLanguage(query);
+  // The same words in the same order, folded by the question's language.
+  const roots = language ? queryParts(query, language).words : q.words;
+  const seen = new Set<string>();
+  const words = q.words
+    .map((word, i): Term => ({ word, root: roots[i]!, language }))
+    .filter((t) => !seen.has(t.word) && !!seen.add(t.word))
+    .slice(0, MAX_WORDS);
   const cjk: string[] = [];
   let chars = 0;
   for (const piece of q.cjk) {
@@ -102,7 +132,7 @@ export function passageMatch(query: string, p: Judged, similarity: number | null
   return matchOf(questionParts(query), p, similarity);
 }
 
-function matchOf(q: QueryParts, p: Judged, similarity: number | null): PassageMatch {
+function matchOf(q: { words: Term[]; cjk: string[] }, p: Judged, similarity: number | null): PassageMatch {
   // A verified answer is about every way its question is asked, not only the first.
   const head = words(`${p.title} ${p.heading ?? ""} ${p.verified ? questionPart(p) : ""}`);
   const body = words(p.content);
@@ -114,7 +144,7 @@ function matchOf(q: QueryParts, p: Judged, similarity: number | null): PassageMa
     if (place === 2) inHead += weight;
     else if (place === 1) inText += weight;
   };
-  for (const t of q.words) count(1, found(t, head) ? 2 : found(t, body) ? 1 : 0);
+  for (const t of q.words) count(1, placeOf(t, head, body));
   for (const piece of q.cjk) for (const place of cjkPlaces(piece, head, body)) count(CJK_CHAR, place);
   if (!total) return { topic: null, similarity };
   // Rounded, so a share such as 3/4 compares with the floor exactly.

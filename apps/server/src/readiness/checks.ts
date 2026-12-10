@@ -153,7 +153,7 @@ export interface ReadinessContext {
     /** The notice's address in the other languages the widget offers, where their version has its own (lib/privacyAck.ts languagePrivacyUrls). */
     privacyUrls: Readonly<Record<string, string>>;
     /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
-    privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };
+    privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null; alsoBefore?: readonly string[] };
     /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
     features: { history: boolean; storage: string; voice: boolean; attachments: boolean; feedback: boolean };
     /** `everyone`, or `signed-in` (the site sends who the visitor is). */
@@ -350,7 +350,8 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   /**
    * The privacy notice linked in the chat, with its address in each language that has its own, and the acknowledgement
    * asked before the first question: on or off and, when on, its texts per language (the built-in ones too, which a
-   * language without its own text shows) and after how many days it is asked again. Texts kept while it is off are not
+   * language without its own text shows), after how many days it is asked again and what else waits for it (1.0.46;
+   * only when something does, so a widget without it keeps its confirmation). Texts kept while it is off are not
    * shown, so they do not count.
    */
   privacyNotice: (ctx) => {
@@ -359,7 +360,9 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
     const urls = sorted(ctx.widget.privacyUrls);
     return {
       url: ctx.widget.privacyUrl,
-      ack: ack.enabled ? { texts: sorted(ack.texts), builtIn: sorted(PRIVACY_ACK_TEXTS), reaskDays: ack.reaskDays } : null,
+      ack: ack.enabled
+        ? { texts: sorted(ack.texts), builtIn: sorted(PRIVACY_ACK_TEXTS), reaskDays: ack.reaskDays, ...(ack.alsoBefore?.length ? { alsoBefore: [...ack.alsoBefore].sort() } : {}) }
+        : null,
       // The addresses per language count only when there are some, so a widget without them keeps its confirmation.
       ...(urls.length ? { urls } : {}),
     };

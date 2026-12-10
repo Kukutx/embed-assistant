@@ -4,7 +4,7 @@ import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
 import { indexedText, questionLines } from "./answerText.js";
 import { noteKeywordOnlySearch } from "./searchHealth.js";
-import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
+import { foldLanguage, queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
 export interface RetrieveParams {
   tenantId: string;
@@ -48,6 +48,27 @@ const excluded = (p: { exclude?: string[] | undefined }) => (p.exclude ?? []).fi
  * three-word question is not enough (counted in whole numbers, without rounding).
  */
 export const coversQuestion = (hit: number, words: number) => words > 0 && hit * 3 > words;
+/** Whether a passage holds enough of the terms (coversQuestion), matched as the keyword search matches them. */
+const coversTerms = (c: PassageText, terms: Set<string>) => {
+  if (terms.size === 0) return false;
+  const words = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
+  let hit = 0;
+  for (const t of terms) if (termMatches(t, words)) hit++;
+  return coversQuestion(hit, terms.size);
+};
+
+/**
+ * The keyword hits of a search that could not search by meaning: those the question's words find, kept and ordered as
+ * before, then those only its word forms find (queryTokens with the question's language: "documenti" as
+ * "document…" finds "documentazione"), after them. A form also finds words that only share its start
+ * ("pubblico" as "pubblic…" finds "pubblicazione"), so it adds passages and never moves one the words found.
+ */
+export function withWordForms<T extends PassageText & { id: string }>(found: T[], terms: string[], formsFound: T[], forms: string[]): T[] {
+  const [words, wordForms] = [new Set(terms), new Set(forms)];
+  const kept = found.filter((c) => coversTerms(c, words));
+  const seen = new Set(kept.map((c) => c.id));
+  return [...kept, ...formsFound.filter((c) => !seen.has(c.id) && coversTerms(c, wordForms))];
+}
 /** Fused candidates sent to the reranker, when one is configured. */
 const RERANK_CANDIDATES = 20;
 const RERANK_TIMEOUT_MS = 3000;
@@ -294,33 +315,46 @@ export async function retrieve(
   const { embeddings, reranker } = models;
   const minSimilarity = models.minSimilarity ?? 0;
   const tokens = queryTokens(p.query);
-  const tsq = toTsQuery(tokens);
-
-  const keywordP: Promise<Candidate[]> = tsq
-    ? sql<Candidate[]>`
+  const keywordSearch = (tsq: string | null): Promise<Candidate[]> =>
+    tsq
+      ? sql<Candidate[]>`
         SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
-    : Promise.resolve([]);
+      : Promise.resolve([]);
+  const keywordP = keywordSearch(toTsQuery(tokens));
+  // Word forms, only for a search that could not search by meaning (vectors already find other forms of a word):
+  // searched at once without an embeddings model, else once the vector search found nothing and was not off-topic.
+  const forms = queryTokens(p.query, foldLanguage(p.query));
+  const folds = forms.join(" ") !== tokens.join(" ");
+  const foldsP = folds && !embeddings ? keywordSearch(toTsQuery(forms)) : null;
+  // Awaited below; when the other searches fail first, its own failure is theirs.
+  foldsP?.catch(() => {});
 
   // The question's vector serves the vector search and the comparison with the sources' descriptions.
   const queryVector: Promise<number[] | null> = embeddings
     ? embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000)).then((v) => (v[0]?.length ? v[0] : null))
     : Promise.resolve(null);
   const describedP = describedSources(sql, log, p, queryVector, embeddings?.model ?? null);
-  const vectorP: Promise<Candidate[]> = (async () => {
-    if (!embeddings) return [];
+  /**
+   * The vector hits, and whether the similarity threshold left out every passage the question was compared
+   * with: an off-topic question, which word forms must not give keyword hits again. A search that compared
+   * nothing (no model, the model down, no pgvector, no passage searched with a vector of this model) is not.
+   */
+  const none = { hits: [] as Candidate[], offTopic: false };
+  const vectorP: Promise<{ hits: Candidate[]; offTopic: boolean }> = (async () => {
+    if (!embeddings) return none;
     try {
       const vec = await queryVector;
-      if (!vec?.length) return [];
+      if (!vec?.length) return none;
       const support = await vectorSupport(sql, log);
-      if (!support.version) return [];
+      if (!support.version) return none;
       const vs = models.vectorSearch ?? DEFAULT_VECTOR_SEARCH;
       const literal = `[${vec.join(",")}]`;
-      return (await sql.begin(async (tx) => {
+      return await sql.begin(async (tx) => {
         // Inlined so the planner can match the partial index of this dimension.
         const dim = tx.unsafe(String(vec.length));
         // The HNSW index is filtered by tenant, source and access after the search: look further.
@@ -330,7 +364,7 @@ export async function retrieve(
         // relaxed_order may return rows slightly out of order: sort the materialized result again. The index
         // orders by distance alone, and rows at the same distance come in an order that depends on the plan:
         // break ties by id here, so a question ranks its passages the same way every time.
-        return tx<Candidate[]>`
+        const hits = await tx<Candidate[]>`
           WITH nearest AS MATERIALIZED (
             SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
               EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified,
@@ -343,18 +377,33 @@ export async function retrieve(
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
           SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest ORDER BY distance, id`;
-      })) as Candidate[];
+        // Asked only when the threshold left nothing and the question has word forms: whether any passage was compared.
+        const offTopic =
+          !hits.length &&
+          minSimilarity > 0 &&
+          folds &&
+          (
+            await tx<{ compared: boolean }[]>`
+              SELECT EXISTS (
+                SELECT 1 FROM chunks c
+                WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
+                  AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[])
+                  AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}) AS compared`
+          )[0]!.compared;
+        return { hits, offTopic };
+      });
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
       // Shown to the admin as a capacity alert.
       noteKeywordOnlySearch(p.tenantId, embeddings.id);
-      return [];
+      return none;
     }
   })();
 
-  const [keyword, vector, described] = await Promise.all([keywordP, vectorP, describedP]);
+  const [keyword, { hits: vector, offTopic }, described] = await Promise.all([keywordP, vectorP, describedP]);
 
   const queryTokenSet = new Set(tokens);
+  const formsFound = vector.length || offTopic || !folds ? null : await (foldsP ?? keywordSearch(toTsQuery(forms)));
   const scores = new Map<string, { c: Candidate; score: number }>();
   const add = (list: Candidate[], filter: (c: Candidate) => boolean) =>
     list.forEach((c, rank) => {
@@ -363,16 +412,14 @@ export async function retrieve(
       scores.set(c.id, { c, score: (prev?.score ?? 0) + 1 / (RRF_K + rank + 1) });
     });
   add(vector, () => true);
-  add(keyword, (c) => {
-    // With a similarity threshold, keyword hits must cover the question too, so an off-topic question finds nothing.
-    if (vector.length && !minSimilarity) return true;
-    // Without vectors, drop weak keyword matches (e.g. a single common word).
-    if (queryTokenSet.size === 0) return false;
-    const chunkTokens = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
-    let hit = 0;
-    for (const t of queryTokenSet) if (termMatches(t, chunkTokens)) hit++;
-    return coversQuestion(hit, queryTokenSet.size);
-  });
+  if (formsFound) add(withWordForms(keyword, tokens, formsFound, forms), () => true);
+  else
+    add(keyword, (c) => {
+      // With a similarity threshold, keyword hits must cover the question too, so an off-topic question finds nothing.
+      if (vector.length && !minSimilarity) return true;
+      // Without vectors, drop weak keyword matches (e.g. a single common word).
+      return coversTerms(c, queryTokenSet);
+    });
 
   // The source the question is about, by the descriptions admins wrote, gets its best passages moved up (which
   // also weighs in on the source of the newest documents below). Its passages must lead the vector search when
@@ -410,6 +457,16 @@ export async function retrieve(
   const perDoc = new Map<string, number>();
   const picked: Copy[] = [];
   const named = namedDocuments(ranked);
+  // Words of the question one passage has and another lacks, as the keyword search reads them. A
+  // passage's words are read once (per document, heading and text: a verified answer's text is its own).
+  const words = new Map<string, Set<string>>();
+  const wordsFor = (c: Candidate) => {
+    const key = `${c.document_id}\n${c.heading ?? ""}\n${c.content}`;
+    let w = words.get(key);
+    if (!w) words.set(key, (w = wordsOf(c)));
+    return w;
+  };
+  const asked = (x: Candidate, y: Candidate) => tokens.length > 0 && missingFrom(tokens, wordsFor(x), wordsFor(y));
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // A copy left out for a picked passage stays with it (a few, best first): answers that only quote
   // passages may quote it instead, when its page is about the question and the picked one's is not.
@@ -426,18 +483,23 @@ export async function retrieve(
   const consider = (c: Candidate) => {
     // Up to two passages of a document; one of a verified answer (it carries the whole answer).
     if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) return;
-    const tokens = shingles(c.content);
+    const runs = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
-    // in the best-ranked slot of the copies.
-    const copies = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
+    // in the best-ranked slot of the copies. Not a record of the same source that has a word of the
+    // question the picked passage lacks (an office's own name or e-mail, on pages from one template),
+    // unless it holds all of that passage's text and that one has no such word of its own: then it
+    // replaces it below, as a copy.
+    const apart = (p: Copy) =>
+      p.c.source_id === c.source_id && keptApart(tokens, c, p.c, asked) && (asked(p.c, c) || [...p.tokens].some((t) => !runs.has(t)));
+    const copies = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens: runs }) && !apart(p) ? [i] : []));
     // Same-named sections of other pages are kept next to each other, up to a bound, so a section
     // repeated on many pages ("Contacts") cannot fill every slot.
     const dups = copies.filter((i) => !parallelSections(picked[i]!.c, c));
     if (!dups.length && copies.length > SECTION_COPIES) return leftOut(picked[copies[0]!]!, c);
     if (dups.length) {
-      const next: Copy = { c, tokens, named: named.has(c.document_id), alike: [] };
-      if (!preferred(next, dups.map((i) => picked[i]!))) return leftOut(picked[dups[0]!]!, c);
+      const next: Copy = { c, tokens: runs, named: named.has(c.document_id), alike: [] };
+      if (!preferred(next, dups.map((i) => picked[i]!), asked)) return leftOut(picked[dups[0]!]!, c);
       // The passages it replaces, and their copies, are its copies now.
       const replaced = dups.flatMap((i) => [picked[i]!.c, ...picked[i]!.alike]);
       for (const x of replaced) held.delete(x.id);
@@ -450,7 +512,7 @@ export async function retrieve(
     }
     if (picked.length >= limit) return;
     count(c.document_id, 1);
-    picked.push({ c, tokens, named: named.has(c.document_id), alike: [] });
+    picked.push({ c, tokens: runs, named: named.has(c.document_id), alike: [] });
   };
   for (const c of ranked) consider(c);
   // One passage can replace several copies and free slots: fill them with candidates passed over.
@@ -578,17 +640,46 @@ function sameText(a: Pick<Copy, "c" | "tokens">, b: Pick<Copy, "c" | "tokens">):
   return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
 }
 
+/** A passage's words as the model gets it: its page's title, its heading and its text. */
+const wordsOf = (x: PassageText) => new Set(searchTokens(`${x.title} ${x.heading ?? ""} ${x.content}`));
+
+/**
+ * `x` has a word of the question that `y` lacks: an office's own name or e-mail next to another
+ * office's page made from the same template. `tokens` are the question's terms as the keyword
+ * search makes them (queryTokens), matched the same way (termMatches): an e-mail address is its
+ * words ("tributi@comune.example.it" gives "tributi", "comune" and "example"; "it" is a stop word).
+ */
+export function asksFor(tokens: string[], x: PassageText, y: PassageText): boolean {
+  return tokens.length > 0 && missingFrom(tokens, wordsOf(x), wordsOf(y));
+}
+
+const missingFrom = (tokens: string[], xs: Set<string>, ys: Set<string>) => tokens.some((t) => termMatches(t, xs) && !termMatches(t, ys));
+
+/**
+ * A near copy `x` of a passage `y` is kept next to it when it has a word of the question that `y`
+ * lacks. Not a verified answer or a copy of one (it carries the whole answer), nor a listing's
+ * entry for a page: those stay copies.
+ */
+export function keptApart<T extends PassageText & { verified?: boolean }>(tokens: string[], x: T, y: T, asks = (a: T, b: T) => asksFor(tokens, a, b)): boolean {
+  if (x.verified || y.verified || isCardFor(x, y) || isCardFor(y, x) || namesPage(x, y) || namesPage(y, x)) return false;
+  return asks(x, y);
+}
+
 /**
  * Whether `next` replaces the picked copies of its text. A verified answer always wins. A card never replaces the page it names and
- * always gives way to it; a page some card names beats copies no card names; otherwise the fuller
- * copy wins.
+ * always gives way to it; the copy with a word of the question the other lacks wins; a page some card names beats copies no card
+ * names; otherwise the fuller copy wins.
  */
-function preferred(next: Copy, kept: Copy[]): boolean {
+function preferred(next: Copy, kept: Copy[], asked: (x: Candidate, y: Candidate) => boolean): boolean {
   // A verified answer is the team's own wording of the text: it stays, and replaces page copies.
   if (kept.some((k) => k.c.verified)) return false;
   if (next.c.verified) return true;
   if (kept.some((k) => namesPage(next.c, k.c))) return false;
   if (kept.some((k) => namesPage(k.c, next.c))) return true;
+  // A fuller copy does not replace the one with the name or e-mail the question asks for.
+  const keptAsked = kept.some((k) => asked(k.c, next.c));
+  const nextAsked = kept.every((k) => asked(next.c, k.c));
+  if (keptAsked !== nextAsked) return nextAsked;
   if (kept.some((k) => k.named && !next.named)) return false;
   if (next.named && kept.every((k) => !k.named)) return true;
   return kept.every((k) => next.tokens.size > k.tokens.size);
@@ -599,10 +690,11 @@ type PassageText = Pick<Candidate, "title" | "heading" | "content">;
 /**
  * The passages in `have` (from other documents) already carry the text of `next`, so it adds
  * nothing: used to keep follow-up searches from adding a copy of a passage the model already has.
- * Same-named sections of other pages count only once there are as many as retrieval keeps.
+ * Same-named sections of other pages count only once there are as many as retrieval keeps. One
+ * without a word of the question (`tokens`, as keptApart reads them) that `next` has does not carry it.
  */
-export function coversPassage(have: PassageText[], next: PassageText): boolean {
-  const copies = have.filter((h) => carriesText(h, next));
+export function coversPassage(have: (PassageText & { verified?: boolean })[], next: PassageText & { verified?: boolean }, tokens: string[] = []): boolean {
+  const copies = have.filter((h) => carriesText(h, next) && !keptApart(tokens, next, h));
   return copies.some((h) => !parallelSections(h, next)) || copies.length > SECTION_COPIES;
 }
 

@@ -122,6 +122,12 @@ const BINARY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 
+/**
+ * Tests of a source's settings (test-api and test-feed together) per tenant per minute: each sends up to
+ * TEST_MAX_REQUESTS requests to the site, so at most 200 a minute leave for sites from one organization's tests.
+ */
+export const SOURCE_TESTS_PER_MINUTE = 20;
+
 /** A wildcard on a public suffix (https://*.co.uk) would let anyone's site in: refused, line by line. */
 function refusePublicSuffix(origins: string[] | undefined): void {
   const bad = (origins ?? []).flatMap((o, i) => (publicSuffixWildcard(o) ? [i] : []));
@@ -595,10 +601,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "Reads the first page of the API with these settings and returns the first 3 documents it would store (content cut for preview). Nothing is saved. " +
         `Without config.headers, the headers stored for sourceId are used. A test sends at most ${TEST_MAX_REQUESTS} requests, redirects included, tries no request again ` +
-        "(an API answering 429 or 503 fails it) and stops after SOURCE_TEST_TIMEOUT_MS (10 s by default) with `reason: timeout` and `details.seconds`.",
+        "(an API answering 429 or 503 fails it) and stops after SOURCE_TEST_TIMEOUT_MS (10 s by default) with `reason: timeout` and `details.seconds`. " +
+        `A tenant runs up to ${SOURCE_TESTS_PER_MINUTE} tests a minute (test-api and test-feed together), then gets 429 \`rate_limited\` with Retry-After.`,
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
+      await s.limiter.hit(`source-test:${tid(c)}`, SOURCE_TESTS_PER_MINUTE, 60);
       const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url, "config.headers");
       const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
@@ -640,10 +648,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "Reads the feed with these settings (100 items at most) and returns how many items it has and the first 10 by rank, each with why it would be skipped " +
         "(`no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`); personal data in the texts is masked. Nothing is saved. Without feed.headers, the headers stored for sourceId are used. " +
-        `Limits as for test-api: a feed whose pages need more than ${TEST_MAX_REQUESTS} requests is shown with the items of the pages read.`,
+        `Limits as for test-api: a feed whose pages need more than ${TEST_MAX_REQUESTS} requests is shown with the items of the pages read, ` +
+        `and up to ${SOURCE_TESTS_PER_MINUTE} tests a minute per tenant, test-api included.`,
       auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
     },
     async (c, { body }) => {
+      await s.limiter.hit(`source-test:${tid(c)}`, SOURCE_TESTS_PER_MINUTE, 60);
       const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url, "feed.headers");
       const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
@@ -723,7 +733,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, {
       method: "put", path: "/v1/admin/sources/{id}/documents", tag: A, summary: "Upsert a document",
       description:
-        "Push content from any system (CMS, ticketing, docs build) into a manual source. Same externalId replaces; unchanged content is a no-op. " +
+        "Push content from any system (CMS, ticketing, docs build) into a manual source. Same externalId replaces; unchanged content is a no-op (`changed: false`), " +
+        "except the first push after an upgrade that splits documents into passages differently (1.0.46), which splits it again and answers `changed: true`. " +
         "Crawled sources are rejected (the next sync would remove the document).",
       auth: "admin", body: DocumentInput, response: { status: 200, schema: z.object({ id: z.string(), changed: z.boolean() }) },
     },

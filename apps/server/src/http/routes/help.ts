@@ -10,6 +10,7 @@ import { getAssistant, widgetPausedNow } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound, widgetPaused } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
+import { requireAckBefore } from "../../lib/privacyAck.js";
 import { forModel } from "../../runs/visitorText.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
@@ -19,6 +20,8 @@ const ArticleQuery = z.object({
   collection: z.string().max(64).optional(),
   /** Search instead of browsing: best matches first. */
   q: z.string().trim().min(1).max(500).optional(),
+  /** The version of the widget's privacy notice the visitor acknowledged (1.0.46); needed to search where the widget asks for it before a search. */
+  privacyAckVersion: z.string().min(1).max(64).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(30),
   cursor: z
     .string()
@@ -103,7 +106,9 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "get", path: "/v1/help/articles", tag: "Help center", summary: "Browse or search articles",
       description:
         "Without `q`: the articles of all collections (or of `collection`) by title, in pages. With `q`: the best matching articles " +
-        "first, each with the passage that matched (no AI answer; searches count in Insights).",
+        "first, each with the passage that matched (no AI answer; searches count in Insights). Where the widget asks for its privacy " +
+        "acknowledgement before a search (`theme.privacyAck.alsoBefore` holds `search`), a search without the current `privacyAckVersion` " +
+        "the visitor acknowledged gets 428 `privacy_ack_required`: nothing is searched or stored. Browsing needs none.",
       auth: "session", query: ArticleQuery, response: { status: 200, schema: HelpArticleList },
     },
     async (c, { query }) => {
@@ -112,6 +117,7 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
       if (!ids.length) return c.json({ items: [], nextCursor: null });
 
       if (query.q) {
+        requireAckBefore(c.get("widget"), "search", query.privacyAckVersion, c.get("session").locale);
         // Search models only as private as the assistant's own; they get the masked text.
         const passages = await retrieve(sql, s.models.forTenant(sc.tenantId).searchFor(sc.assistant.model_alias), s.log, {
           tenantId: sc.tenantId,

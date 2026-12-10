@@ -30,8 +30,14 @@ export async function overview(main) {
     : await load("UTC");
   const exportFrom = { from: ov.current.from, tz: shownZone };
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
-  // Widgets with a blocking readiness item open (none listed when it cannot be read).
-  const notReady = allowed("config:read") ? await api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []) : [];
+  // Widgets with a blocking readiness item open, and MCP servers in use with new or changed tools that wait for a person
+  // (none listed when they cannot be read), asked for together.
+  const [notReady, toApprove] = allowed("config:read")
+    ? await Promise.all([
+        api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []),
+        api("GET", "/mcp-servers").then((list) => list.filter((x) => x.enabled && x.pendingTools > 0), () => []),
+      ])
+    : [[], []];
   const { current: cur, previous: prev } = ov;
   const rate = (n, d) => (d ? n / d : null);
   const pct = (r) => (r === null ? "—" : new Intl.NumberFormat(LANG, { style: "percent", maximumFractionDigits: 0 }).format(r));
@@ -95,13 +101,13 @@ export async function overview(main) {
         kpi(
           tx("Questions without an answer"),
           pct(rate(cur.unanswered, cur.questions)),
-          tx("{0} of {1} questions found no knowledge", fmtNumber(cur.unanswered), fmtNumber(cur.questions)),
+          tx("{0} of {1} questions without an answer", fmtNumber(cur.unanswered), fmtNumber(cur.questions)),
           delta(rate(cur.unanswered, cur.questions), rate(prev.unanswered, prev.questions), { points: true, better: -1 }),
           `#/insights?days=${days}`,
         ),
         kpi(tx("Helpful ratings"), pct(sat(cur)), `${fmtNumber(cur.feedbackUp)} 👍 · ${fmtNumber(cur.feedbackDown)} 👎`, delta(sat(cur), sat(prev), { points: true, better: 1 }), `#/insights?days=${days}`),
       ),
-      h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days, notReady)),
+      h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days, notReady, toApprove)),
       cap?.error ? healthError(cap.error) : cap ? healthSection(cap, days) : null,
       usageDetails(usage, models, days, exportFrom),
     ),
@@ -173,15 +179,15 @@ function roundedTop(x, base, w, hgt, r) {
   return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`;
 }
 
-function attentionCard(a, days, notReady = []) {
+function attentionCard(a, days, notReady = [], toApprove = []) {
   const item = (n, text, href, detail) => h("li", {}, h("span", { class: "badge warn", text: String(n) }), " ", href ? h("a", { href, text }) : h("span", { text }), detail ? h("div", { class: "small muted clamp", text: detail }) : null);
   const rows = [
     a.waitingHandoffs && allowed("conversations:read") ? item(a.waitingHandoffs, tx("visitors waiting for a person"), "#/inbox") : null,
     // The questions and answers themselves are in Insights only for roles that read conversations: others get the count.
     a.knowledgeGaps
       ? allowed("conversations:read")
-        ? item(a.knowledgeGaps, tx("questions found no knowledge: write the answers"), `#/insights?days=${days}`)
-        : item(a.knowledgeGaps, tx("questions found no knowledge"))
+        ? item(a.knowledgeGaps, tx("questions without an answer: write the answers"), `#/insights?days=${days}`)
+        : item(a.knowledgeGaps, tx("questions without an answer"))
       : null,
     a.downvoted
       ? allowed("conversations:read")
@@ -191,6 +197,15 @@ function attentionCard(a, days, notReady = []) {
     a.failedAnswers ? item(a.failedAnswers, tx("answers failed with an error"), allowed("conversations:read") ? "#/conversations" : null) : null,
     ...a.failedSources.map((x) => item("!", tx("Knowledge sync failed: {0}", x.name), "#/knowledge", x.error)),
     ...a.failedMcpServers.map((x) => item("!", tx("MCP server not reachable: {0}", x.name), "#/mcp", x.error)),
+    // New or changed tools are off until an Owner or Admin approves them as listed now.
+    ...toApprove.map((x) =>
+      item(
+        x.pendingTools,
+        plural(x.pendingTools, tx("tool to approve on the MCP server {0}", x.title), tx("tools to approve on the MCP server {0}", x.title)),
+        `#/mcp?tools=${encodeURIComponent(x.id)}`,
+        plural(x.pendingTools, tx("The assistant does not use it until an Owner or Admin approves it."), tx("The assistant does not use them until an Owner or Admin approves them.")),
+      ),
+    ),
     // A model that retires or a key that expires: connect the next one before the day.
     ...(a.expiringModels ?? []).map((x) =>
       item(

@@ -10,7 +10,7 @@ import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
-import { createApp } from "../src/http/app.js";
+import { createApp, DEMO_CSP } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { createLogger } from "../src/lib/log.js";
@@ -167,5 +167,24 @@ describe.skipIf(!DB)("demo gallery", () => {
     expect(sites[0].topics).toHaveLength(DEMO_SITES[0]!.docs.length);
     expect(sites[0].suggestions.length).toBeGreaterThan(0);
     expect((await app.request("/demo")).status).toBe(200);
+  });
+
+  it("serves the demo page with a rule of its own: scripts and requests from this server only, never framed", async () => {
+    const directives = new Map(DEMO_CSP.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...sources]) => [name!, sources]));
+    expect(directives.get("script-src")).toEqual(["'self'"]);
+    expect(directives.get("connect-src")).toEqual(["'self'"]);
+    expect(directives.get("object-src")).toEqual(["'none'"]);
+    expect(directives.get("base-uri")).toEqual(["'none'"]);
+    expect(directives.get("frame-ancestors")).toEqual(["'none'"]);
+    for (const path of ["/demo", "/demo/demo.js"]) {
+      const res = await app.request(path);
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get("content-security-policy"), path).toBe(DEMO_CSP);
+      expect(res.headers.get("cache-control"), path).toBe("no-cache");
+    }
+    expect((await app.request("/demo/demo.js")).headers.get("content-type")).toMatch(/^text\/javascript/);
+    // No inline script, which the rule would block: the page's script is its own file.
+    const html = await (await app.request("/demo")).text();
+    expect(html.match(/<script\b[^>]*>/g)).toEqual(['<script src="/demo/demo.js">']);
   });
 });

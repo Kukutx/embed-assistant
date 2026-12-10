@@ -1,6 +1,7 @@
 /** State the chat UI's modules share: the settings in force and the view on screen. */
 import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import type { Client } from "./client.js";
+import type { PrivacyAck } from "./privacy-ack.js";
 import type { Strings } from "./i18n/types.js";
 import type { Variants } from "./theme.js";
 
@@ -62,4 +63,10 @@ export interface Screen {
   banner(text: string): void;
   /** A new, empty conversation, shown. */
   newChat(): void;
+  /** Read out by screen readers. */
+  announce(text: string): void;
+  /** The version of the privacy notice the visitor acknowledged here, else null (sent with a search). */
+  ackVersion(): string | null;
+  /** The acknowledgement of the privacy notice in the Help tab, where the widget asks for it before a search. */
+  searchAck: PrivacyAck;
 }
