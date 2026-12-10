@@ -1196,6 +1196,17 @@ describe("a person on the team", () => {
     await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed }));
   });
 
+  it("a request nobody took, handed back while the widget is paused: no notice, the paused text read out alone (1.0.46)", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    const count = s.chat.messages.length;
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }) }));
+    await vi.waitFor(() => expect(s.view.announce).toHaveBeenLastCalledWith("Paused text."));
+    expect(s.chat.messages).toHaveLength(count);
+    expect(s.chat.human.pending).toBe(true);
+  });
+
   it("closed, or switched back, while the widget is paused: says only what happened, read out with the paused text (1.0.46)", async () => {
     const s = setup();
     await s.chat.human.request();
