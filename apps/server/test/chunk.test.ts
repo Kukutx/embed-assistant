@@ -213,3 +213,45 @@ describe("chunkText headings without text", () => {
     expect(chunkText(doc, "Capitolo 1").map((c) => c.heading)).toEqual(["Capitolo 1", "Capitolo 1 › 1.1 Requisiti", "Capitolo 2", "Capitolo 2 › 2.1 Domanda"]);
   });
 });
+
+describe("chunkText long paragraphs", () => {
+  const link = "[Prenota un appuntamento](https://comune.example.it/prenotazione-appuntamento?id_office=41&service=1093)";
+  /** Every link of the text comes out whole in one passage, and no passage holds a part of one. */
+  const linksWhole = (text: string, chunks: { content: string }[]) => {
+    const all = chunks.map((c) => c.content).join("\n");
+    expect(all.split(link).length).toBe(text.split(link).length);
+    for (const c of chunks) expect(c.content.replaceAll(link, "")).not.toMatch(/\]\(|https?:|prenotazione-appuntamento|Prenota un/);
+  };
+
+  it("cuts a long paragraph at spaces and never inside a link", () => {
+    // One sentence without punctuation, with a link where a cut by length would fall.
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `parola${i % 10}`).join(" ");
+    const text = `${words(140)} ${link} ${words(160)}`;
+    const chunks = chunkText(text, "T");
+    expect(chunks.length).toBeGreaterThan(1);
+    linksWhole(text, chunks);
+    for (const c of chunks) {
+      expect(c.content.length).toBeLessThanOrEqual(1600);
+      // Whole words only: each piece starts and ends at a word's edge.
+      expect(c.content.replaceAll(link, "").split(/\s+/).filter(Boolean).every((w) => /^parola\d$/.test(w))).toBe(true);
+    }
+    // Sentences split at the dots inside an address do not cut it either.
+    const sentences = Array.from({ length: 40 }, (_, i) => `Frase numero ${i} con un testo abbastanza lungo, poi ${link}. `).join("");
+    const many = chunkText(sentences, "T");
+    expect(many.length).toBeGreaterThan(1);
+    linksWhole(sentences, many);
+  });
+
+  it("keeps a link longer than a passage whole, and still cuts a run without spaces", () => {
+    const long = `[Modulo](https://comune.example.it/${"a".repeat(1300)}.pdf)`;
+    const text = `${"testo ".repeat(200)}${long} ${"altro ".repeat(200)}`;
+    const chunks = chunkText(text, "T");
+    expect(chunks.filter((c) => c.content === long)).toHaveLength(1);
+    for (const c of chunks) expect(c.content.replace(long, "")).not.toMatch(/Modulo|https/);
+    // Text that happens to hold the characters links stand in for comes back as it was.
+    const odd = `\uE0007\uE001 ${"parola ".repeat(300)}`;
+    expect(chunkText(odd, "T").map((c) => c.content).join(" ")).toContain("\uE0007\uE001");
+    // A code of 3,000 characters without spaces: cut by length, as before.
+    for (const c of chunkText("x".repeat(3000), "T")) expect(c.content.length).toBeLessThanOrEqual(1100);
+  });
+});

@@ -142,21 +142,44 @@ function placeSections(heads: Heading[], parent: number[], intro: string[], path
   );
 }
 
+/** A Markdown link `[text](address)` as the page reader writes it (the address as in withoutLinkTargets). */
+const LINK = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
+
+/**
+ * A paragraph longer than MAX in pieces of about TARGET: between sentences, else at spaces, and never inside a link
+ * (a cut there would show half an address and give search its pieces). A link counts as one word: one longer than
+ * TARGET is a piece of its own. Only a run without any space (a long code, CJK text without punctuation) is cut
+ * anywhere, as before.
+ */
 function splitLong(p: string): string[] {
-  const sentences = p.match(/[^.!?。！？]+[.!?。！？]*\s*/g) ?? [p];
+  // Each link stands in as a token without spaces or sentence marks, put back at the end.
+  const links: string[] = [];
+  const masked = p.replace(LINK, (m) => `\uE000${links.push(m) - 1}\uE001`);
+  const restore = (s: string) => s.replace(/\uE000(\d+)\uE001/g, (m, i: string) => links[Number(i)] ?? m);
+  const size = (s: string) => restore(s).length;
   const out: string[] = [];
   let buf = "";
-  for (const s of sentences) {
-    if (buf && buf.length + s.length > TARGET) {
-      out.push(buf.trim());
-      buf = "";
-    }
-    if (s.length > MAX) {
-      for (let i = 0; i < s.length; i += TARGET) out.push(s.slice(i, i + TARGET).trim());
+  const flush = () => {
+    if (buf.trim()) out.push(restore(buf.trim()));
+    buf = "";
+  };
+  for (const s of masked.match(/[^.!?。！？]+[.!?。！？]*\s*/g) ?? [masked]) {
+    if (buf && size(buf) + size(s) > TARGET) flush();
+    if (size(s) <= MAX) {
+      buf += s;
       continue;
     }
-    buf += s;
+    // A sentence longer than MAX: word by word (a link is one word), cut at the spaces.
+    for (const w of s.match(/\uE000\d+\uE001|\s+|[^\s\uE000]+/g) ?? []) {
+      if (buf && size(buf) + size(w) > TARGET && !/^\s+$/.test(w)) flush();
+      if (!w.startsWith("\uE000") && w.trim() && w.length > TARGET) {
+        flush();
+        for (let i = 0; i < w.length; i += TARGET) out.push(w.slice(i, i + TARGET));
+        continue;
+      }
+      if (buf || w.trim()) buf += w;
+    }
   }
-  if (buf.trim()) out.push(buf.trim());
+  flush();
   return out;
 }
