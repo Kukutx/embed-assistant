@@ -615,7 +615,7 @@ function decodeXml(s: string): string {
 /** <loc> entries from a sitemap or sitemap index. */
 export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] } {
   const isIndex = /<sitemapindex[\s>]/i.test(xml);
-  // A CDATA section is taken as written.
-  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*?))\s*<\/loc>/gi)].map((m) => (m[1] ?? decodeXml(m[2]!)).trim());
+  // A CDATA section is read the same way: generators escape "&" in it too, as 1.0.45 read them.
+  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*?))\s*<\/loc>/gi)].map((m) => decodeXml(m[1] ?? m[2]!).trim());
   return isIndex ? { urls: [], sitemaps: locs } : { urls: locs, sitemaps: [] };
 }

@@ -343,18 +343,19 @@ describe("page reader", () => {
   });
 
   it("reads sitemap addresses with XML's character references only", () => {
-    // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy") is part of the address.
+    // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
+    // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
     const xml = `<?xml version="1.0"?><urlset>
-      <url><loc>https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3</loc></url>
+      <url><loc>https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3&lt=4&amp</loc></url>
       <url><loc>https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it</loc></url>
       <url><loc>https://www.comune.example.it/a?x=1&amp;sect=2&#38;y=&#x33;</loc></url>
       <url><loc><![CDATA[https://www.comune.example.it/b?x=1&reg=2&amp;z=3]]></loc></url>
     </urlset>`;
     expect(parseSitemap(xml).urls).toEqual([
-      "https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3",
+      "https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3&lt=4&amp",
       "https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it",
       "https://www.comune.example.it/a?x=1&sect=2&y=3",
-      "https://www.comune.example.it/b?x=1&reg=2&amp;z=3",
+      "https://www.comune.example.it/b?x=1&reg=2&z=3",
     ]);
   });
 
