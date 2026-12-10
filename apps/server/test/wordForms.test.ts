@@ -60,6 +60,11 @@ describe("word forms in the keyword search", () => {
     expect(withWordForms([exact, weak], terms, [derived, exact, derived2, weak], formTerms).map((x) => x.id)).toEqual(["a", "c", "d"]);
     // Without a match of the words, the forms' order.
     expect(withWordForms([], terms, [derived2, derived], formTerms).map((x) => x.id)).toEqual(["d", "c"]);
+    // The words' passages are judged by the words: "certificazione" matches the end of "autocertificazione" (2 of 4
+    // words), its form "certificazion" does not (1 of 4), and the passage stays.
+    const q = "Dove trovo il modulo di certificazione anagrafica?";
+    const form = { id: "m", title: "Moduli", heading: null, content: "Scarica il modulo di autocertificazione e consegnalo allo sportello." };
+    expect(withWordForms([form], queryTokens(q), [], forms(q)).map((x) => x.id)).toEqual(["m"]);
   });
 
   it("folds the endings of the question's own language, only when the question clearly shows it", () => {
@@ -186,8 +191,25 @@ describe.skipIf(!DB)("word forms in the keyword search (postgres)", () => {
 
   it("with an embeddings model that fails, the search is without vectors and uses the forms", async () => {
     const down: EmbeddingModel = { id: "down", model: "forms-3", embed: async () => Promise.reject(new Error("provider down")) };
-    const found = await retrieve(sql, { embeddings: down }, log, { tenantId, sourceIds: [plain], access: ["public"], query: SAD_QUESTIONS[0]! });
-    expect(titles(found)).toContain(`${SAD.title} › Cosa serve`);
+    for (const minSimilarity of [0, 0.5]) {
+      const found = await retrieve(sql, { embeddings: down, minSimilarity }, log, { tenantId, sourceIds: [embedded], access: ["public"], query: SAD_QUESTIONS[0]! });
+      expect(titles(found), String(minSimilarity)).toContain(`${SAD.title} › Cosa serve`);
+    }
+  });
+
+  it("when the similarity threshold leaves no passage, the question is off-topic: no word forms", async () => {
+    const at = (embeddings: EmbeddingModel | null, minSimilarity: number) =>
+      retrieve(sql, { embeddings, minSimilarity }, log, { tenantId, sourceIds: [embedded], access: ["public"], query: SAD_QUESTIONS[0]! });
+    // The question's vector is far from every passage (cosine 0): below 0.5, the vector search keeps none.
+    const far: EmbeddingModel = { id: "far", model: "forms-3", embed: async (texts) => texts.map(() => [0, 0, 1]) };
+    const offTopic = await at(far, 0.5);
+    expect(titles(offTopic)).toContain("Documenti per la SAD in sintesi › Documenti");
+    expect(titles(offTopic)).not.toContain(`${SAD.title} › Cosa serve`);
+    // The same question without a model, or with a model no passage has vectors of, compared nothing: forms.
+    const other: EmbeddingModel = { id: "other", model: "other-3", embed: async (texts) => texts.map(() => [0, 0, 1]) };
+    for (const [name, model] of [["no model", null], ["no vectors of the model", other]] as const) {
+      expect(titles(await at(model, 0.5)), name).toContain(`${SAD.title} › Cosa serve`);
+    }
   });
 
   it("with vector hits, the keyword search is as before: no word forms", async () => {
