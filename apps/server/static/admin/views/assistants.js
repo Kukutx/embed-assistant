@@ -355,6 +355,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         return own ? tx("“{0}”", own.length > 120 ? `${own.slice(0, 120)}…` : own) : "";
       },
       lead: tx("Empty: visitors who write in this language read one line in their language, then the main message as written:"),
+      // That sentence takes four lines on a phone: two more show how the main message begins.
+      lines: 6,
       builtIn: tx("Empty: visitors who write in this language read the built-in message, in this language."),
       counts: () => handoffOn() && !!ownText("handoff", f.handoffMessage),
     });

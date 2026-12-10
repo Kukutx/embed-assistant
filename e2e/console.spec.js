@@ -144,6 +144,19 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(messageHint).toContainText("Empty: visitors who write in this language read one line in their language, then the main message as written: “Request sent. For urgent matters call 0123 456789 between 9 and 12.”");
     await mainMessage.fill(`Request sent. ${"Our office hours are Monday to Friday. ".repeat(5)}`);
     await expect(messageHint).toContainText(`as written: “Request sent. ${"Our office hours are Monday to Friday. ".repeat(5).slice(0, 120 - "Request sent. ".length)}…”`);
+    // On a phone (390 px with text at 130 %: 300 px) the sentence takes several lines: the main message still begins.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 300, height: 700 });
+    const quoteShows = () =>
+      messageHint.locator(".clamp").evaluate((hint) => {
+        const quote = hint.querySelector("span").firstChild;
+        const range = document.createRange();
+        range.setStart(quote, 0);
+        range.setEnd(quote, "“Request sent.".length);
+        return [...range.getClientRects()].every((r) => r.bottom <= hint.getBoundingClientRect().bottom + 0.5);
+      });
+    expect(await quoteShows()).toBe(true);
+    await page.setViewportSize(size);
     await mainMessage.fill(builtInMessage);
     await expect(messageHint).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
     await expect(messageHint).not.toContainText("as written");
