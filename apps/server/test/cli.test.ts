@@ -3,6 +3,7 @@
  * source checkout, `node dist/cli/seed.js` on an installed server (where there is no pnpm).
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -152,6 +153,20 @@ describe("command names in hints", () => {
     });
     expect(r.status, r.stderr).toBe(1);
     expect(r.stderr).toContain("No tenant yet: run `tsx src/cli/seed.ts` without flags first.");
+  });
+});
+
+describe("package scripts", () => {
+  it("every tool that reads the configuration loads the checkout's .env, as `pnpm dev` does", () => {
+    const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
+    const tools = Object.entries(scripts).filter(([, cmd]) => /\bsrc\/(cli\/\w+|main)\.ts\b/.test(cmd));
+    const reading = tools.filter(([, cmd]) => {
+      const file = cmd.match(/\bsrc\/[\w/]+\.ts\b/)![0];
+      // A tool with its own fixed configuration (openapi) passes it in; the others read the environment as it is.
+      return /loadConfigOrExit\(\)/.test(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
+    });
+    expect(reading.map(([name]) => name).sort()).toEqual(["console-access", "dev", "migrate", "rotate-secrets", "seed"]);
+    for (const [name, cmd] of reading) expect(cmd, name).toContain("--env-file-if-exists=../../.env");
   });
 });
 

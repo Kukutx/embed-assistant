@@ -14,7 +14,7 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
+import { asksFor, coversPassage, coversQuestion, keptApart, leadingSources, liftTopic, namesPage, nearDuplicate, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
@@ -785,6 +785,73 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage([billing], third)).toBe(false);
     expect(coversPassage([billing, returns], third)).toBe(true);
     expect(SECTION_COPIES).toBe(1);
+  });
+});
+
+describe("near copies told apart by the question", () => {
+  const office = (name: string, user: string) => ({
+    title: `Ufficio ${name}`,
+    heading: `Ufficio ${name}`,
+    content: `Ufficio del Comune. Indirizzo: Piazza della Torre 1, 98765 Valdoro. Email: ${user}@comune.example.it. Per un appuntamento chiama il centralino.`,
+  });
+  const anagrafe = office("Anagrafe", "anagrafe");
+  const tributi = office("Tributi", "tributi");
+
+  it("reads the question as the keyword search does: an e-mail address is its words", () => {
+    // "it" is a stop word; "tributi", "comune" and "example" remain, and only "tributi" is Tributi's own.
+    expect(queryTokens("tributi@comune.example.it")).toEqual(["tributi", "comune", "example"]);
+    expect(asksFor(queryTokens("A chi scrivo all'indirizzo tributi@comune.example.it?"), tributi, anagrafe)).toBe(true);
+    expect(asksFor(queryTokens("A chi scrivo all'indirizzo tributi@comune.example.it?"), anagrafe, tributi)).toBe(false);
+    // A word both have, or none of the question's words: nothing of its own is asked for.
+    expect(asksFor(queryTokens("Come prenoto un appuntamento con l'ufficio?"), tributi, anagrafe)).toBe(false);
+    expect(asksFor([], tributi, anagrafe)).toBe(false);
+  });
+
+  it("counts the title and heading, accents and short numbers as the keyword search does", () => {
+    // The same text under another office's name: the name is in its heading.
+    const named = { ...anagrafe, title: "Ufficio Attività produttive", heading: "Ufficio Attività produttive" };
+    expect(asksFor(queryTokens("orari attività produttive"), named, anagrafe)).toBe(true);
+    // Unaccented, the keyword search does not find "attività" either.
+    expect(asksFor(queryTokens("orari attivita produttive"), { ...named, title: "Ufficio Attività", heading: "Ufficio Attività" }, anagrafe)).toBe(false);
+    const desk = (n: string) => ({ title: `Sportello ${n}`, heading: `Sportello ${n}`, content: anagrafe.content });
+    expect(asksFor(queryTokens("sportello 3"), desk("3"), desk("2"))).toBe(true);
+    // A word that only starts like a question's word in the other passage does not count as missing there.
+    expect(asksFor(queryTokens("uffici"), { ...anagrafe, content: `${anagrafe.content} Uffici aperti.` }, anagrafe)).toBe(false);
+  });
+
+  it("keeps listing entries, cards and verified answers as copies", () => {
+    const tokens = queryTokens("notizie ufficio anagrafe");
+    const entry = { title: "Notizie", heading: "Notizie › Ufficio Anagrafe", content: anagrafe.content };
+    expect(asksFor(tokens, entry, anagrafe)).toBe(true);
+    expect(keptApart(tokens, entry, anagrafe)).toBe(false);
+    expect(keptApart(tokens, anagrafe, entry)).toBe(false);
+    expect(keptApart(queryTokens("tributi"), { ...tributi, verified: true }, anagrafe)).toBe(false);
+    expect(keptApart(queryTokens("tributi"), tributi, { ...anagrafe, verified: true })).toBe(false);
+    expect(keptApart(queryTokens("tributi"), tributi, anagrafe)).toBe(true);
+  });
+
+  it("lets a follow-up search add a copy with a word of its question the given passage lacks", () => {
+    const same = { ...tributi, content: anagrafe.content };
+    expect(coversPassage([anagrafe], same)).toBe(true);
+    expect(coversPassage([anagrafe], same, queryTokens("ufficio tributi"))).toBe(false);
+    expect(coversPassage([anagrafe], same, queryTokens("ufficio anagrafe"))).toBe(true);
+  });
+
+  it("keeps a copy set aside out of a follow-up search unless it has a word of that search the given passage lacks", async () => {
+    const sources = [{ ...anagrafe, index: 1, documentId: "doc_a", url: null, chunkId: "chk_a", copies: [{ ...tributi, index: 1, documentId: "doc_t", url: null, chunkId: "chk_t" }] }];
+    const excluded: string[][] = [];
+    const search = knowledgeSearch(sources, async (_q, exclude) => (excluded.push([...exclude]), []));
+    await search("orari per un appuntamento");
+    await search("email dell'ufficio tributi");
+    expect(excluded).toEqual([["chk_a", "chk_t"], ["chk_a"]]);
+  });
+
+  it("calls two passages copies at 80% of the smaller one's word runs, not at 60% nor only at 95%", () => {
+    const runs = (n: number, from = 0) => new Set(Array.from({ length: n }, (_, i) => `r${from + i}`));
+    const ten = runs(10);
+    // Nine of ten runs shared: a copy (not at a bar of 95%); six of ten: not a copy (it would be at 50%).
+    expect(nearDuplicate(ten, new Set([...runs(9), ...runs(5, 100)]))).toBe(true);
+    expect(nearDuplicate(ten, new Set([...runs(6), ...runs(5, 100)]))).toBe(false);
   });
 });
 

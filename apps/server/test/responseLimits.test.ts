@@ -7,11 +7,11 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { checkConfig, loadConfig } from "../src/config.js";
 import { buildChatModel, connectionError, listProviderModels, testConnection } from "../src/models/connections.js";
 import { DEFAULT_RESPONSE_MAX_BYTES, DEFAULT_STREAM_LINE_MAX_BYTES, DEFAULT_STREAM_MAX_BYTES, ResponseTooLarge, responseLimits, setResponseLimits } from "../src/models/limits.js";
 import { HttpReranker } from "../src/models/rerank.js";
-import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
+import { EMBEDDING_BYTES_PER_TEXT, EMBEDDINGS_ANSWER_MAX_BYTES, embeddingsAnswerBytes, OpenAICompatibleChat, OpenAICompatibleEmbeddings } from "../src/models/openaiCompatible.js";
 import { readSseData } from "../src/models/sse.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createSql } from "../src/db/pool.js";
@@ -64,6 +64,10 @@ const drain = async (model: { stream: (r: typeof ask & { signal: AbortSignal }) 
   }
 };
 const MB8 = 8 * 1024 * 1024;
+/** Embeddings of a batch of 64 texts in 4,096 dimensions, every number written in full. */
+const WIDE = JSON.stringify({ data: Array.from({ length: 64 }, (_, index) => ({ object: "embedding", index, embedding: Array.from({ length: 4096 }, (_, i) => -0.0012345678901234567 - i * 1e-19) })) });
+/** Thirty long passages, as a search reranks them. */
+const ECHOED = Array.from({ length: 30 }, (_, i) => `${i} ${"Città è aperta. ".repeat(250)}`);
 
 beforeAll(async () => {
   server = createServer((rq, rs) => {
@@ -147,7 +151,16 @@ data: [DONE]
         return endless(path, rs, { "content-type": "text/event-stream" }, `data: ${JSON.stringify({ choices: [{ delta: { content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, `: ${"p".repeat(1000)}\n`);
       case "/error/models":
       case "/error/rerank":
+      case "/error/embeddings":
         return endless(path, rs, { "content-type": "text/plain" }, "upstream failure: ", "c".repeat(16 * 1024), 500);
+      case "/big/embeddings": // a vector that never ends
+        return endless(path, rs, { "content-type": "application/json" }, '{"data":[{"index":0,"embedding":[', "-0.0012345678901234567,".repeat(1024));
+      case "/big/rerank":
+        return endless(path, rs, { "content-type": "application/json" }, '{"results":[', '{"index":0,"relevance_score":0.5},'.repeat(256));
+      case "/wide/embeddings": // 64 vectors of 4,096 dimensions, every number in full: about 6 MB
+        return json(rs, WIDE);
+      case "/echo/rerank": // every document repeated, escaped as some servers write it
+        return json(rs, JSON.stringify({ results: ECHOED.map((d, index) => ({ index, relevance_score: 1 - index / 100, document: { text: d } })) }).replace(/è/g, "\\u00e8"));
       case "/ok/chat/completions":
         return rs
           .writeHead(200, { "content-type": "text/event-stream" })
@@ -343,6 +356,44 @@ describe("model server answers within limits", () => {
     const until = Date.now() + 3000;
     while (!closed["/done-then-more/chat/completions"] && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
     expect(closed["/done-then-more/chat/completions"]).toBe(true);
+  });
+
+  it("reads an embeddings or rerank answer within its limit, with room for large batches and long passages", async () => {
+    // Large and legitimate: past MODEL_RESPONSE_MAX_BYTES, within the room each text has.
+    expect(Buffer.byteLength(WIDE)).toBeGreaterThan(DEFAULT_RESPONSE_MAX_BYTES * 2);
+    const wide = new OpenAICompatibleEmbeddings({ id: "e", baseUrl: `${base}/wide`, model: "m" });
+    const vectors = await wide.embed(Array.from({ length: 64 }, (_, i) => `text ${i}`), AbortSignal.timeout(30_000));
+    expect(vectors.map((v) => v.length)).toEqual(Array(64).fill(4096));
+    expect(embeddingsAnswerBytes(64)).toBe(64 * EMBEDDING_BYTES_PER_TEXT);
+    expect(embeddingsAnswerBytes(1)).toBe(DEFAULT_RESPONSE_MAX_BYTES);
+    // Never past 256 MiB, whatever the batch.
+    expect(embeddingsAnswerBytes(1024)).toBe(EMBEDDINGS_ANSWER_MAX_BYTES);
+    expect(embeddingsAnswerBytes(2048)).toBe(EMBEDDINGS_ANSWER_MAX_BYTES);
+    // Without end: stopped at the limit, not read to the end.
+    const big = await new OpenAICompatibleEmbeddings({ id: "e", baseUrl: `${base}/big`, model: "m" }).embed(["a"], AbortSignal.timeout(30_000)).catch((e: unknown) => e);
+    expect(big).toBeInstanceOf(ResponseTooLarge);
+    expect(sent["/big/embeddings"]).toBeLessThan(MB8);
+    const rerank = await new HttpReranker({ id: "r", baseUrl: `${base}/big`, model: "m" }).rerank("q", ["a"], 1, AbortSignal.timeout(30_000)).catch((e: unknown) => e);
+    expect(rerank).toBeInstanceOf(ResponseTooLarge);
+    expect(sent["/big/rerank"]).toBeLessThan(MB8);
+    // A reranker that repeats each passage, under the smallest MODEL_RESPONSE_MAX_BYTES.
+    setResponseLimits({ bodyBytes: 65_536 });
+    expect(await new HttpReranker({ id: "r", baseUrl: `${base}/echo`, model: "m" }).rerank("q", ECHOED, 30, AbortSignal.timeout(30_000))).toHaveLength(30);
+  });
+
+  it("warns at start-up about a batch whose answers could need more than the ceiling", () => {
+    const check = (env: Record<string, string>) => checkConfig(loadConfig({ SECRET_KEY: "x".repeat(32), ...env }), env).warnings.filter((w) => /embeddings answer/.test(w));
+    const embeddings = { EMBEDDINGS_BASE_URL: "http://127.0.0.1:9/v1", EMBEDDINGS_MODEL: "m" };
+    expect(check({ ...embeddings, EMBEDDINGS_BATCH_SIZE: "1024" })).toEqual([]);
+    expect(check({ ...embeddings })).toEqual([]);
+    expect(check({ ...embeddings, EMBEDDINGS_BATCH_SIZE: "2048" })).toEqual([expect.stringMatching(/^EMBEDDINGS_BATCH_SIZE is 2048: .*Set 1024 or less/)]);
+  });
+
+  it("reads only the start of an embeddings error answer", async () => {
+    const err = await new OpenAICompatibleEmbeddings({ id: "e", baseUrl: `${base}/error`, model: "m" }).embed(["a"], AbortSignal.timeout(30_000)).catch((e: unknown) => e as { status?: number; message?: string });
+    expect(err).toMatchObject({ status: 500 });
+    expect(err.message).toMatch(/^embeddings 500: upstream failure: c+$/);
+    expect(sent["/error/embeddings"]).toBeLessThan(MB8);
   });
 
   it("reads only the start of a model list's or a reranker's error answer", async () => {

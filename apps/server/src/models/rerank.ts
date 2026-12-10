@@ -1,7 +1,7 @@
 import type { Region } from "@m-ai-a/protocol";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { ModelError, isRetryableStatus } from "./types.js";
-import { errorText } from "./limits.js";
+import { errorText, readText, responseLimits } from "./limits.js";
 
 export interface Reranker {
   readonly id: string;
@@ -51,9 +51,16 @@ export class HttpReranker implements Reranker {
       const text = await errorText(res);
       throw new ModelError(`rerank ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
     }
-    return parseRerank(await res.json(), documents.length);
+    return parseRerank(JSON.parse(await readText(res, rerankAnswerBytes(query, documents))), documents.length);
   }
 }
+
+/**
+ * The most a rerank answer is read: MODEL_RESPONSE_MAX_BYTES, or more when the texts sent are long, since some servers
+ * repeat each document in their answer (at most 6 bytes a UTF-16 unit once escaped in JSON, as in `\u00e8`).
+ */
+export const rerankAnswerBytes = (query: string, documents: string[]): number =>
+  Math.max(responseLimits().bodyBytes, 64 * 1024 + 6 * documents.reduce((n, d) => n + d.length, query.length));
 
 /** Accepts `{results: [...]}`, `{data: [...]}` or a bare list, with `relevance_score` or `score`. */
 export function parseRerank(json: unknown, count: number): number[] {
