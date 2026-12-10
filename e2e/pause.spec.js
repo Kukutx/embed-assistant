@@ -173,6 +173,59 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await back.close();
 });
 
+/** Widgets of their own for a test, on the seeded widget's assistant: `make(name, theme)` gives the id; `remove()`. */
+async function ownWidgets(request, baseURL) {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const widgets = await (await request.get("/v1/admin/widgets", { headers })).json();
+  const assistantId = widgets.find((w) => w.id === seed().widgetId).assistantId;
+  const ids = [];
+  return {
+    make: async (name, theme = {}) => {
+      const res = await request.post("/v1/admin/widgets", { headers, data: { assistantId, name, allowedOrigins: [new URL(baseURL).origin], theme } });
+      expect(res.status(), await res.text()).toBe(201);
+      ids.push((await res.json()).widget.id);
+    },
+    remove: async () => {
+      for (const id of ids) await request.delete(`/v1/admin/widgets/${id}`, { headers });
+    },
+  };
+}
+/** The row of the widget with this name on the page shown. */
+const widgetRow = (page, name) => page.locator("section.page:not(.pending) tr", { has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
+
+test("after Pause or Resume the keyboard stays on the widget's toggle, in the list and in the form", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  // Named for this run: a widget an earlier run could not remove does not get in the way.
+  const name = `Pause keyboard widget ${Date.now() % 100000}`;
+  await own.make(name);
+  try {
+    await signIn(page);
+    await openPage(page, "widgets");
+    // Paused from the list with the keyboard: the focus goes to the row's Resume, not to the page title.
+    await widgetRow(page, name).getByRole("button", { name: "Pause" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: `Pause ${name}` }).getByRole("button", { name: "Pause" }).click();
+    await expect(widgetRow(page, name).getByRole("button", { name: "Resume" })).toBeFocused();
+    // Resumed: back to its Pause.
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
+    await expect(widgetRow(page, name).getByRole("button", { name: "Pause" })).toBeFocused();
+
+    // In the form: Pause and Resume hand the focus to the button that takes their place.
+    await widgetRow(page, name).getByRole("button", { name: "Edit" }).click();
+    const box = page.getByRole("dialog", { name: `Edit ${name}` }).locator(".pause-box");
+    await box.getByRole("button", { name: "Pause" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: `Pause ${name}` }).getByRole("button", { name: "Pause" }).click();
+    await expect(box.getByRole("button", { name: "Resume" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
+    await expect(box.getByRole("button", { name: "Pause" })).toBeFocused();
+  } finally {
+    await own.remove();
+  }
+});
+
 test("a form opened before another administrator resumed the widget does not pause it again", async ({ page, browser, request, baseURL }) => {
   const name = "Pause two administrators";
   const widgetId = await pausableWidget(request, baseURL, name);

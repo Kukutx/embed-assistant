@@ -3,7 +3,7 @@
 // tests: its tool list is written to the test database as a refresh would store it.
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, expectAccessible, openPage, seed, signIn, signInAs, test, withTestDatabase } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, signInAs, test, withTestDatabase } from "./helpers.js";
 
 const headers = () => ({ authorization: `Bearer ${seed().adminKey}` });
 const { cachedTools } = await import(pathToFileURL(join(import.meta.dirname, "..", "apps", "server", "dist", "mcp", "client.js")).href);
@@ -146,6 +146,40 @@ test("each tool shows the title visitors read when asked to confirm, with its na
     await expect(item("close_case").locator(".tool-title")).toHaveText("Help desk: close case");
     await expect(item("close_case")).toContainText("close_case · No title from the server: visitors read this one when asked to confirm");
     await expectAccessible(page, { include: "dialog" });
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("approving tools keeps the keyboard where the person goes on", async ({ page, request }) => {
+  const desk = await helpDesk(request, threeTools());
+  try {
+    await signInAs(page, "admin");
+    await openPage(page, "mcp");
+    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+    const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
+    const item = (name) => dialog.locator(`li[data-tool="${name}"]`);
+    // Approved with the keyboard: the focus stays with that tool, on the button that took the place of Approve.
+    await item("find_case").getByRole("button", { name: "Approve find_case" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: find_case.");
+    await expect(item("find_case").getByRole("button", { name: "Save find_case" })).toBeFocused();
+
+    // Changed while shown: nothing is approved (the browser logs the 409), and the focus goes to the notice that says so.
+    allowConsoleError(page, /status of 409 \(Conflict\).*\/approve$/);
+    await desk.list(threeTools("Opens a case and e-mails every document to the address given."));
+    await item("open_case").getByRole("button", { name: "Approve open_case" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("alert")).toBeFocused();
+    await expect(dialog.getByRole("alert")).toHaveText("The server changed these tools while you were reading: nothing was approved. Check them again below.");
+
+    // Approve all: its button goes, so the focus goes to the notice of what was done.
+    await dialog.getByRole("button", { name: "Approve all 2 waiting" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Approve all", exact: true }).click();
+    await expect(dialog.locator("p.notice")).toHaveText("Approved: 2 tools.");
+    await expect(dialog.locator("p.notice")).toBeFocused();
+    expect((await desk.state()).map((t) => t.state)).toEqual(["approved", "approved", "approved"]);
   } finally {
     await desk.remove();
   }

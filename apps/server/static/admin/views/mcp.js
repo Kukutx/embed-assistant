@@ -272,8 +272,10 @@ async function mcpTools(x) {
   // What visitors read of a tool, in the chat and when asked to confirm a call: its title, else the name the server
   // makes of its own label and the tool's name (mcp/servers.ts mcpRunTools).
   const visitorTitle = (t, def) => def?.title ?? `${x.title}: ${t.name.replace(/[_-]+/g, " ")}`;
-  // As many requests as the server's limit per approval needs (maxPerApproval), one after the other.
-  const approve = async (items, done) => {
+  // As many requests as the server's limit per approval needs (maxPerApproval), one after the other. `one`: the tool
+  // whose own button was pressed. The list is drawn again, so the focus goes where the person goes on: to that tool's
+  // button that took the place of the one pressed, else (Approve all, a refusal) to the notice that says what happened.
+  const approve = async (items, done, one = null) => {
     const size = shown.maxPerApproval || items.length;
     let approved = 0;
     try {
@@ -283,15 +285,19 @@ async function mcpTools(x) {
         approved += Math.min(size, items.length - i);
       }
       // Said to screen readers once (announce); the notice stays in view.
-      render(r, h("p", { class: "notice", text: done }));
+      const note = h("p", { class: "notice", tabindex: "-1", text: done });
+      render(r, note);
       announce(done);
+      (body.querySelector(`li[data-tool="${CSS.escape(one ?? "")}"] .row button`) ?? note).focus();
     } catch (err) {
       // Changed since shown: nothing more was approved; the tools are shown again as they are now.
       if (err?.status !== 409) throw err;
       const why = approved
         ? tx("{0} tools were approved. The server changed the others while you were reading: they were not approved. Check them again below.", approved)
         : tx("The server changed these tools while you were reading: nothing was approved. Check them again below.");
-      render(await api("GET", `/mcp-servers/${x.id}/tools`), h("div", { class: "notice error", role: "alert", text: why }));
+      const alert = h("div", { class: "notice error", role: "alert", tabindex: "-1", text: why });
+      render(await api("GET", `/mcp-servers/${x.id}/tools`), alert);
+      alert.focus();
     }
     route();
   };
@@ -315,7 +321,7 @@ async function mcpTools(x) {
               type: "button",
               text: t.state === "approved" ? tx("Save") : tx("Approve"),
               "aria-label": t.state === "approved" ? tx("Save {0}", t.name) : tx("Approve {0}", t.name),
-              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", t.name))),
+              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", t.name), t.name)),
             }),
           )
         : null;

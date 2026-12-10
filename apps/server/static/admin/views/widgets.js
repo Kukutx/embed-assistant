@@ -45,7 +45,7 @@ export async function widgets(main) {
               list.map((w) =>
                 h(
                   "tr",
-                  {},
+                  { "data-widget": w.id },
                   h(
                     "td",
                     { "data-label": tx("Name") },
@@ -63,7 +63,7 @@ export async function widgets(main) {
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
                     h("button", { class: "btn", type: "button", onclick: opener((e, signal) => edit(w, signal), forms), text: canWrite ? tx("Edit") : tx("View") }),
-                    canWrite ? pauseButton(w, () => route()) : null,
+                    canWrite ? pauseButton(w, () => backToToggle(w.id)) : null,
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -107,6 +107,17 @@ export async function widgets(main) {
 }
 
 /**
+ * After Pause or Resume in the list the page shows again (its row reads otherwise, so the page cannot tell it is the
+ * same): the focus goes to that widget's Resume or Pause, unless the person moved it meanwhile.
+ */
+async function backToToggle(id) {
+  await route();
+  const at = document.activeElement;
+  if (at && at !== document.body && at.id !== "page-title") return;
+  document.querySelector(`section.page:not(.pending) tr[data-widget="${CSS.escape(id)}"] [data-focus-key="pause"]`)?.focus();
+}
+
+/**
  * Pause or Resume (config:write), each asked first; acts at once, apart from the widget's form (the API keeps the pause
  * out of PATCH). `done(widget)`: the widget as it is after the change.
  */
@@ -115,6 +126,8 @@ function pauseButton(w, done) {
     return h("button", {
       class: "btn",
       type: "button",
+      // One toggle: Resume and Pause take each other's place, and the focus (see backToToggle and pauseBox).
+      "data-focus-key": "pause",
       text: tx("Resume"),
       onclick: safely(async () => {
         const ask = tx("Resume \"{0}\"? Visitors can ask the assistant again at once; pages show the chat again within a minute.", w.name);
@@ -126,6 +139,7 @@ function pauseButton(w, done) {
   return h("button", {
     class: "btn",
     type: "button",
+    "data-focus-key": "pause",
     text: tx("Pause"),
     onclick: safely(async () => {
       const mode = await pauseDialog(w);
@@ -209,7 +223,9 @@ function pauseBox(w, changed) {
     // The button pressed is gone: the focus goes to what replaced it.
     note.focus();
   };
-  const draw = (now) =>
+  const draw = (now) => {
+    // The button pressed is replaced: the focus goes to the one in its place (Resume for Pause, and back).
+    const had = box.contains(document.activeElement) ? (document.activeElement.dataset.focusKey ?? "pause") : null;
     box.replaceChildren(
       now.paused
         ? h(
@@ -221,6 +237,7 @@ function pauseBox(w, changed) {
               ? h("button", {
                   class: "btn",
                   type: "button",
+                  "data-focus-key": "visitors",
                   text: tx("Change what visitors see"),
                   // As the widget is now, not as the form opened; whilePaused: a resume while the dialog is open wins too.
                   onclick: safely(async () => {
@@ -247,6 +264,8 @@ function pauseBox(w, changed) {
           ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after))
           : "",
     );
+    if (had) (box.querySelector(`[data-focus-key="${had}"]`) ?? box.querySelector('[data-focus-key="pause"]'))?.focus();
+  };
   draw(w);
   return box;
 }
