@@ -159,17 +159,21 @@ export class Human {
     this.d.view.modeChanged();
     if ((joined || back) && notify) {
       const t = this.d.env.t;
+      const text = joined
+        ? t.agentJoined.replace("{name}", agentName ?? "")
+        : ended === "resolved"
+          ? t.handoffClosed
+          : ended === "released"
+            ? t.handoffReleased
+            : t.backToAssistant;
       this.notice(
-        joined
-          ? t.agentJoined.replace("{name}", agentName ?? "")
-          : ended === "resolved"
-            ? t.handoffClosed
-            : ended === "released"
-              ? // Handed back: the assistant answers again, unless the widget was paused meanwhile (which its settings,
-                // read when the chat opened, may not say yet). Then the paused view takes the input's place and says that
-                // the request stays in the queue; the notice says only that the person left, read out with it.
-                this.d.view.readPaused().then((said): Notice => (said === null ? t.handoffReleased : [t.handoffLeft, said]))
-              : t.backToAssistant,
+        joined || !key
+          ? text
+          : // Back to the assistant (closed, handed back): unless the widget was paused meanwhile, which its settings, read
+            // when the chat opened, may not say yet. Then the paused view takes the input's place and says what can be done
+            // (the request stays in the queue, or try again later); the notice says only what happened, read out with it.
+            // A message that found the person gone (no event) is asked of the assistant at once: its answer says the rest.
+            this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : t.handoffLeft, said])),
         key,
       );
     }

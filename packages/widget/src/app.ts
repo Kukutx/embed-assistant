@@ -314,8 +314,9 @@ class App {
         this.composer.syncPlaceholder();
         this.syncHandoff();
         this.composer.syncAttach();
-        // A person joined while the paused screen was shown: their conversation goes on.
-        if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
+        // A person joined while the paused screen was shown: their conversation goes on; nobody handles it any more: the
+        // paused view, at once (as the settings last said; read again for the notice).
+        this.syncPaused();
       },
       signIn: () => this.showSignIn(),
       paused: (keep) => this.pausedByServer(keep),
@@ -1137,11 +1138,11 @@ class App {
     return !!this.raw?.paused && this.chat.human.mode !== "human";
   }
 
-  /** After the settings were read again: the paused view while nothing can be asked of the assistant, else the chat. */
+  /** After the settings were read again, or a person joined or left: the paused view while nothing can be asked of the assistant, else the chat. */
   private syncPaused() {
     if (!this.built) return;
     if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
-    // Read out with the notice of what made the settings be read (a hand-back's, see readPaused).
+    // Read out with the notice of what changed (a person left or closed the request, see readPaused).
     else if (this.nav.view === "chat" && this.pausedNow()) this.showPaused(true);
   }
 

@@ -1092,7 +1092,8 @@ describe("a person on the team", () => {
 
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant" }) }));
     expect(s.chat.human.mode).toBe("assistant");
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.backToAssistant });
+    // Its text once the settings are read again (a pause since the chat opened changes it).
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.backToAssistant }));
   });
 
   it("the request is closed before anyone wrote: no longer waiting, and the visitor is told", async () => {
@@ -1101,11 +1102,12 @@ describe("a person on the team", () => {
     const closed = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "resolved" }) });
     s.conversation.push(closed);
     expect(s.chat.human).toMatchObject({ mode: "assistant", pending: false });
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
-    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffClosed);
     expect(s.view.modeChanged).toHaveBeenCalled();
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffClosed);
     // The same state again (after a reconnect): nothing new.
     s.conversation.push(closed);
+    await Promise.resolve();
     expect(s.chat.messages.filter((m) => m.content === T.handoffClosed)).toHaveLength(1);
     // Asking again: waiting again.
     await s.chat.human.request();
@@ -1160,7 +1162,24 @@ describe("a person on the team", () => {
     await s.chat.human.request();
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria Rossi" }) }));
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "resolved" }) }));
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed }));
+  });
+
+  it("closed, or switched back, while the widget is paused: says only what happened, read out with the paused text (1.0.46)", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "resolved" }) }));
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosedPaused }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(`${T.handoffClosedPaused} Paused text.`);
+    // Taken again, then switched back without closing: the person left.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Luca" }) }));
+    s.view.readPaused.mockResolvedValueOnce("");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant" }) }));
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffLeft }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffLeft);
+    expect(s.chat.messages.map((m) => m.content)).not.toContain(T.handoffClosed);
   });
 
   it("must sign in: the conversation stream and messages to the person show the sign-in screen", async () => {

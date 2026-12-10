@@ -179,6 +179,8 @@ export interface Strings {
   handoffReleasedPaused: string;
   /** Handed back while the widget is paused: only what happened (the paused text under it says the rest). */
   handoffLeft: string;
+  /** The same for a request closed while the widget is paused (handoffClosed invites questions the widget would refuse). */
+  handoffClosedPaused: string;
   /** After a while waiting for a person. */
   handoffWaitLong: string;
   /** Short fixed tag next to the assistant's name: it is an AI system. */

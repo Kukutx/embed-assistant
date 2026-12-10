@@ -130,6 +130,7 @@ export default {
   handoffReleased: "The assistant is answering again. Your request is still in the queue: a person can still reply here.",
   handoffReleasedPaused: "The assistant is paused for now. Your request is still in the queue: a person can still reply here.",
   handoffLeft: "The operator left the conversation.",
+  handoffClosedPaused: "Your request has been closed.",
   handoffWaitLong: "While you wait, you can keep asking the assistant. A person's reply will appear here.",
   aiTag: "AI",
   aiAssistant: "Assistant powered by artificial intelligence",

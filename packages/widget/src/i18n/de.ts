@@ -130,6 +130,7 @@ export default {
   handoffReleased: "Der Assistent antwortet wieder. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
   handoffReleasedPaused: "Der Assistent ist vorübergehend pausiert. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
   handoffLeft: "Die Ansprechperson hat das Gespräch verlassen.",
+  handoffClosedPaused: "Ihre Anfrage wurde abgeschlossen.",
   handoffWaitLong: "Während Sie warten, können Sie dem Assistenten weiter Fragen stellen. Die Antwort des Teams erscheint hier.",
   aiTag: "KI",
   aiAssistant: "Assistent mit künstlicher Intelligenz",

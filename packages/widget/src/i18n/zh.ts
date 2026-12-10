@@ -130,6 +130,7 @@ export default {
   handoffReleased: "已切换回 AI 助手。您的请求仍在排队，工作人员仍可在这里回复您。",
   handoffReleasedPaused: "AI 助手暂时停用。您的请求仍在排队，工作人员仍可在这里回复您。",
   handoffLeft: "工作人员已离开对话。",
+  handoffClosedPaused: "您的人工服务请求已结束。",
   handoffWaitLong: "等待期间，您可以继续向 AI 助手提问。工作人员的回复会显示在这里。",
   aiTag: "AI",
   aiAssistant: "人工智能助手",

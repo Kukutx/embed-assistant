@@ -1616,6 +1616,46 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
+  it("paused, a person closes the request they handled: the paused view again at once, the notice invites no questions (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    let reads = 0;
+    let release = () => {};
+    let runs = 0;
+    const w = mount(undefined, {}, (path, method, body, init) => {
+      const paused = () => json({ ...config(), paused: { mode: "notice" } });
+      // The read at the close answers when released.
+      if (path.endsWith("/config")) return ++reads === 2 ? new Promise<Response>((r) => (release = () => r(paused()))) : paused();
+      if (path.endsWith("/runs") && method === "POST") return (runs++, json({ error: { code: "widget_paused", message: "paused" } }, 403));
+      return route(path, method, body, init);
+    });
+    w.handle.open();
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => !w.$("#ga-paused-text"));
+    expect(w.$(".ga-footer")!.hidden).toBe(false);
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    const said: string[] = [];
+    new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+    follows[0]!.push(
+      frame(10, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "resolved", mode: "assistant", agentName: null } }),
+    );
+    // Nobody handles it any more and nothing can be asked: the paused view in the input's place, before the settings are
+    // read again for the notice.
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    expect(reads).toBe(2);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffClosedPaused);
+    release();
+    const told = `${IT.handoffClosedPaused} ${IT.paused}`;
+    await until(() => live.textContent === told);
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
+    const notices = w.$$(".ga-system").map((n) => n.textContent);
+    expect(notices.at(-1)).toBe(IT.handoffClosedPaused);
+    expect(notices).not.toContain(IT.handoffClosed);
+    expect(said.filter((s) => s.includes(IT.paused))).toEqual([told]);
+    expect(runs).toBe(0);
+  });
+
   /** The person hands the conversation back without closing the request. */
   const handBack = (id: number) =>
     frame(id, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "released", mode: "assistant", agentName: null } });
@@ -1676,12 +1716,16 @@ describe("a person taking over a conversation nobody asked a person for", () => 
   it("a request waiting when a question is refused by a pause: the paused text says it stays in the queue, read out once (1.0.46)", async () => {
     const { follows, route } = unasked();
     vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    // Settings read when the chat opens: running (the browser's copy); read again later: paused.
+    let reads = 0;
     const w = mount(undefined, {}, (path, method, body, init) =>
-      path.endsWith("/runs") && method === "POST"
-        ? json({ error: { code: "widget_paused", message: "paused" } }, 403)
-        : path === "/v1/conversations/conv_1"
-          ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null })
-          : route(path, method, body, init),
+      path.endsWith("/config")
+        ? json({ ...config(), paused: ++reads > 1 ? { mode: "notice" } : null })
+        : path.endsWith("/runs") && method === "POST"
+          ? json({ error: { code: "widget_paused", message: "paused" } }, 403)
+          : path === "/v1/conversations/conv_1"
+            ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null })
+            : route(path, method, body, init),
     );
     w.handle.open();
     await until(() => w.$(".ga-msg-user") && follows.length === 1);
@@ -1703,11 +1747,17 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
     expect(said.filter((s) => s === IT.handoffReleasedPaused)).toHaveLength(1);
     expect(said).not.toContain(IT.paused);
-    // The request closed meanwhile: nothing waits any more, the usual paused text.
+    // The request closed meanwhile, the panel closed: nothing waits any more, the usual paused text, and the notice does
+    // not invite questions the paused widget would refuse.
+    w.handle.close();
     follows[0]!.push(
       frame(10, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: "resolved", mode: "assistant", agentName: null } }),
     );
-    await until(() => w.$("#ga-paused-text")!.textContent === IT.paused);
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffClosedPaused));
+    expect(reads).toBe(2);
+    w.handle.open();
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffClosed);
   });
 
   it("a request waiting while paused, handed back once the pause is over: the chat and its input come back (1.0.46)", async () => {
