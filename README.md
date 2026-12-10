@@ -17,7 +17,7 @@ It is built to be generic and boring to operate:
 - **Fits into your systems.** [Standard Webhooks](https://www.standardwebhooks.com/) for conversations, answers, feedback, handoffs, syncs and audit entries; scoped API keys; NDJSON export.
 - **Guardrails and evaluations.** Refuse blocked terms and topics, harmful requests and prompt-injection attempts, and stop answers that mention what they must not. Test suites score answers (required phrases, citations, expected behaviour, a model judge against reference answers) and flag regressions after every change. A *Try it* chat beside the assistant editor answers with unsaved settings, so a change is checked before visitors see it. Every save of an assistant is a version you can compare, evaluate and restore, and every answer can be inspected (passages, tools, timings, tokens). See [docs/quality.md](docs/quality.md).
 - **Learns where it falls short.** The console opens on the outcomes that matter (conversations, resolved by the assistant, handed to a person, unanswered questions, helpful ratings) against the previous period, with what needs a person. Insights show the share of conversations the assistant resolved on its own, top questions, knowledge gaps, searches that found nothing, unhelpful answers, handoffs and tool usage. **Topics** group questions by what people need, rank the groups that go badly, and suggest the article to write or fix; a weekly digest can send this to your team.
-- **Team access with single sign-on.** People sign in to the console through any OpenID Connect provider (Entra ID, Google, Okta, Auth0, Keycloak…) and get a role: owner, admin, editor, analyst, agent or viewer (statistics only). See [docs/access.md](docs/access.md).
+- **Team access with single sign-on or the console's own accounts.** People sign in to the console through any OpenID Connect provider (Entra ID, Google, Okta, Auth0, Keycloak…), or with e-mail, password and two-step verification (an authenticator app or a passkey), and get a role: owner, admin, editor, analyst, agent or viewer (statistics only). See [docs/access.md](docs/access.md).
 - **Ready for operations teams.** Docker Compose or a hardened Helm chart for Kubernetes, zero-downtime `SECRET_KEY` rotation, a platform API to create, suspend and delete tenants, audit log of every admin change (streamable to a SIEM), OpenTelemetry tracing with GenAI conventions, Prometheus metrics, request ids and structured JSON logs. See [docs/operations.md](docs/operations.md).
 - **Remembers signed-in users, if you want it to.** Opt-in long-term memory keeps facts users share (language, plan, preferences) across conversations; users see and erase it in the widget. See [docs/identity.md](docs/identity.md#long-term-memory).
 - **Reads files and screenshots.** Visitors can add a PDF, Word or text file, or paste a screenshot of an error, with the "+" button (optional). Files are read as text, so any language model can use them; images go to vision models (Claude, GPT, or local ones like Qwen-VL).
@@ -127,6 +127,8 @@ MAiA.registerTool({
 
 `MAiA.on("error", ({ code, message, requestId }) => …)` reports failures; `requestId` matches the server logs.
 
+While an administrator pauses the widget, `MAiA.open()` and `MAiA.ask()` open the chat on its paused screen (no question is sent), and `MAiA.search()` rejects with an error whose `code` is `widget_paused` ([pausing a widget](docs/api.md#pausing-a-widget)).
+
 Single-page apps (React, Vue, Svelte, Angular…) can set `window.MAiAConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
 `MAiAConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else the language of the widget's texts, else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
@@ -158,7 +160,7 @@ Each widget also decides **who can use the assistant**: everyone (the default) o
 - **Page tools**: functions registered by the host page that run in the visitor's browser.
 - **Agentic search**: the model can search the knowledge base again with better queries before answering.
 - **Human handoff**: a "talk to a person" button and a model tool. The conversation waits in the console inbox for a person to take over; a webhook can send the transcript and a summary to your help desk, and the widget can show a link to your own support page.
-- **MCP servers**: connect remote MCP servers and pick which tools an assistant may use.
+- **MCP servers**: connect remote MCP servers and pick which tools an assistant may use. An assistant uses a tool only once an owner or admin, signed in to the console, approves it under *MCP servers → Tools* (**Approve** on each tool, or **Approve all … waiting**), and again whenever the server changes it; an admin API key can see the tools, not approve them.
 
 Full guide with verification code: [docs/tools.md](docs/tools.md). MCP: [docs/mcp.md](docs/mcp.md).
 

@@ -2,7 +2,7 @@
 
 Scheda per il responsabile della protezione dei dati (RPD/DPO) o per il referente privacy dell'organizzazione che gestisce l'assistente, sia essa una pubblica amministrazione o un'azienda privata. Descrive che cosa fa il software con i dati personali e quali scelte restano a carico tuo.
 
-> **Le informazioni che seguono servono a supportare la tua valutazione e non costituiscono una consulenza legale.** Descrivono il software così come viene fornito (versione 1.0.42). La tua installazione può differire per luogo di esecuzione, fornitori utilizzati e durata dei backup: l'assistenza tecnica può confermarti i dettagli.
+> **Le informazioni che seguono servono a supportare la tua valutazione e non costituiscono una consulenza legale.** Descrivono il software così come viene fornito (versione 1.0.46). La tua installazione può differire per luogo di esecuzione, fornitori utilizzati e durata dei backup: l'assistenza tecnica può confermarti i dettagli.
 
 Indice: [In sintesi](#in-sintesi) · [Dati trattati](#quali-dati-vengono-trattati) · [Oscuramento automatico](#oscuramento-automatico-e-suoi-limiti) · [Dove sono conservati](#dove-sono-conservati-i-dati) · [Chi riceve i dati](#chi-riceve-i-dati) · [Conservazione](#tempi-di-conservazione) · [Richieste degli interessati](#richieste-degli-interessati) · [Accessi e registro](#controllo-degli-accessi-e-registro-delle-attività) · [Misure di sicurezza](#misure-di-sicurezza) · [Nel browser](#nel-browser-del-visitatore) · [Trasparenza sull'IA](#trasparenza-sulluso-dellia) · [Lista di controllo](#lista-di-controllo-per-il-rpddpo) · [Decisioni](#che-cosa-deve-decidere-lorganizzazione) · [Testo per l'informativa](#testo-di-esempio-per-linformativa)
 
@@ -29,9 +29,10 @@ Indice: [In sintesi](#in-sintesi) · [Dati trattati](#quali-dati-vengono-trattat
 | **Memoria a lungo termine** (solo se attivata, solo utenti autenticati) | Brevi informazioni condivise dall'utente, come la lingua preferita | Visibile all'utente, che può cancellarla. Disattivata per impostazione predefinita |
 | **Ricerche** | Le parole cercate nella sezione di aiuto, con il numero di risultati, a fini statistici | Senza identificativo del visitatore |
 | **Report per argomento** | Gruppi di domande simili con alcuni esempi | Seguono il periodo di conservazione |
-| **Dati del personale** | Nome, e-mail, ruolo e accessi degli utenti della console; il registro delle attività con le modifiche di ciascuno e l'indirizzo IP | Dati dei vostri dipendenti o collaboratori |
+| **Dati del personale** | Nome, e-mail, ruolo e accessi degli utenti della console (con indirizzo IP e browser); per chi accede con la password, la password in forma di hash non reversibile e i dati della verifica in due passaggi (segreto dell'app di autenticazione cifrato, passkey con il loro nome, codici di recupero in forma non reversibile); il registro delle attività con le modifiche di ciascuno e l'indirizzo IP | Dati dei vostri dipendenti o collaboratori |
 | **Contatori tecnici** | I limiti per visitatore e per indirizzo IP sono conteggiati con un codice non reversibile, non con l'indirizzo in chiaro | Conservati al massimo 2 giorni |
 | **Totali di consumo** | Per widget e per giorno: i token del modello usati e il numero di risposte | Solo numeri: nessun testo, nessun identificativo del visitatore. Restano quando una conversazione viene eliminata, così il limite giornaliero di token e i dati di consumo continuano a contarla |
+| **Esportazione dei consumi** (**Panoramica → Esporta**) | Conteggi, token e costo stimato per periodo e per assistente, widget o modello | Solo numeri: nessun testo, nessun identificativo dei visitatori |
 | **Log del server** | Registri tecnici del server, che possono contenere indirizzi IP | Conservati secondo le scelte di chi gestisce il server |
 
 Non vengono raccolti: cookie, dati di navigazione su altri siti, profili a fini pubblicitari. Gli indirizzi IP non vengono salvati insieme alle conversazioni.
@@ -120,7 +121,7 @@ I dati scaduti vengono eliminati definitivamente da un'attività che gira ogni o
 
 ## Controllo degli accessi e registro delle attività
 
-- Il personale accede con **account personali** tramite il single sign-on della vostra organizzazione; ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore, visualizzatore) che concede solo ciò che serve; il visualizzatore vede le statistiche, mai ciò che hanno scritto i visitatori. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
+- Il personale accede con **account personali**: con e-mail e password, e proprietari e amministratori devono usare anche la verifica in due passaggi (app di autenticazione o passkey, con codici di recupero monouso), oppure con il single sign-on della vostra organizzazione, che per l'autenticazione a più fattori si affida al vostro sistema di autenticazione. Ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore, visualizzatore) che concede solo ciò che serve; il visualizzatore vede le statistiche, mai ciò che hanno scritto i visitatori. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
 - Le **chiavi di amministrazione** (per installazione e integrazioni) hanno tutti i permessi; vengono mostrate una sola volta e conservate solo in forma di hash. Tenetene poche e revocate quelle inutilizzate.
 - Il **registro delle attività** annota ogni modifica della configurazione, ogni esportazione e cancellazione, ogni accesso alla console e ogni accesso negato, con chi, quando e da quale indirizzo IP. Le voci non si possono modificare né eliminare; si conservano per 400 giorni salvo diversa impostazione e possono essere inoltrate a un sistema di monitoraggio della sicurezza. La semplice lettura di una conversazione non viene registrata.
 
@@ -172,12 +173,13 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 - [ ] **Accordo sul trattamento** con il fornitore del modello di IA: finalità, sub-responsabili, divieto di usare i dati per addestrare i modelli, cancellazione di quanto conservato dal fornitore.
 - [ ] **Trasferimenti fuori dallo Spazio economico europeo**: dove tratta i dati il fornitore; decisione di adeguatezza o clausole contrattuali tipo; quando possibile, preferire regioni UE o un modello installato sui vostri server.
 - [ ] **Registro delle attività di trattamento** (art. 30) aggiornato.
+- [ ] **Dati del fornitore** compilati (**Impostazioni → Dati del fornitore**: chi fornisce e gestisce l'installazione, contatti, periodo di supporto, fornitore e paese dell'hosting), per il registro dei trattamenti e le gare.
 - [ ] **Conservazione** decisa e impostata in **Impostazioni**; nota la durata dei backup.
 - [ ] **Informativa** aggiornata (vedi il testo di esempio più sotto) e collegata nel widget.
 - [ ] **Trasparenza sull'IA**: l'avvertenza predefinita, o una vostra, in ogni assistente.
 - [ ] **Oscuramento** attivato; decisi allegati, dettatura vocale e memoria.
 - [ ] **Valutazione d'impatto** (DPIA, art. 35): valuta se è necessaria. Elementi da considerare: l'uso di una tecnologia nuova (l'IA), il numero di persone coinvolte, i servizi con accesso che trattano dati personali, la possibile presenza di persone vulnerabili, l'elenco dei trattamenti soggetti a valutazione pubblicato dall'autorità di controllo nazionale.
-- [ ] **Accessi**: account personali tramite single sign-on, ruolo minimo per ciascuno, revisione periodica; verifica nel registro delle attività di esportazioni e cancellazioni.
+- [ ] **Accessi**: account personali (password con verifica in due passaggi, oppure single sign-on con autenticazione a più fattori nel vostro sistema di autenticazione), ruolo minimo per ciascuno, revisione periodica; verifica nel registro delle attività di esportazioni e cancellazioni.
 - [ ] **Procedura per le richieste degli interessati**: chi le riceve, chi cancella o esporta, in quali tempi.
 - [ ] **Procedura per le violazioni dei dati** (data breach) che comprenda questo servizio e la sua assistenza tecnica.
 - [ ] **Operatori istruiti** a non chiedere dati personali non necessari ([guida per gli operatori](guida-operatori.md)).

@@ -195,7 +195,7 @@ Comunica poi all'amministratore della console la data di pubblicazione, perché 
 
 ## Pagine con il codice di una versione precedente
 
-Prima della 1.0.45 i nomi erano diversi. Fino almeno alla 1.0.48 quelli vecchi funzionano ancora, quindi una pagina non va cambiata subito; passa ai nomi nuovi alla prossima modifica:
+Prima della 1.0.45 i nomi erano diversi. Fino almeno alla 1.0.48 quelli vecchi funzionano ancora, tranne le classi dentro la chat (ultima riga), quindi di solito una pagina non va cambiata subito; passa ai nomi nuovi alla prossima modifica:
 
 | Prima della 1.0.45 | Ora |
 |---|---|
@@ -203,9 +203,12 @@ Prima della 1.0.45 i nomi erano diversi. Fino almeno alla 1.0.48 quelli vecchi f
 | `[data-embed-assistant]`, `data-ea-*`, `--ea-*` nel foglio di stile del sito | `[data-m-ai-a]`, `data-ga-*`, `--ga-*` ([temi](../../theming.md)) | <!-- alias until 1.0.48 -->
 | `embed_assistant.php` e `ea_widget(...)` | `m_ai_a.php` e `ga_widget(...)` | <!-- alias until 1.0.48 -->
 | `EA-Signature`, `EA-User-Id`... controllati dal vostro backend | `GA-Signature`, `GA-User-Id`... ([strumenti](../../tools.md)) | <!-- alias until 1.0.48 -->
+| Classi dentro la chat (`ea-*`) usate da uno script o da un test end-to-end | `ga-*`, **senza alias**: vanno cambiate subito. Non erano un'interfaccia documentata; per lo stile della chat usa i token `--ga-*` e le varianti `data-ga-*` ([temi](../../theming.md)) | <!-- renamed in 1.0.45, no alias -->
 
 Le conversazioni salvate nei browser dei visitatori passano da sole ai nomi nuovi. L'indirizzo `/widget/loader.js` e le opzioni `data-*` del tag script non sono cambiati.
 
 ## Rimozione
 
-Elimina il tag `script` (o la chiamata `ga_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.
+Per fermare la chat per un periodo senza toccare il sito (un incidente, una fonte che dà risposte sbagliate), l'amministratore della console può sospendere il widget (**Widget → Sospendi**). Con **Nascondi la chat** il pulsante non compare più nelle pagine caricate da quel momento, entro un minuto (chi aspetta ancora la risposta di una persona lo conserva), e la console del browser (F12) non mostra errori: se il pulsante manca e in F12 non c'è nulla, chiedi se il widget è sospeso. Un vostro pulsante che chiama `MAiA.open()` apre la chat sul messaggio di sospensione. Con **Mostra un avviso** la chat dice «L'assistente è sospeso per il momento. Riprova più tardi.» Lascia il codice nel sito: **Riprendi** riporta la chat entro un minuto ([Sospendere la chat](guida-amministratori.md#sospendere-la-chat)).
+
+Per toglierla del tutto, elimina il tag `script` (o la chiamata `ga_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.

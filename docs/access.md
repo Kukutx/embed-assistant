@@ -2,9 +2,9 @@
 
 Three kinds of callers use the admin API and console:
 
-- **API keys** (`ga_admin_…`) for automation, CI and break-glass access. They hold every permission and act as an owner. Create them in *Settings*.
+- **API keys** (`ga_admin_…`) for automation, CI and break-glass access. They hold every permission and act as an owner, except approving the tools of MCP servers, which only a person does ([mcp.md](mcp.md#approving-tools)). Create them in *Settings*. On the sign-in page the key is under **Other ways to sign in**; on a new installation, where no account has a password and no single sign-on is set up, the key form comes first.
 - **People who sign in with single sign-on**: your identity provider, through OpenID Connect.
-- **People who sign in with a password of the console's own**, where their organization allows it, with a second factor for owners and admins.
+- **People who sign in with a password of the console's own**, where their organization allows it, with two-step verification (an authenticator app or a passkey) for owners and admins.
 
 Each person has one role, whichever way they sign in.
 
@@ -70,13 +70,13 @@ Options:
 
 ## Passwords of the console's own
 
-Every organization allows passwords until it sets up single sign-on.
+Every organization allows passwords until an owner first signs in with its single sign-on ([below](#passwords-and-single-sign-on)).
 
-**Inviting.** Invite the person under *Team and sign-in*, then send them a set-password link (**Send set-password link**, `POST /v1/admin/users/{id}/password-link`). With mail set up on the server (`SMTP_URL` and `MAIL_FROM`, [configuration](configuration.md#data)) the link is e-mailed; without it the console shows the link once, to copy and hand over yourself (**Copy link**). An invitation link lasts 72 hours, a reset link 30 minutes. Each works once, and a new link ends the person's older ones. Whoever may manage a person may send it, except to themselves; for an owner or admin, only an owner.
+**Inviting.** Invite the person under *Team and sign-in*: where passwords are allowed, **Invite** also issues their set-password link (`POST /v1/admin/users/{id}/password-link`). With mail set up on the server (`SMTP_URL` and `MAIL_FROM`, [configuration](configuration.md#data)) the link is e-mailed; without it the console shows it once, to copy and hand over yourself. Do not send another right after: a new link ends the older ones. Later, the person's row has **Send set-password link** (with mail) or, without mail, **Copy link** (no password yet) or **New password** (a reset). An invitation link lasts 72 hours, a reset link 30 minutes; each works once. Whoever may manage a person may send it, except to themselves; for an owner or admin, only an owner (an admin who invites one is told that an owner sends the link).
 
 **Passwords** are 15 to 128 characters (a sentence works well), compared after Unicode normalization (NFKC), and refused when they are a known common password or contain the person's e-mail or the organization's name. They are stored as argon2id hashes ([ADR 0007](adr/0007-console-accounts.md)).
 
-**Signing in.** E-mail and password on the sign-in page. When the same e-mail and password work in several organizations on one server, the page asks for the organization id. Then, if the person has a second factor, it asks for it; an owner or admin without one sets it up first. Every failure gets the same answer (unknown e-mail, wrong password, disabled account, attempts held), so the page never tells whether an account exists.
+**Signing in.** E-mail and password on the sign-in page. When the same e-mail and password work in several organizations on one server, the page asks for the organization id. Then, if the person has a second factor, it asks for it; an owner or admin without one sets it up first. Every failure gets the same answer (unknown e-mail, wrong password, attempts held, a disabled account with a wrong password), so the page never tells whether an account exists. The one exception (1.0.46): a person whose account is disabled and who enters the right password, when no enabled account of that e-mail takes that password, is told before any second factor that their access was deactivated and to ask an owner or admin, so only someone who knows the password learns it.
 
 **Wrong passwords.** Attempts are counted per e-mail and client address, before anything is checked:
 
@@ -89,7 +89,9 @@ Per client address there are also limits on sign-ins (30 per 15 minutes), forgot
 
 **Forgot password?** Shown on the sign-in page only when the server can send e-mail. It e-mails a 30-minute reset link to each account with that e-mail that has a password, is enabled and whose organization allows passwords, at most 3 an hour per account. The page answers the same, at once, whether or not an account exists.
 
-## Second factor
+<a name="second-factor"></a>
+
+## Two-step verification
 
 **Who must use one.** Owners and admins who sign in with a password. A new owner or admin sets it up at their first sign-in. Someone promoted to owner or admin without one may choose **Later** for 7 days, then must. Other roles may add one in **My account**, and are then asked for it at every password sign-in. Single sign-on asks for none (see above).
 
@@ -101,7 +103,7 @@ Per client address there are also limits on sign-ins (30 per 15 minutes), forgot
 
 **At sign-in** the person has 5 minutes and 5 wrong codes per attempt; after that they start again. Wrong codes also count like wrong passwords, and after 20 wrong codes for one account from any addresses since its last completed sign-in, the code step waits for the whole account (counted per account: an account with the same e-mail in another organization neither adds to the count nor clears it) (15 minutes, doubling each time up to 24 hours). The person is told by e-mail, at most once a day.
 
-**Reset second factor** in *Team and sign-in* (`DELETE /v1/admin/users/{id}/second-factors`) removes a person's authenticator app, passkeys and recovery codes and signs them out; owners and admins set up a new one at their next sign-in. For an owner or admin, only an owner may do it. The person is told by e-mail.
+**Reset verification** in *Team and sign-in* (`DELETE /v1/admin/users/{id}/second-factors`) removes a person's two-step verification (authenticator app, passkeys and recovery codes) and signs them out; owners and admins set it up again at their next sign-in. For an owner or admin, only an owner may do it. The person is told by e-mail.
 
 ## My account
 
@@ -115,7 +117,7 @@ Owners and admins cannot remove their last second factor. Adding or removing a f
 
 ## Passwords and single sign-on
 
-Each organization has its own switch: **Allow passwords in this organization** (*Team and sign-in → Passwords*, `localPasswords` in `PATCH /v1/admin/settings`).
+Each organization has its own switch: **Allow passwords in this organization** (*Team and sign-in → Passwords*, shown once single sign-on is saved or while passwords are off; `localPasswords` in `PATCH /v1/admin/settings`).
 
 - **Turned off by single sign-on.** When an enabled owner first signs in with the organization's single sign-on, its passwords are turned off. This happens once per set-up: if an owner turns passwords back on, they stay on; a new issuer, or removing single sign-on and setting it up again, is a new set-up. Saving the settings alone never turns them off, so a mistyped client, secret or domain cannot lock everyone out. It is audited as a `settings.update` by `system`, and the owners are told by e-mail. Organizations that used single sign-on before 1.0.44 start with passwords off. This default was approved for the product; an owner can change it.
 - **Turned off or on by an owner.** Off needs single sign-on enabled (`409 sso_required`) and an enabled owner who has signed in with it since its issuer, client, secret or e-mail domains last changed (`409 sso_owner_required`; `ownerLinked` in `GET /v1/admin/sso` says whether one has). Turning them on again lists the people who still have a password from before: their passwords are cleared unless the owner ticks **Keep their passwords** (`keepPasswords: true`), because a password unused since single sign-on took over may be old or known to others. Second factors stay.
@@ -125,9 +127,9 @@ Each organization has its own switch: **Allow passwords in this organization** (
 ## When someone is locked out
 
 - **A person forgot their password**: **Forgot password?**, or an admin sends a new link (an owner, for an owner or admin).
-- **A person lost their second factor**: a recovery code, or **Reset second factor** by an admin (an owner, for an owner or admin).
+- **A person lost their authenticator app or passkey**: a recovery code, or **Reset verification** by an admin (an owner, for an owner or admin).
 - **Attempts are held**: wait, or **Unlock**.
-- **Nobody can sign in to the console** (the only owner lost their factor, or single sign-on stopped working while passwords are off): an admin API key still works and acts as owner. On the server, the [`console-access` command](operations.md#console-access) lists the people of an organization, prints a set-password link, resets a second factor, unlocks an e-mail or turns passwords back on. With a platform token, the operator can also issue a recovery admin key ([tenants](operations.md#tenants)).
+- **Nobody can sign in to the console** (the only owner lost their factor, or single sign-on stopped working while passwords are off): an admin API key still works and acts as owner (on the sign-in page, **Other ways to sign in** → **Admin key**). On the server, the [`console-access` command](operations.md#console-access) lists the people of an organization, prints a set-password link, resets a second factor, unlocks an e-mail or turns passwords back on. With a platform token, the operator can also issue a recovery admin key ([tenants](operations.md#tenants)).
 
 ## How sign-in works
 

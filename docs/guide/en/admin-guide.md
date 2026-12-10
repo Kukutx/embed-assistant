@@ -25,7 +25,7 @@ What is on the page, from top to bottom:
    - **Questions without an answer**: questions that found nothing in your knowledge, or for which the assistant searched your knowledge again and could cite none of it (it said it does not know). A greeting or a thank-you counts only when the search finds nothing for it;
    - **Helpful ratings**: the share of positive ratings.
 3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
-4. **Needs attention**: visitors waiting for a person, questions without an answer, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.
+4. **Needs attention**: visitors waiting for a person, questions without an answer, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, AI models near or past their end date, paused widgets, and widgets with readiness items to complete. Each line links to the page where you fix it.
 5. **Health and forecast**: see below.
 6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
 
@@ -139,7 +139,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 
 **What not to do.**
 
-- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
+- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, **Pause** its widgets instead (see [Pause the chat](#pause-the-chat)): the code stays on the site.
 - Restore an old version without comparing it first: it is published like a save, with no draft.
 
 ## Widgets
@@ -499,40 +499,40 @@ The **Viewer** role (statistics only) sees the figures, the topics and the tools
 
 ## Team and sign-in
 
-**What it is for.** Personal console accounts, their roles, how they sign in and their second factor. Only **Owner** and **Admin** see this page.
+**What it is for.** Personal console accounts, their roles, how they sign in and their two-step verification. Only **Owner** and **Admin** see this page.
 
-People sign in in one of two ways: with **single sign-on** through your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak), or with **a password of the console's own**. Owners and admins who use a password also need a **second factor**: an authenticator app on their phone, or a passkey (fingerprint, face or PIN on their device, or a security key). Every organization allows passwords until single sign-on is set up. Admin keys keep working in every case.
+People sign in in one of two ways: with **single sign-on** through your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak), or with **a password of the console's own**. Owners and admins who use a password also need **two-step verification**: an authenticator app on their phone, or a passkey (fingerprint, face or PIN on their device, or a security key). Every organization allows passwords until an Owner first signs in with single sign-on (see [Passwords](#passwords)). Admin keys keep working in every case.
 
 ### Invite someone
 
 1. Under **Invite**: **E-mail**, **Name**, **Role** → **Invite**.
 2. Where passwords are allowed, the console then sends the person a set-password link by e-mail. If the server cannot send e-mail, a window shows the link once: **Copy** it and give it to the person yourself, privately. An invitation link lasts 72 hours and works once.
-3. The person opens the link and chooses a password (15 to 128 characters: a sentence they remember works well). An **Owner** or **Admin** then sets up a second factor straight away (**Authenticator app** or **Passkey**) and saves the ten **Recovery codes** shown once (copy, download or print).
+3. The person opens the link and chooses a password (15 to 128 characters: a sentence they remember works well). An **Owner** or **Admin** then sets up two-step verification straight away (**Set up two-step verification**: **Authenticator app** or **Passkey**) and saves the ten **Recovery codes** shown once (copy, download or print).
 4. With single sign-on, the person chooses **Sign in with single sign-on** with the same e-mail.
 
-They show as "invited" until their first sign-in, then "active". The **Sign-in** column says how each person signs in, **Second factor** which one they have (or by when they must set one up).
+They show as "invited" until their first sign-in, then "active". The **Sign-in** column says how each person signs in, **Two-step verification** which one they have (or by when they must set it up).
 
 Only an **Owner** sends the link to an Owner or Admin: when an Admin invites one, the console says that an Owner sends it.
 
 ### Manage people
 
-1. To change a role, pick it in the person's row: it applies at once and ends their open sessions. Someone promoted to Owner or Admin without a second factor may postpone it for 7 days (**Later**), then must set it up. If their password came from an Admin's link, it is cleared with their second factor: send them a new link.
+1. To change a role, pick it in the person's row: it applies at once and ends their open sessions. Someone promoted to Owner or Admin without two-step verification may postpone it for 7 days (**Later (required from …)**), then must set it up. If their password came from an Admin's link, it is cleared with their two-step verification: send them a new link.
 2. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
-3. **Send set-password link** (or **Copy link** without e-mail): a new password for someone who cannot use **Forgot password?**, or a new invitation. A link for someone who already has a password lasts 30 minutes. A new link ends the older ones.
-4. **Reset second factor**: for someone who lost their phone or passkey and has no recovery code left. Their authenticator app, passkeys and recovery codes are removed and they are signed out; an Owner or Admin sets up a new one at the next sign-in. The person gets an e-mail.
+3. **Send set-password link** (when the server cannot send e-mail: **Copy link** for someone without a password yet, **New password** for someone who has one): a new password for someone who cannot use **Forgot password?**, or a new invitation. A link for someone who already has a password lasts 30 minutes. A new link ends the older ones.
+4. **Reset verification**: for someone who lost their phone or passkey and has no recovery code left. It asks first; their authenticator app, passkeys and recovery codes are removed and they are signed out; an Owner or Admin sets up two-step verification again at the next sign-in. The person gets an e-mail.
 5. **Unlock** appears when the row shows **sign-in held** (many wrong passwords or codes). It lets the person's attempts through again at once; otherwise the hold ends by itself after 15 minutes (longer after repeated wrong codes).
 
-For an Owner or Admin, only an **Owner** sends a set-password link or resets the second factor.
+For an Owner or Admin, only an **Owner** sends a set-password link or resets their two-step verification.
 
 ### My account
 
-Everyone who signs in with a password finds **My account** in the account menu: **Change password**, set up or replace the **Authenticator app**, **Add a passkey**, **Make new recovery codes**, and **Sessions** with **Sign out other sessions**. Owners and Admins cannot remove their last second factor.
+Everyone who signs in with a password finds **My account** in the account menu: **Change password**, set up or replace the **Authenticator app**, **Add a passkey**, **Make new recovery codes**, and **Sessions** with **Sign out other sessions**. Owners and Admins cannot turn off two-step verification (remove their last authenticator app or passkey).
 
 ### Set up single sign-on (with your IT)
 
 An **Owner** does this (also changing the provider or removing it).
 
-1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**). Ask them to require multi-factor authentication for it: the console asks for no second factor after single sign-on.
+1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**). Ask them to require multi-factor authentication for it: the console does not ask for two-step verification after single sign-on.
 2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
 3. **Allowed e-mail domains**: your organization's domains.
 4. **Create accounts on first sign-in**: **Off: invited people only** is the safest choice.
@@ -543,16 +543,17 @@ An **Owner** does this (also changing the provider or removing it).
 
 The **Passwords** card shows whether **Allow passwords in this organization** is ticked. Only an **Owner** changes it.
 
-- **To allow passwords again**, tick it. The card lists the people who still have a password from before: tick **Keep their passwords** to let them use it, otherwise they need a new set-password link. Their second factors stay.
+- **To allow passwords again**, tick it. The card lists the people who still have a password from before: tick **Keep their passwords** to let them use it, otherwise they need a new set-password link. Their two-step verification stays.
 - **To turn passwords off**, single sign-on must be enabled and an Owner must have signed in with it since it was last changed; the card says so when that is missing. People signed in with a password are signed out, and open set-password links stop working.
 - **While passwords are off**, single sign-on cannot be switched off, removed or moved to another provider, its e-mail domains must still include an Owner who signs in with it, and the last such Owner cannot be demoted, disabled or removed. Turn passwords on first. After changing the client secret, try it in a private window before you sign out.
 
 ### If someone cannot sign in
 
 - **Forgot their password**: **Forgot password?** on the sign-in page (shown when the server can send e-mail), or send them a set-password link.
-- **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset second factor**.
+- **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset verification**.
 - **"E-mail or password is wrong, or there were too many attempts"**: check the e-mail, wait a few minutes, or **Unlock**.
-- **Nobody can get in** (the only Owner lost their second factor, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
+- **"Your access has been deactivated: ask an owner or administrator."** (from version 1.0.46): the person was disabled. Only someone who enters the right password reads this; anyone else gets the message above. **Enable** them if they should get back in.
+- **Nobody can get in** (the only Owner lost their phone and recovery codes, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
 
 The address of a webhook, action, MCP server, AI model server, or API or feed source may hold a key (a Slack or Teams webhook address is one). People who cannot change it (Editors, Analysts, Agents and Viewers) see only its site, such as `https://hooks.example.com`. Website, page and sitemap sources show their whole address to everyone, since their pages are cited to visitors.
 
@@ -593,6 +594,8 @@ Who supplies and runs this installation, for the documents a data-protection off
 ### API keys
 
 Keys for technical integrations. Under **Scope** choose **Knowledge for AI tools (MCP)**, offered first (lets other AI tools read your knowledge; **Knowledge the key may read** limits what they read), or **Full admin access** (the whole admin interface). **Create key** shows the key only once. **Rename** changes only the name (shown at the bottom of the menu while someone is signed in with that key); the key keeps working. **Revoke** stops it at once; the key you are signed in with cannot be revoked (sign in another way first). Only an **Owner** can create, rename or revoke a key with **Full admin access**; an **Admin** reads "Only an Owner can change this key." next to it. Create keys only when technical support asks, and revoke the ones nobody uses (see **Last used**).
+
+Keys made before version 1.0.45 start with `ea_admin_` or `ea_mcp_` instead of `ga_admin_` or `ga_mcp_`: they still work, but may stop from version 1.0.48. Create a new key, switch the integration to it, then **Revoke** the old one.
 
 ### Erase a visitor's data
 
