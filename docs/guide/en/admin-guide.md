@@ -139,7 +139,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 
 **What not to do.**
 
-- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
+- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, **Pause** its widgets instead (see [Pause the chat](#pause-the-chat)): the code stays on the site.
 - Restore an old version without comparing it first: it is published like a save, with no draft.
 
 ## Widgets

@@ -125,3 +125,5 @@ Sul registro: molte amministrazioni e aziende usano il «Lei» con il pubblico; 
 **Il visitatore ha inviato un file.** Lo vedi nella conversazione: fai clic per aprire un'immagine o scaricare un file. Trattalo come riservato.
 
 **Posso vedere le conversazioni precedenti dello stesso visitatore?** Sì, in **Conversazioni**, se il tuo ruolo lo consente, cercando l'identificativo che compare nella richiesta.
+
+**La chat è sospesa.** Se un amministratore sospende il widget, le conversazioni che stai già seguendo continuano in **Richieste all'operatore**, e puoi ancora prendere in carico una richiesta in attesa: il visitatore vede allora le tue risposte invece del messaggio di sospensione. **Bozza con l'IA** continua a funzionare.

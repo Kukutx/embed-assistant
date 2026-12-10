@@ -139,7 +139,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 **Che cosa non fare.**
 
-- **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
+- **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per fermare la chat per un periodo, usa piuttosto **Sospendi** sui suoi widget (vedi [Sospendere la chat](#sospendere-la-chat)): il codice resta nel sito.
 - Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata come un salvataggio, senza bozza.
 
 ## Widget

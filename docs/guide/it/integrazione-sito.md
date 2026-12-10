@@ -208,4 +208,6 @@ Le conversazioni salvate nei browser dei visitatori passano da sole ai nomi nuov
 
 ## Rimozione
 
-Elimina il tag `script` (o la chiamata `ga_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.
+Per fermare la chat per un periodo senza toccare il sito (un incidente, una fonte che dà risposte sbagliate), l'amministratore della console può sospendere il widget (**Widget → Sospendi**). Con **Nascondi la chat** il pulsante non compare più nelle pagine caricate da quel momento, entro un minuto (chi aspetta ancora la risposta di una persona lo conserva), e la console del browser (F12) non mostra errori: se il pulsante manca e in F12 non c'è nulla, chiedi se il widget è sospeso. Un vostro pulsante che chiama `MAiA.open()` apre la chat sul messaggio di sospensione. Con **Mostra un avviso** la chat dice «L'assistente è sospeso per il momento. Riprova più tardi.» Lascia il codice nel sito: **Riprendi** riporta la chat entro un minuto ([Sospendere la chat](guida-amministratori.md#sospendere-la-chat)).
+
+Per toglierla del tutto, elimina il tag `script` (o la chiamata `ga_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.

@@ -127,6 +127,8 @@ MAiA.registerTool({
 
 `MAiA.on("error", ({ code, message, requestId }) => …)` reports failures; `requestId` matches the server logs.
 
+While an administrator pauses the widget, `MAiA.open()` and `MAiA.ask()` open the chat on its paused screen (no question is sent), and `MAiA.search()` rejects with an error whose `code` is `widget_paused` ([pausing a widget](docs/api.md#pausing-a-widget)).
+
 Single-page apps (React, Vue, Svelte, Angular…) can set `window.MAiAConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
 `MAiAConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else the language of the widget's texts, else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.

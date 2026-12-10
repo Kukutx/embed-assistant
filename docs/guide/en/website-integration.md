@@ -208,4 +208,6 @@ Conversations kept in visitors' browsers carry over by themselves. The address `
 
 ## Removing it
 
-Delete the script tag (or the `ga_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.
+To stop the chat for a while without touching the site (an incident, a source giving wrong answers), the console administrator can **Pause** the widget (**Widgets → Pause**). With **Hide the chat** the button no longer appears on pages loaded from then on, within a minute (a visitor still waiting for a person's reply keeps it), and the browser console (F12) shows no error: when the button is missing and F12 is clean, ask whether the widget is paused. A button of your own that calls `MAiA.open()` opens the chat on the paused message. With **Show a notice instead** the chat says "The assistant is paused for now. Please try again later." Leave the code on the site: **Resume** brings the chat back within a minute ([pause the chat](admin-guide.md#pause-the-chat)).
+
+To remove it for good, delete the script tag (or the `ga_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.

@@ -127,6 +127,8 @@ MAiA.registerTool({
 
 `MAiA.on("error", ({ code, message, requestId }) => …)` segnala gli errori; `requestId` corrisponde a quello registrato nei log del server.
 
+Mentre un amministratore tiene sospeso il widget, `MAiA.open()` e `MAiA.ask()` aprono la chat sulla schermata di sospensione (nessuna domanda viene inviata) e `MAiA.search()` fallisce con un errore il cui `code` è `widget_paused` ([sospendere un widget](docs/api.md#pausing-a-widget)).
+
 Le single-page application (React, Vue, Svelte, Angular…) possono impostare `window.MAiAConfig = { widgetId: "wgt_…" }` e inserire lo script una sola volta. Vedi [examples/](examples/).
 
 `MAiAConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dalla lingua dei testi del widget, altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.

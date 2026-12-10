@@ -123,3 +123,5 @@ If the visitor closed the page, they may see your reply the next time they open 
 **The visitor sent a file.** You see it in the conversation: click to open an image, or to download a file. Treat it as confidential.
 
 **Can I see older conversations of the same visitor?** In **Conversations**, if your role allows it, with the visitor id shown in the Inbox.
+
+**The chat is paused.** If an administrator pauses the widget, the conversations you already handle go on in the **Inbox**, and you can still take over a waiting one: the visitor then sees your replies instead of the paused message. **Draft with AI** keeps working.
