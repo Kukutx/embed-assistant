@@ -50,6 +50,7 @@ import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } fr
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
 import { usageCsv, usageExport } from "../../insights/usageExport.js";
+import { unansweredRun } from "../../insights/unanswered.js";
 import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
@@ -632,7 +633,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           SELECT
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS conversations,
             (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS questions,
-            (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND source_count = 0 AND guardrail IS NULL) AS unanswered,
+            (SELECT count(*) FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${unansweredRun(sql)}) AS unanswered,
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at >= ${from}) AS handoffs,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'up') AS up,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down') AS down`,
@@ -643,7 +644,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         !quotes ? none : () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(m.content) AS question, count(*) AS count, max(m.created_at) AS last
           FROM runs r JOIN messages m ON m.id = r.user_message_id
-          WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL
+          WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${unansweredRun(sql)}
           GROUP BY ${norm} ORDER BY count(*) DESC, max(m.created_at) DESC LIMIT 20`,
         !quotes ? none : () => sql<{ conversation_id: string; id: string; answer: string; comment: string | null; created_at: Date; question: string | null }[]>`
           SELECT a.conversation_id, a.id, a.content AS answer, a.feedback_comment AS comment, a.created_at,
@@ -664,7 +665,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           WITH c AS (
             SELECT cv.handoff_at IS NOT NULL AS handed,
               EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
-              coalesce((SELECT r.source_count = 0 AND r.guardrail IS NULL FROM runs r
+              coalesce((SELECT ${unansweredRun(sql)} FROM runs r
                         WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
             FROM conversations cv
             WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from}

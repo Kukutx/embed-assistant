@@ -41,6 +41,7 @@ import { answerLanguage, localizedDefault, messages, ownVersion, statedLanguage,
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
+import { unansweredAnswer } from "../insights/unanswered.js";
 
 export interface RunSubject {
   id: string;
@@ -817,6 +818,16 @@ export class RunExecutor {
       // nothing (stored with the run's completion below, so a run that does not complete is not counted).
       const noFit = !!mode && !citations.length && sources.length > 0;
       if (noFit) sources.length = 0;
+      // Whether Insights counts it as a question without an answer (stored with the run's completion below).
+      const unanswered = unansweredAnswer({
+        passages: sources.length,
+        cited: citations.length,
+        guardrail: !!guardrail,
+        refused,
+        grounded: a.grounded_only,
+        searched: toolLog.some((x) => x.name === SEARCH_TOOL),
+        otherMaterial: toolLog.some((x) => x.name !== SEARCH_TOOL && x.name !== HANDOFF_TOOL) || !!files?.length || attached.length > 0 || !!memory?.length,
+      });
       const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
@@ -847,7 +858,7 @@ export class RunExecutor {
       const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
           input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
-          timings = ${sql.json(timings as never)}${noFit ? sql`, source_count = 0` : sql``}
+          timings = ${sql.json(timings as never)}, unanswered = ${unanswered}${noFit ? sql`, source_count = 0` : sql``}
         WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       usageCounted = true;

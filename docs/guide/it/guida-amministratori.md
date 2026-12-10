@@ -20,9 +20,9 @@ Dall'alto verso il basso trovi:
 1. **Primi passi** (solo finché la configurazione non è completa): cinque passaggi contrassegnati «da fare» o «completato» e il pulsante **Configurazione rapida**, finché un assistente non ha un widget autorizzato sul tuo sito.
 2. **Cinque indicatori principali**, ognuno con il collegamento al dettaglio:
    - **Conversazioni**, con il numero di domande;
-   - **Risolte dall'assistente**: la quota di conversazioni con almeno una risposta che l'assistente ha gestito da solo (nessuna richiesta di un operatore, nessuna risposta valutata non utile, l'ultima domanda ha trovato contenuti);
+   - **Risolte dall'assistente**: la quota di conversazioni con almeno una risposta che l'assistente ha gestito da solo (nessuna richiesta di un operatore, nessuna risposta valutata non utile, l'ultima domanda ha avuto risposta);
    - **Passate a un operatore**;
-   - **Domande senza risposta**: domande per cui non sono stati trovati contenuti;
+   - **Domande senza risposta**: domande per cui non sono stati trovati contenuti, o per cui l'assistente ha cercato di nuovo nei contenuti senza poterne citare nessuno (ha risposto di non saperlo). Una risposta non conta solo perché non cita nulla: anche un saluto o un ringraziamento non cita nulla;
    - **Valutazioni positive**: la quota di valutazioni favorevoli.
 3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
 4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, widget sospesi. Ogni riga porta alla pagina in cui intervenire.
@@ -485,7 +485,7 @@ Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assis
 
 - **Valori**: **Conversazioni**, **Risolte dall'assistente**, **Domande**, **Risposte basate sulle fonti**, **Passate a un operatore**, **Soddisfazione**, **Valutazioni**.
 - **Argomenti**: premi **Analizza gli ultimi … giorni** per raggruppare le domande per esigenza. In cima ci sono i gruppi che vanno peggio, con la quota di problemi e un **Articolo suggerito** da scrivere o aggiornare, con una traccia. L'analisi avviene in background e invia le domande al modello di IA.
-- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova. Una domanda copiata da un visitatore resta segnata come *Parole di un visitatore* finché non ne riscrivi la prima riga, e fino ad allora non viene proposta come domanda suggerita.
+- **Lacune nei contenuti**: le domande senza risposta, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova. Una domanda copiata da un visitatore resta segnata come *Parole di un visitatore* finché non ne riscrivi la prima riga, e fino ad allora non viene proposta come domanda suggerita.
 - **Ricerche senza risultati**: ricerche fatte in un campo di ricerca collegato all'assistente che non hanno trovato nulla.
 - **Risposte valutate non utili**, con il commento del visitatore, e **Correggi questa risposta**.
 - **Domande più frequenti**: **Aggiungi alle domande suggerite** ne inserisce una tra le domande suggerite di un assistente, nella lingua che scegli, con i dati personali mascherati. Riformulala come la chiederebbe la redazione: finché non lo fai, resta segnata come parole di un visitatore.

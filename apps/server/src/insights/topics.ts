@@ -15,6 +15,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { mostPrivate, PRIVACY_CLASSES, type PrivacyClass } from "../models/location.js";
 import { forModel } from "../runs/visitorText.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
+import { unansweredRun } from "./unanswered.js";
 
 /** Distinct questions the model groups (the most frequent); the rest count only in totals. */
 export const MAX_MODEL_QUESTIONS = 300;
@@ -110,7 +111,7 @@ const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegistry): Promise<{ questions: QuestionStat[]; aliases: string[] }> {
   const rows = await sql<{ question: string; conversation_id: string; unanswered: boolean; downvoted: boolean; handoff: boolean; model_alias: string | null; run_alias: string | null; redact_pii: boolean | null }[]>`
     SELECT q.content AS question, r.conversation_id, a2.model_alias, r.model_alias AS run_alias, a2.redact_pii,
-      (r.source_count = 0) AS unanswered,
+      ${unansweredRun(sql)} AS unanswered,
       coalesce(a.feedback = 'down', false) AS downvoted,
       (cv.handoff_at IS NOT NULL AND r.id = (
         SELECT r2.id FROM runs r2 WHERE r2.conversation_id = cv.id AND r2.created_at <= cv.handoff_at
@@ -344,7 +345,7 @@ async function summaryOf(sql: Sql, r: ReportRow): Promise<NonNullable<TopicRepor
       SELECT cv.id, cv.handoff_at,
         EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
         EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
-        coalesce((SELECT r.source_count = 0 AND r.guardrail IS NULL FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'
+        coalesce((SELECT ${unansweredRun(sql)} FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'
                   ORDER BY r.created_at DESC LIMIT 1), false) AS gap
       FROM conversations cv
       WHERE cv.tenant_id = ${r.tenant_id} AND cv.created_at >= ${r.period_from} AND cv.created_at < ${r.period_to} ${scope})
