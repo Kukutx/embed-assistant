@@ -45,6 +45,31 @@ test("an admin key sees the tools waiting, and cannot approve them", async ({ pa
   }
 });
 
+test("the overview says which server has tools waiting, and its link opens them", async ({ page, request }) => {
+  const desk = await helpDesk(request);
+  try {
+    await signInAs(page, "admin");
+    await openPage(page, "overview");
+    const item = page.locator(".attention li").filter({ hasText: "Help desk" });
+    await expect(item.locator(".badge")).toHaveText("2");
+    await expect(item.getByText("The assistant does not use them until an Owner or Admin approves them.")).toBeVisible();
+    await item.getByRole("link", { name: "tools to approve on the MCP server Help desk" }).click();
+    const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/#\/mcp$/);
+    for (const name of ["lookup", "status"]) {
+      await dialog.getByRole("button", { name: `Approve ${name}` }).click();
+      await expect(dialog.getByRole("status")).toHaveText(`Approved: ${name}.`);
+    }
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await openPage(page, "overview");
+    await expect(page.locator(".card", { hasText: "Needs attention" })).toBeVisible();
+    await expect(item).toHaveCount(0);
+  } finally {
+    await desk.remove();
+  }
+});
+
 test("a role that cannot approve is told why", async ({ page, request }) => {
   const desk = await helpDesk(request);
   try {

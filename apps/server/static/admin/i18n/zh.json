@@ -2202,5 +2202,7 @@
 "The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.": "上次同步在达到页数上限（{0}）时停止，还发现了更多页面：未删除其他内容。",
 "The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.": "上次同步在达到页数上限（{0}）时停止，列表中还有更多页面：未删除其他内容。",
 "1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "已删除 1 个已不存在（或现在需要登录）的页面。",
-"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。"
+"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。",
+"tools to approve on the MCP server {0}": "个工具待批准：MCP 服务器 {0}",
+"The assistant does not use them until an Owner or Admin approves them.": "在所有者或管理员批准之前，助手不会使用它们。"
 }
