@@ -183,11 +183,14 @@ describe("page reader", () => {
     // A recipient that is not an address (here carrying Markdown or a heading) means no link: its text only.
     expect(read(`<a href="mailto:a@comune.example.it,x) **grassetto** [Paga qui](https://evil.example">Scrivici</a>`)).toBe("Contatti: Scrivici.");
     expect(read(`<a href="mailto:a@comune.example.it,%0A%0A%23%20Falso%20titolo%0A%0Atesto">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    expect(read(`<a href="mailto:a@comune.example.it,b@x.example)[Paga qui](https://evil.example">Scrivici</a>`)).toBe("Contatti: Scrivici.");
     // The subject and body are left out.
     expect(read(`<a href="mailto:a@comune.example.it?subject=x)&amp;body=y](javascript:z)">Scrivici</a>`)).toBe("Contatti: [Scrivici](mailto:a@comune.example.it).");
     // Web addresses: brackets, backticks, bars and spaces percent-encoded; a user name or password, no link.
     expect(read(`<a href="https://x.example/a]b[c?q=\`d\`|e">Testo</a>`)).toBe("Contatti: [Testo](https://x.example/a%5Db%5Bc?q=%60d%60%7Ce).");
     expect(read(`<a href="https://utente:segreto@x.example/">Testo</a>`)).toBe("Contatti: Testo.");
+    // The host is written as it is: an IPv6 address keeps its brackets.
+    expect(read(`<a href="https://[2001:db8::1]/a b">Testo</a>`)).toBe("Contatti: [Testo](https://[2001:db8::1]/a%20b).");
     // An address longer than 2,000 characters (tracking or session data): text only.
     expect(read(`<a href="https://x.example/p?${"x".repeat(2000)}">Prenota</a>`)).toBe("Contatti: Prenota.");
     // A link inside a link is part of its text, not a link of its own.

@@ -115,4 +115,11 @@ describe("answers that only quote passages", () => {
     expect(text).not.toContain("Prenota");
     expect(text).toMatch(/ x x …$/);
   });
+
+  it("ends at a sentence when there is one, even before a link whose text would fit", async () => {
+    // The sentence ends at 260, past half the limit; the link starts at 361 and the limit falls in its address.
+    const text = await quote(`${filler(30)}. ${"x ".repeat(50)}${link} ${filler(30)}`);
+    expect(text).toMatch(/parola29\. …$/);
+    expect(text).not.toContain("Prenota");
+  });
 });
