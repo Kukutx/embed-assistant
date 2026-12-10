@@ -72,6 +72,13 @@ describe("protocol", () => {
     expect(AssistantInput.parse({ name: "A" }).handoff.agentName).toBeUndefined();
   });
 
+  it("refuses a blank handoff message and trims the one it takes (1.0.46)", () => {
+    const handoff = (message: string) => AssistantPatch.safeParse({ handoff: { enabled: true, message, url: null, label: null } });
+    for (const blank of ["", "   ", " \n\t "]) expect(handoff(blank).success, JSON.stringify(blank)).toBe(false);
+    const ok = handoff("  Una persona le risponderà qui.\nOrari: 9-13.  ");
+    expect(ok.success && ok.data.handoff?.message).toBe("Una persona le risponderà qui.\nOrari: 9-13.");
+  });
+
   it("reads a text per language by the language of a locale, from own keys only", () => {
     const texts = { pt: "Li", en: " Read ", zh: " ", "de-AT": "Gelesen" };
     for (const locale of ["pt", "pt-BR", "PT_br", " pt "]) expect(textInLanguage(texts, locale), locale).toBe("Li");

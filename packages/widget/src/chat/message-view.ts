@@ -14,7 +14,7 @@ import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
 import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
-import type { ViewMessage } from "./model.js";
+import { handoffParts, type Handoff, type ViewMessage } from "./model.js";
 
 export interface MessageDeps {
   env: Env;
@@ -68,12 +68,15 @@ export class MessageView {
     }
   }
 
-  /** A message added at the end; drawn while the conversation is on screen. */
+  /** A message added at the end; drawn while the conversation is on screen (paused: above what stands in the input's place). */
   add(vm: ViewMessage) {
-    if (this.d.nav.view !== "chat") return;
+    const under = this.d.nav.view === "paused" ? this.body.querySelector(":scope > .ga-paused-under") : null;
+    if (this.d.nav.view !== "chat" && !under) return;
     this.body.querySelector(".ga-welcome")?.remove();
-    this.body.appendChild(this.messageEl(vm));
-    this.scrollToEnd();
+    const el = this.body.insertBefore(this.messageEl(vm), under);
+    // Paused: from the message on, as the paused view shows what replaces the input (the browser stops at the end).
+    if (under) this.body.scrollTop = el.getBoundingClientRect().top - this.body.getBoundingClientRect().top + this.body.scrollTop - 12;
+    else this.scrollToEnd();
   }
 
   remove(vm: ViewMessage) {
@@ -150,11 +153,12 @@ const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ga-sr", 
 
 /**
  * The line under a message, the same in every preset: the visitor's time ("You · 11:39" when the theme shows names),
- * "● Marco · 11:39" for a person on the team, "Name · AI · 11:39" for the assistant.
+ * "● Marco · 11:39" for a person on the team, "Name · AI · 11:39" for the assistant; "You · Not sent" for a question not sent.
  */
 function metaLine(env: Env, vm: ViewMessage): HTMLElement {
   const time = clock(env.lang, vm.createdAt);
   const named = vm.role !== "user" || env.vars!.meta === "name-time";
+  const when = vm.unsent ? h("span", { text: env.t.notSent }) : time && h("time", { datetime: vm.createdAt, text: time });
   return h(
     "div",
     { class: "ga-meta" },
@@ -162,8 +166,8 @@ function metaLine(env: Env, vm: ViewMessage): HTMLElement {
     named && h("b", { text: speaker(env, vm), "aria-hidden": "true" }),
     // The assistant, not a person: the fixed AI tag (EU AI Act, art. 50).
     vm.role === "assistant" && !vm.author && aiTag(env),
-    named && time && h("span", { "aria-hidden": "true", text: "·" }),
-    time && h("time", { datetime: vm.createdAt, text: time }),
+    named && when && h("span", { "aria-hidden": "true", text: "·" }),
+    when,
   );
 }
 
@@ -218,8 +222,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     content.appendChild(h("div", { class: "ga-status" }, h("span", { class: "ga-dots", html: DOTS }), h("span", { text: vm.phase ? phase[vm.phase] : t.thinking })));
   }
   if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
-  // A failed answer with no text shows only the error (no empty box).
-  if (vm.content || streaming) wrap.appendChild(content);
+  // Never an empty box: a failed answer with no text shows only the error, a step under way (an approval card) only itself.
+  if (content.firstChild) wrap.appendChild(content);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
@@ -227,18 +231,20 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Only under passages: the "nothing found" answer of the same mode quotes none.
   if (done && vm.quotes && vm.citations.length) note(t.quotesOnly);
   if (stopped) note(t.stopped);
-  // Stopped by a pause: what the paused screen says, and where to get help meanwhile.
-  if (stopped && vm.paused) wrap.appendChild(pausedScreen(env, true));
+  // Stopped by a pause: what the paused screen says, and where to get help meanwhile (once the input is gone, under
+  // the conversation instead: see the paused view in app.ts).
+  if (stopped && vm.paused && d.nav.view !== "paused") wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
     const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
-    if (vm.retryText) {
+    // Nothing to ask while paused: no Retry (the paused text, notice and links stand in the input's place).
+    if (vm.retryText && d.nav.view !== "paused") {
       const retry = h("button", { class: "ga-link-btn", type: "button", text: t.retry });
       retry.addEventListener("click", () => chat.retry(vm));
       err.appendChild(retry);
     }
     wrap.appendChild(err);
-    // The start-screen links, as another way to find the answer.
-    const alt = last ? d.links() : null;
+    // The start-screen links, as another way to find the answer (while paused, the paused view's own links do that).
+    const alt = last && d.nav.view !== "paused" ? d.links() : null;
     if (alt) wrap.appendChild(h("div", { class: "ga-error-alt" }, h("p", { class: "ga-section-title", text: t.errorAlternatives }), alt));
   }
 
@@ -249,7 +255,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const repeats = !!said && text.includes(said);
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
   if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
-  if (done && vm.suggestions.length && !chat.answering && last) {
+  if (done && vm.suggestions.length && !chat.answering && last && d.nav.view !== "paused") {
     const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
       const b = h("button", { class: "ga-followup", type: "button", text: q });
@@ -293,9 +299,17 @@ function sources(d: MessageDeps, vm: ViewMessage, shown: Map<number, number>): H
 /** Letters and digits only, lower case: the same words with other spacing or punctuation compare equal. */
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
-/** The handoff message and link; `linkOnly` when the answer already says the message. */
-function handoffBox(t: Strings, ho: { message: string; url: string | null }, linkOnly?: boolean): HTMLElement {
-  const box = h("div", { class: "ga-handoff", role: "status" }, !linkOnly && h("span", { text: ho.message }));
+/**
+ * The handoff message and link; `linkOnly` when the answer already says the message. A line before a text in another
+ * language than the visitor's is drawn apart, small; each part in its language, so it is read out and drawn as such.
+ */
+function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
+  const parts = linkOnly ? [] : handoffParts(ho);
+  const box = h(
+    "div",
+    { class: "ga-handoff", role: "status" },
+    ...parts.map((p, i) => h("span", { class: i < parts.length - 1 ? "ga-handoff-lead" : undefined, lang: p.lang, text: p.text })),
+  );
   const href = ho.url ? webUrl(ho.url) : null;
   if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
   return box;

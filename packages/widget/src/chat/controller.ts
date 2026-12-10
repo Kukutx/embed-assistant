@@ -9,7 +9,7 @@ import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, quotesOnly, writtenBy, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type Part, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -33,8 +33,8 @@ export interface ChatView {
   restore(text: string): void;
   /** A message the person on the team did not get: back in the input box. */
   putBack(text: string): void;
-  /** Read out by screen readers. */
-  announce(text: string): void;
+  /** Read out by screen readers; parts each in their language. */
+  announce(text: string | Part[]): void;
   /** An error above the composer. */
   banner(text: string): void;
   /** The handoff button and the header subtitle. */
@@ -46,10 +46,17 @@ export interface ChatView {
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
   /**
-   * The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person;
-   * `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
+   * The widget is paused (the server refused the question): the paused view, or a banner while a person handles the
+   * conversation; `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
    */
   paused(keep?: boolean): void;
+  /**
+   * The settings read again from the server now (else as last known), the view following them: null when the widget is
+   * not paused, else what the paused view says ("" when it is not on screen, or its text has the focus).
+   */
+  readPaused(): Promise<string | null>;
+  /** The paused view is on screen: nothing can be asked. */
+  pausedOnScreen(): boolean;
   /** The server took a question: a pause the widget assumed from a refusal or a stopped answer is over. */
   taken(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
@@ -67,6 +74,8 @@ export interface ChatView {
    * `off`: files cannot be attached in this chat at all.
    */
   filesBack(files: PendingFile[], text: string, off: boolean): void;
+  /** The pictures of a question removed unsent, freed unless `files` (sent now) or the tray still use them. */
+  free(m: ViewMessage, files: PendingFile[]): void;
 }
 
 export interface ChatDeps {
@@ -137,7 +146,7 @@ interface Note {
   /** The message it follows (null: the start). */
   a: string | null;
   t?: string;
-  h?: { message: string; url: string | null };
+  h?: Handoff;
   /** The handoff belongs to message `a` itself (an assistant's handoff). */
   m?: 1;
   /** The event it comes from: kept once, also when two tabs see it. */
@@ -451,7 +460,7 @@ export class ChatController {
 
   /** Asks a question (or, while a person handles the conversation, sends them a message). `retried`: the failed answer asked again. */
   async send(text: string, retried: ViewMessage | false = false, files: PendingFile[] = []): Promise<void> {
-    if (this.answering || this.sendWaiting) return;
+    if (this.answering || this.sendWaiting || this.d.view.pausedOnScreen()) return;
     const { client, ctx, env, view } = this.d;
     // A question asked while the conversation is still loading waits for it, so it shows after
     // the history it continues; anything loading after that is then out of date.
@@ -487,6 +496,13 @@ export class ChatController {
       return;
     }
     if (retried) this.remove(retried);
+    // A question not sent because of a pause gives way to this one (its text was put back in the box for it): its
+    // pictures are freed unless they go again now, or wait in the tray.
+    for (const m of this.messages)
+      if (m.unsent) {
+        this.remove(m);
+        view.free(m, files);
+      }
     if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",
@@ -495,7 +511,9 @@ export class ChatController {
         ? { images: files.map((p) => (p.image ? { url: p.url ?? undefined, name: p.name } : { blob: p.blob, name: p.name, file: true, size: p.blob.size })) }
         : undefined,
     );
-    if (!retried || this.messages.at(-1)?.content !== content) this.append(user);
+    // A failed answer asked again: its question is shown already.
+    const shown = retried && this.messages.at(-1)?.content === content ? this.messages.at(-1)! : user;
+    if (shown === user) this.append(user);
     const vm = localMessage("assistant", "", { status: "streaming", phase: "searching" });
     this.append(vm);
     // The previous answer is complete, but its run may still be sending the follow-up questions.
@@ -632,14 +650,14 @@ export class ChatController {
         (lost) => this.connection(vm, lost),
       );
       if (paused && !left()) {
-        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: as
-        // for a question refused when asked, the question (and its files) wait in the box, behind the paused screen.
+        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: the
+        // question stays (the server has it), without an answer; it (and its files) also wait in the box, behind the paused
+        // view, to be asked again once the widget runs again.
         if (vm.content || vm.tools.some((x) => x.state !== "stopped")) {
           vm.paused = true;
           view.paused(true);
           return;
         }
-        this.remove(user);
         this.remove(vm);
         back();
         view.paused();
@@ -665,9 +683,13 @@ export class ChatController {
         return;
       }
       if (err instanceof ApiError && err.code === "widget_paused") {
-        // Nothing was asked: the question (and its files) wait in the box, behind the paused screen.
-        this.remove(user);
+        // Nothing was asked: the question stays in view (also a failed one asked again, unless the server has it), marked
+        // as not sent; it (and its files) wait in the box, behind the paused view, to be sent once the widget runs again.
         this.remove(vm);
+        if (this.messages.includes(shown) && !shown.id) {
+          shown.unsent = true;
+          view.changed(shown);
+        }
         back();
         view.paused();
         return;
@@ -940,11 +962,11 @@ export class ChatController {
         break;
       case "handoff.requested": {
         const { human } = this;
-        vm.handoff = { message: e.data.message, url: e.data.url };
+        vm.handoff = handoffOf(e.data);
         if (vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         // Already asked before the reload: the loaded conversation says so (wait clock, following).
         if (replay) break;
-        emit("handoff", { conversationId: this.conversationId, trigger: "assistant", ...vm.handoff });
+        emit("handoff", { conversationId: this.conversationId, trigger: "assistant", message: e.data.message, url: e.data.url });
         human.asked();
         view.syncHandoff();
         if (this.conversationId) human.follow(this.conversationId);

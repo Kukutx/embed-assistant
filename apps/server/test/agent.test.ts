@@ -423,7 +423,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const conv = await newConv(token);
     const run = await ask(token, conv, "I want to talk to a human");
     const evs = await allEvents(run.run.id);
-    expect(evs.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: "Our team will email you.", url: "https://shop.example/contact" });
+    expect(evs.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: "Our team will email you.", url: "https://shop.example/contact", lang: "en" });
     expect(evs.some((e) => e.type === "message.suggestions")).toBe(false);
     const c = await json(req("GET", `/v1/conversations/${conv}`, { token }), 200);
     expect(c.handoffRequestedAt).toBeTruthy();

@@ -15,6 +15,7 @@ import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
+import type { Part } from "./chat/model.js";
 import { Composer } from "./composer.js";
 import { keptAck, PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
@@ -56,6 +57,8 @@ const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"
 const FULLSCREEN = "(max-width: 640px), (max-height: 500px)";
 /** Key of the history entry added while the full-screen chat is open (Back closes the chat). */
 const HISTORY_KEY = "mAiAChat";
+/** How long a notice waits for the settings read again (a hand-back's, see readPaused) before it uses the last ones. */
+const SETTINGS_WAIT_MS = 3000;
 /**
  * The folder this file was loaded from, as the loader loads it (the language files are in its `i18n/`); null when no
  * script element loaded it. Only a real script element: a page element named "currentScript" must not choose it.
@@ -289,7 +292,10 @@ class App {
   /** How the conversation reaches the panel. */
   private chatView(): ChatView {
     return {
-      added: (vm) => this.list.add(vm),
+      added: (vm) => {
+        this.list.add(vm);
+        this.syncPausedText();
+      },
       removed: (vm) => this.list.remove(vm),
       changed: (vm) => this.list.update(vm),
       showChat: () => this.renderChat(),
@@ -309,11 +315,20 @@ class App {
         this.composer.syncPlaceholder();
         this.syncHandoff();
         this.composer.syncAttach();
-        // A person joined while the paused screen was shown: their conversation goes on.
-        if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
+        // A person joined while the paused screen was shown: their conversation goes on; nobody handles it any more: the
+        // paused view, at once (as the settings last said; read again for the notice).
+        this.syncPaused();
       },
       signIn: () => this.showSignIn(),
       paused: (keep) => this.pausedByServer(keep),
+      // Unreadable now: as the settings last said. The view follows what they say.
+      readPaused: () =>
+        Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => {
+          this.syncPaused();
+          // The paused text with the focus (moved there from the input it replaced) is read as such: not again.
+          return this.raw?.paused ? (this.nav.view === "paused" && this.ctx.root.activeElement?.id !== "ga-paused-text" ? this.pausedText() : "") : null;
+        }),
+      pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {
         if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
       },
@@ -327,6 +342,7 @@ class App {
       },
       unread: () => this.addUnread(),
       filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
+      free: (m, files) => this.composer.free(m, files),
       cleared: (focus) => {
         this.syncHandoff();
         this.composer.filesOff = false;
@@ -397,9 +413,21 @@ class App {
     return ok;
   }
 
-  private ready(): Promise<void> {
-    this.configPromise ??= this.client
-      .config()
+  /** The settings, read once (and again when needed); `fresh`: read again now, from the server. */
+  private ready(fresh = false): Promise<void> {
+    // Read again now, beside the settings in use: those stay until it succeeds, so nothing waits on a slow read.
+    if (fresh) return this.settings(true);
+    this.configPromise ??= this.settings(false).catch((err) => {
+      this.configPromise = null;
+      throw err;
+    });
+    return this.configPromise;
+  }
+
+  /** Reads the settings and applies them. */
+  private settings(fresh: boolean): Promise<void> {
+    return this.client
+      .config(fresh)
       .then(async (cfg) => {
         this.raw = cfg;
         this.settingsAt = Date.now();
@@ -411,12 +439,7 @@ class App {
         // Its texts and the session in the language for the visitor (the settings may now decide it).
         await this.relang(false);
         if (this.built) this.applyConfig();
-      })
-      .catch((err) => {
-        this.configPromise = null;
-        throw err;
       });
-    return this.configPromise;
   }
 
   // ---------------------------------------------------------------- open / close
@@ -1037,7 +1060,11 @@ class App {
     const inCollection = help.inCollection();
     // The sign-in screen offers nothing but signing in; the paused screen, nothing to ask.
     const gate = v === "signin" || v === "paused";
-    this.composer.footer.hidden = v !== "chat";
+    // Shown again: its text (put back while it was hidden) is sized now.
+    if (this.composer.footer.hidden && v === "chat") {
+      this.composer.footer.hidden = false;
+      this.composer.fit();
+    } else this.composer.footer.hidden = v !== "chat";
     this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
     for (const [tab, b] of Object.entries(this.tabBtns)) {
@@ -1106,18 +1133,33 @@ class App {
   }
 
   /**
-   * Paused for this visitor: the settings say so (or the server refused a question), unless the conversation is one
-   * a person handles or was asked for (that goes on).
+   * Paused for this visitor: the settings say so (or the server refused a question), unless a person handles the
+   * conversation (that goes on). A request for a person still in the queue (also after a person handed the conversation
+   * back) is followed meanwhile: nothing can be asked of the assistant, and a person taking it over brings the chat back.
    */
   private pausedNow(): boolean {
-    const { chat } = this;
-    if (!this.raw?.paused || chat.human.mode === "human") return false;
-    return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
+    return !!this.raw?.paused && this.chat.human.mode !== "human";
+  }
+
+  /** After the settings were read again, or a person joined or left: the paused view while nothing can be asked of the assistant, else the chat. */
+  private syncPaused() {
+    if (!this.built) return;
+    if (this.nav.view === "paused" && !this.pausedNow()) {
+      // Focus in the paused view moves to the input, where a refused question waits; on touch screens to the
+      // conversation, so no keyboard opens.
+      const a = this.ctx.root.activeElement;
+      const had = !!a && a !== this.body && this.body.contains(a);
+      this.renderChat();
+      if (had) (this.mediaCoarse?.matches ? this.body : this.composer.input).focus({ preventScroll: true });
+    }
+    // Read out with the notice of what changed (a person left or closed the request, see readPaused).
+    else if (this.nav.view === "chat" && this.pausedNow()) this.showPaused(true);
   }
 
   /**
-   * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
-   * person; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view draws it).
+   * The server refused something because the widget is paused: the paused screen, or a banner while a person handles
+   * the conversation; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view
+   * draws it).
    */
   private pausedByServer(keep?: boolean) {
     // The server says so before the settings do (they are cached for a minute): kept until they are read again, or
@@ -1128,28 +1170,57 @@ class App {
     if (keep) {
       if (this.opened) this.announce(this.env.t.paused);
     }
-    // Waiting for a person: the conversation stays, with the reason above the input.
     else if (this.pausedNow()) this.showPaused();
+    // A person handles the conversation: it stays, with the reason above the input.
     else this.showBanner(this.env.t.paused);
   }
 
-  /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
-  private showPaused(atOpen = false) {
+  /**
+   * The paused text in the input's place: while a request for a person waits (also once handed back), that it stays in
+   * the queue and a person can still reply here (the usual text says to try again later).
+   */
+  private pausedText(): string {
+    const { t } = this.env;
+    const { human } = this.chat;
+    return human.pending && human.mode !== "human" ? t.handoffReleasedPaused : t.paused;
+  }
+
+  /** The paused text kept true as messages are added (a notice that the request ended); not read out again. */
+  private syncPausedText() {
+    if (this.nav.view !== "paused") return;
+    const p = this.body.querySelector(":scope > .ga-paused-under #ga-paused-text");
+    const text = this.pausedText();
+    if (p && p.textContent !== text) p.textContent = text;
+  }
+
+  /**
+   * Instead of the chat while the widget is paused; `quiet`: something else already tells (the opening of the panel, a
+   * hand-back's notice). A conversation stays readable: the paused text, notice and links take the input's place,
+   * under it.
+   */
+  private showPaused(quiet = false) {
     if (!this.built) return;
     const was = this.nav.view;
     const active = this.ctx.root.activeElement;
+    const b = this.body;
     this.nav.view = "paused";
     // The screen says why: an error banner about it would repeat it.
     this.clearBanner();
-    this.body.replaceChildren(pausedScreen(this.env));
-    this.body.scrollTop = 0;
+    let under: HTMLElement | null = null;
+    const said = this.chat.messages.length ? this.pausedText() : this.env.t.paused;
+    if (this.chat.messages.length) {
+      this.list.render();
+      under = b.appendChild(pausedScreen(this.env, true, true, said));
+    } else b.replaceChildren(pausedScreen(this.env));
     this.chrome();
+    // From the top, or with the start of what replaces the input in view (the browser stops at the end).
+    b.scrollTop = under ? under.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 12 : 0;
     // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page; so does focus the
     // page got when what had it in the panel was removed (e.g. the approval card after a decision).
     const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
     if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
-      this.body.querySelector<HTMLElement>(".ga-signin-text")?.focus({ preventScroll: true });
-    if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
+      b.querySelector<HTMLElement>("#ga-paused-text")?.focus({ preventScroll: true });
+    if (!quiet && was !== "paused" && this.opened) this.announce(said);
   }
 
   private showHome() {
@@ -1211,9 +1282,9 @@ class App {
     if (this.built) this.bannerSlot.replaceChildren();
   }
 
-  private announce(text: string) {
+  private announce(text: string | Part[]) {
     this.live.textContent = "";
-    setTimeout(() => (this.live.textContent = text), 50);
+    setTimeout(() => this.live.replaceChildren(...(typeof text === "string" ? [text] : text.map((p) => h("span", { lang: p.lang, text: `${p.text} ` })))), 50);
   }
 }
 

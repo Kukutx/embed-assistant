@@ -17,6 +17,11 @@ export interface Messages {
   paused: string;
   /** Defaults of assistant settings, used when the assistant keeps the English default. */
   handoff: string;
+  /**
+   * Before the admin's handoff message, kept as written, for a visitor who writes in another language: only that the
+   * request went to the team and that its message follows in its own language (no promise of a reply, a time or a channel).
+   */
+  handoffOriginal: string;
   guardrailRefusal: string;
   guardrailSupport: string;
   /** Reply drafts: the placeholder example the model is shown, and why no draft could be written. */

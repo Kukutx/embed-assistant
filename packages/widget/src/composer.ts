@@ -1,6 +1,6 @@
 /** The composer: the input box and its buttons, dictation, images and files, and the footer notice. */
 import type { ChatController } from "./chat/controller.js";
-import type { PendingFile } from "./chat/model.js";
+import type { PendingFile, ViewMessage } from "./chat/model.js";
 import { I, fileLabel, h, label, link } from "./dom.js";
 import type { Strings } from "./i18n/types.js";
 import { webUrl } from "./links.js";
@@ -261,13 +261,19 @@ export class Composer {
       input.value = input.value.slice(0, QUESTION_MAX_CHARS);
       this.cutNotice();
     }
-    input.style.height = "auto";
-    input.style.height = input.value ? `${Math.min(input.scrollHeight, 150)}px` : "";
+    this.fit();
     // Near the limit: how much is left.
     const n = input.value.length;
     this.count.hidden = n < QUESTION_MAX_CHARS * 0.9;
     if (!this.count.hidden) this.count.textContent = `${this.number(n)} / ${this.number(QUESTION_MAX_CHARS)}`;
     this.syncSendButton();
+  }
+
+  /** The input's height for its text; again once shown, as a hidden input (behind the paused view) has none to read. */
+  fit() {
+    const { input } = this;
+    input.style.height = "auto";
+    input.style.height = input.value ? `${Math.min(input.scrollHeight, 150)}px` : "";
   }
 
   private number(n: number): string {
@@ -395,11 +401,11 @@ export class Composer {
     if (text !== t.fileQuestion && text !== t.imageQuestion) this.restore(text);
     if (off) {
       this.filesOff = true;
-      for (const p of files) if (p.url) URL.revokeObjectURL(p.url);
+      for (const p of files) this.revoke(p);
       this.d.banner(t.filesUnavailable);
     } else {
       const back = [...files, ...this.pending];
-      for (const p of back.slice(ATTACHMENTS_PER_MESSAGE)) if (p.url) URL.revokeObjectURL(p.url);
+      for (const p of back.slice(ATTACHMENTS_PER_MESSAGE)) this.revoke(p);
       this.pending = back.slice(0, ATTACHMENTS_PER_MESSAGE);
     }
     this.renderTray();
@@ -461,8 +467,18 @@ export class Composer {
     this.input.focus();
   }
 
+  /** A picture's address freed, unless a question on screen (one not sent) still shows it. */
+  private revoke(p: { url?: string | null }) {
+    if (p.url && !this.d.chat.messages.some((m) => m.images?.some((i) => i.url === p.url))) URL.revokeObjectURL(p.url);
+  }
+
+  /** The pictures of a question removed unsent, freed unless `files` (sent now) or the tray still use them. */
+  free(m: ViewMessage, files: PendingFile[]) {
+    for (const i of m.images ?? []) if (![...files, ...this.pending].some((p) => p.url === i.url)) this.revoke(i);
+  }
+
   clearPending() {
-    for (const p of this.pending) if (p.url) URL.revokeObjectURL(p.url);
+    for (const p of this.pending) this.revoke(p);
     this.pending = [];
     this.renderTray();
     this.syncSendButton();
@@ -475,7 +491,7 @@ export class Composer {
         const what = p.image ? t.removeImage : t.removeFile;
         const remove = h("button", { class: "ga-tray-x", type: "button", html: I.x, "aria-label": `${what}: ${p.name}`, title: what });
         remove.addEventListener("click", () => {
-          if (p.url) URL.revokeObjectURL(p.url);
+          this.revoke(p);
           this.pending = this.pending.filter((x) => x !== p);
           this.renderTray();
           this.syncSendButton();

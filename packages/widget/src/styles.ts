@@ -145,7 +145,7 @@ a.ga-notice:hover{border-color:var(--ga-faint)}
 .ga-panel[dir=rtl] :is(.ga-suggestion,.ga-link-card,.ga-notice,.ga-source,.ga-help-row,.ga-menu-item,.ga-content a) svg.ga-dir{transform:scaleX(-1)}
 
 .ga-msg{margin:0 0 18px;display:flex;flex-direction:column}
-.ga-msg:focus{outline:none}
+.ga-body:focus,.ga-msg:focus{outline:none}
 .ga-msg-user{align-items:flex-end}
 .ga-meta{display:flex;align-items:baseline;gap:6px;margin-top:4px;font-size:var(--ga-font-size-xs);line-height:1.3;color:var(--ga-muted);white-space:nowrap}
 .ga-meta b{font-weight:400}
@@ -235,7 +235,8 @@ button.ga-source{font:inherit;font-size:var(--ga-font-size-sm);width:100%;text-a
 /* sign-in screen (widgets for signed-in users only) */
 .ga-signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100%;padding:24px 12px;text-align:center}
 .ga-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ga-surface);color:var(--ga-accent-link)}
-.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ga-signin-text:focus{outline:none}.ga-signin-text:focus-visible{outline:2px solid var(--ga-focus);outline-offset:4px;border-radius:4px}
+/* A text, not a control: focus moves here from code so it is read out, with no ring that looks like one. */
+.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ga-signin-text:focus{outline:none}
 a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;text-decoration:none}
 .ga-paused-head{min-height:0;padding:12px 8px 4px}
 .ga-paused-under{display:flex;flex-direction:column;gap:14px;margin-top:12px}
@@ -314,6 +315,9 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-btn-primary:hover{background:var(--ga-accent);filter:brightness(.95)}
 .ga-btn:disabled{opacity:.5;cursor:default}
 .ga-handoff{display:flex;flex-direction:column;align-items:flex-start;gap:8px;border-inline-start:3px solid var(--ga-accent);background:var(--ga-surface-2);padding:10px 12px;border-start-start-radius:0;border-end-start-radius:0;border-start-end-radius:var(--ga-radius-md);border-end-end-radius:var(--ga-radius-md);margin:6px 0;font-size:var(--ga-font-size-sm)}
+/* The team's message keeps its own lines; a line in the visitor's language before it is small and grey, as notices are. */
+.ga-handoff>span{white-space:pre-line}
+.ga-handoff>.ga-handoff-lead{color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin-bottom:-4px}
 .ga-handoff a{color:var(--ga-accent-link)}
 .ga-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ga-system{text-align:center;color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin:4px 0}

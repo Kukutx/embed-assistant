@@ -7,7 +7,10 @@ import { ApiError, needsSignIn, notTheirs } from "../client.js";
 import { errorText } from "../format.js";
 import { plainText } from "../markdown.js";
 import type { ChatController, ChatDeps } from "./controller.js";
-import { fromMessage, localMessage } from "./model.js";
+import { fromMessage, handoffOf, handoffParts, localMessage } from "./model.js";
+
+/** A notice's text, or its text and what is read out after it. */
+type Notice = string | [text: string, more: string];
 
 /** After this long without a person, a line says the visitor can keep asking the assistant meanwhile. */
 const HANDOFF_WAIT_MS = 120_000;
@@ -45,6 +48,8 @@ export class Human {
   private at: { c: string; e: string } | null = null;
   /** The visitor looks at the chat (open, page shown). */
   looking = false;
+  /** A notice still waiting for its text (a hand-back's, see setMode): the notices after it wait, so all keep their order. */
+  private waitingNotice: Promise<void> | null = null;
 
   constructor(
     private readonly chat: ChatController,
@@ -143,7 +148,8 @@ export class Human {
   setMode(mode: "assistant" | "human", agentName: string | null, notify: boolean, ended: Conversation["handoffEnded"] = null, key?: string) {
     const joined = mode === "human" && (mode !== this.mode || agentName !== this.agentName);
     // Back to the assistant: a person handed it back, or the request ended while the visitor was waiting.
-    const back = mode === "assistant" && (this.mode === "human" || (this.waiting && !!ended && ended !== this.lastEnded));
+    const left = mode === "assistant" && this.mode === "human";
+    const back = left || (mode === "assistant" && this.waiting && !!ended && ended !== this.lastEnded);
     if (mode === "human") this.lastEnded = null;
     else if (ended) this.lastEnded = ended;
     // Handed back ("released"): the request stays in the queue, a person can still reply. Else no longer waiting.
@@ -161,9 +167,43 @@ export class Human {
           : ended === "released"
             ? t.handoffReleased
             : t.backToAssistant;
-      this.chat.append(localMessage("notice", text), key);
-      this.d.view.announce(text);
+      this.notice(
+        joined
+          ? text
+          : !key
+            ? // A message that found the person gone (no event): as the view shows now (paused, by the settings last read).
+              this.d.view.pausedOnScreen() ? t.handoffLeft : text
+            : // Back to the assistant (closed, handed back): unless the widget was paused meanwhile, which its settings, read
+              // when the chat opened, may not say yet. Then the paused view takes the input's place and says what can be done
+              // (the request stays in the queue, or try again later); the notice says only what happened, read out with it
+              // (nothing for a request nobody took, handed back: the paused text says it all).
+              this.d.view.readPaused().then((said): Notice => (said === null ? text : [ended === "resolved" ? t.handoffClosedPaused : left ? t.handoffLeft : "", said])),
+        key,
+      );
     }
+  }
+
+  /**
+   * A notice in the conversation (none when empty), read out with `more` after it, if given; after the one still waiting
+   * for its text, if any (none once it was left).
+   */
+  private notice(text: Notice | Promise<Notice>, key?: string) {
+    const id = this.chat.conversationId;
+    const say = (notice: Notice) => {
+      if (id !== this.chat.conversationId || this.chat.destroyed) return;
+      const [text, more] = typeof notice === "string" ? [notice] : notice;
+      if (text) this.chat.append(localMessage("notice", text), key);
+      const all = [text, more].filter(Boolean).join(" ");
+      if (all) this.d.view.announce(all);
+    };
+    if (typeof text === "string" && !this.waitingNotice) return say(text);
+    const next: Promise<void> = (this.waitingNotice ?? Promise.resolve())
+      .then(() => text)
+      .then(say)
+      .finally(() => {
+        if (this.waitingNotice === next) this.waitingNotice = null;
+      });
+    this.waitingNotice = next;
   }
 
   /** A loaded conversation: its mode, and whether a person was asked for and has not joined yet. */
@@ -235,9 +275,9 @@ export class Human {
     }
   }
 
-  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here. */
+  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here (not while paused). */
   private waitedLong() {
-    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown) return;
+    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown || this.d.view.pausedOnScreen()) return;
     this.longShown = true;
     // Shown already for this request, e.g. in another tab.
     if (this.note()?.w) return;
@@ -269,9 +309,13 @@ export class Human {
       chat.remove(user);
       if (left()) return;
       if (err instanceof ApiError && err.status === 409) {
-        // The person handed the conversation back in the meantime: to the assistant, unless another message went there already.
+        // The person handed the conversation back in the meantime: to the assistant, unless another message went there
+        // already, or the widget is paused (the paused view shows): then it stays, marked as not sent, its text in the box.
         this.setMode("assistant", null, true);
-        if (!chat.answering && !chat.sendWaiting) return chat.send(content);
+        if (view.pausedOnScreen()) {
+          user.unsent = true;
+          chat.append(user);
+        } else if (!chat.answering && !chat.sendWaiting) return chat.send(content);
       } else if (needsSignIn(err)) view.signIn();
       // Not acknowledged (a newer notice, or asked again after some days): the notice shows.
       else if (!chat.ackRefused(err)) view.banner(errorText(this.d.env.t, err));
@@ -296,8 +340,10 @@ export class Human {
     // A person was asked for: the page hears it, also when the visitor opened another chat meanwhile (then nothing shows there).
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
     if (left()) return;
-    chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
-    view.announce(r.message);
+    const handoff = handoffOf(r);
+    chat.append(localMessage("notice", "", { handoff }));
+    // As the box shows it: each part in its language.
+    view.announce(handoffParts(handoff));
     this.asked();
     this.follow(conversationId);
   }

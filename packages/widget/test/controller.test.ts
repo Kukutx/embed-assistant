@@ -163,6 +163,8 @@ function setup(o: Setup = {}) {
     cleared: vi.fn(),
     signIn: vi.fn(),
     paused: vi.fn(),
+    readPaused: vi.fn(async (): Promise<string | null> => null),
+    pausedOnScreen: vi.fn(() => false),
     taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
@@ -170,6 +172,7 @@ function setup(o: Setup = {}) {
     askAck: vi.fn(),
     unread: vi.fn(),
     filesBack: vi.fn(),
+    free: vi.fn(),
   } satisfies ChatView;
   const ctx = {
     emit: (e: string, d?: unknown) => void emitted.push([e, d]),
@@ -271,34 +274,95 @@ describe("asking", () => {
     expect(events(s, "error")).toEqual([]);
   });
 
-  it("paused: the paused screen, the question and its files back in the box, no error for the host", async () => {
+  it("the paused view on screen: nothing is asked, nothing changes in the conversation (1.0.46)", async () => {
     const s = setup();
+    s.view.pausedOnScreen.mockReturnValue(true);
+    await s.chat.send("Ci siete?");
+    expect(s.client.createConversation).not.toHaveBeenCalled();
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(s.chat.messages).toEqual([]);
+    expect(s.view.restore).not.toHaveBeenCalled();
+  });
+
+  it("paused: the paused view, the question kept as not sent and back in the box with its files, no error for the host", async () => {
+    const s = setup();
+    const shown = (x: typeof s) => x.chat.messages.map((m) => [m.role, m.content, m.unsent ?? false]);
     s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
     await s.chat.send("Where is my parcel?");
-    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
-    expect(s.chat.messages).toEqual([]);
+    expect(shown(s)).toEqual([["user", "Where is my parcel?", true]]);
+    expect(s.view.changed).toHaveBeenCalledWith(s.chat.messages[0]);
     expect(s.client.createRun).not.toHaveBeenCalled();
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
 
-    // Refused at the question (the conversation was there before the pause), with a file.
+    // Refused at the question (the conversation was there before the pause), with a file: the question not sent before
+    // gives way to it.
     const png = { blob: new Blob(["png"], { type: "image/png" }), name: "photo.png", url: "blob:x", image: true };
     s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
     await s.chat.send("And now?", false, [png]);
     expect(s.view.paused).toHaveBeenCalledTimes(2);
     expect(s.view.filesBack).toHaveBeenCalledWith([png], "And now?", false);
-    expect(s.chat.messages).toEqual([]);
+    expect(shown(s)).toEqual([["user", "And now?", true]]);
+    expect(s.chat.messages[0]!.images).toEqual([{ url: "blob:x", name: "photo.png" }]);
     expect(events(s, "error")).toEqual([]);
     expect(s.view.banner).not.toHaveBeenCalled();
+
+    // Running again: the question sent from the box replaces the one not sent, once.
+    await s.chat.send("And now?");
+    expect(shown(s)).toEqual([
+      ["user", "And now?", false],
+      ["assistant", TEXT, false],
+    ]);
   });
 
-  it("paused after the question was taken (it waited for a place): the paused screen, the question back in the box", async () => {
+  it("a failed answer asked again and refused by a pause: its question is kept as not sent, unless the server has it (1.0.46)", async () => {
+    const s = setup();
+    const shown = () => s.chat.messages.map((m) => [m.role, m.content, m.unsent ?? false]);
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(0, "network", "network error"));
+    await s.chat.send("Q");
+    const failed = s.chat.messages[1]!;
+    expect(failed).toMatchObject({ status: "failed", retryText: "Q" });
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    s.chat.retry(failed);
+    await vi.waitFor(() => expect(s.view.paused).toHaveBeenCalledOnce());
+    expect(shown()).toEqual([["user", "Q", true]]);
+    expect(s.view.changed).toHaveBeenCalledWith(s.chat.messages[0]);
+    // Running again: sent from the box, the question shows once.
+    await s.chat.send("Q");
+    expect(shown()).toEqual([
+      ["user", "Q", false],
+      ["assistant", TEXT, false],
+    ]);
+
+    // The server has the question (the answer failed after it was taken): asked again and refused, it is not marked.
+    const t = setup({ events: [ev("run.failed", { code: "model_error", message: "boom" })] });
+    await t.chat.send("Q");
+    expect(t.chat.messages[0]!.id).toBe("msg_u");
+    t.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    t.chat.retry(t.chat.messages[1]!);
+    await vi.waitFor(() => expect(t.view.paused).toHaveBeenCalledOnce());
+    expect(t.chat.messages.map((m) => [m.role, m.unsent ?? false])).toEqual([["user", false]]);
+  });
+
+  it("a question not sent gives way to any message sent next, also to a person who took the conversation over", async () => {
+    const s = setup({ stored: "conv_1" });
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Where is my parcel?");
+    expect(s.chat.messages.map((m) => m.unsent)).toEqual([true]);
+    s.chat.human.mode = "human";
+    await s.chat.send("Hello, are you there?");
+    expect(s.client.sendMessage).toHaveBeenCalledOnce();
+    expect(s.chat.messages.some((m) => m.unsent)).toBe(false);
+  });
+
+  it("paused after the question was taken (it waited for a place): the paused view, the question kept (the server has it) and back in the box", async () => {
     const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." })] });
     await s.chat.send("Where is my parcel?");
-    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
-    expect(s.chat.messages).toEqual([]);
+    expect(s.chat.messages.map((m) => [m.role, m.id, m.content, m.unsent])).toEqual([["user", "msg_u", "Where is my parcel?", undefined]]);
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
     // Another failure stays a failed answer with its Retry, as before.
@@ -350,12 +414,12 @@ describe("asking", () => {
     ]);
     expect(t.chat.messages[1]!.tools[0]!.state).toBe("done");
 
-    // Only a step asked for and not done: nothing was shown, the question goes back to the box.
+    // Only a step asked for and not done: nothing was shown, the question stays without an answer and goes back to the box.
     const u = setup({ events: [confirm, PAUSED] });
     await u.chat.send("Please cancel order A-42");
     expect(u.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(u.view.restore).toHaveBeenCalledWith("Please cancel order A-42");
-    expect(u.chat.messages).toEqual([]);
+    expect(u.chat.messages.map((m) => [m.role, m.content])).toEqual([["user", "Please cancel order A-42"]]);
 
     // A complete answer stays complete: no banner, nothing put back.
     const v = setup({ events: [...ANSWER.slice(0, 4), PAUSED] });
@@ -953,6 +1017,28 @@ describe("a person on the team", () => {
     expect(s.client.followConversation).toHaveBeenCalledOnce();
   });
 
+  it("a confirmation in parts keeps them, from the model or the button and after a reload; the page hears its message and link (1.0.46)", async () => {
+    const lead = { text: "你的请求已转交给工作人员。以下是工作人员的留言（原文）：", lang: "zh" };
+    const parts = { message: `${lead.text}\nUna persona le risponderà qui.`, url: null, lang: "it", lead };
+    const s = setup({ events: [...ANSWER.slice(0, 4), ev("handoff.requested", parts), ANSWER[5]!] });
+    await s.chat.send("I want a person");
+    expect(s.chat.messages[1]!.handoff).toEqual(parts);
+    expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "assistant", message: parts.message, url: null }]);
+    // Asked again with the button: the same parts on the notice.
+    s.client.handoff.mockResolvedValueOnce({ ...parts, requestedAt: NOW });
+    await s.chat.human.request();
+    expect(s.chat.messages.at(-1)!.handoff).toEqual(parts);
+    // Read out as the box shows it, each part in its language.
+    expect(s.view.announce).toHaveBeenLastCalledWith([lead, { text: "Una persona le risponderà qui.", lang: "it" }]);
+    expect(events(s, "handoff").at(-1)).toEqual({ conversationId: "conv_1", trigger: "visitor", message: parts.message, url: null });
+    // A reload: both kept with their parts.
+    const again = setup({ shared: s.store });
+    again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "I want a person" }), msg({ id: "msg_a", role: "assistant", content: TEXT })], nextCursor: null });
+    again.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: NOW }));
+    await again.chat.load("conv_1");
+    expect(again.chat.messages.filter((m) => m.handoff).map((m) => m.handoff)).toEqual([parts, parts]);
+  });
+
   it("removed while asking for a person: nothing followed afterwards", async () => {
     const s = setup();
     const answer = deferred<{ message: string; url: null; requestedAt: string }>();
@@ -972,7 +1058,7 @@ describe("a person on the team", () => {
     expect(s.chat.messages).toMatchObject([{ role: "notice", handoff: { message: "A person will answer here.", url: null } }]);
     expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "visitor", message: "A person will answer here.", url: null }]);
     expect(s.chat.human.pending).toBe(true);
-    expect(s.view.announce).toHaveBeenCalledWith("A person will answer here.");
+    expect(s.view.announce).toHaveBeenCalledWith([{ text: "A person will answer here.", lang: undefined }]);
   });
 
   it("a person asked for and a question sent at once share one new conversation", async () => {
@@ -1038,7 +1124,8 @@ describe("a person on the team", () => {
 
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant" }) }));
     expect(s.chat.human.mode).toBe("assistant");
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.backToAssistant });
+    // Its text once the settings are read again (a pause since the chat opened changes it).
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.backToAssistant }));
   });
 
   it("the request is closed before anyone wrote: no longer waiting, and the visitor is told", async () => {
@@ -1047,11 +1134,12 @@ describe("a person on the team", () => {
     const closed = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "resolved" }) });
     s.conversation.push(closed);
     expect(s.chat.human).toMatchObject({ mode: "assistant", pending: false });
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
-    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffClosed);
     expect(s.view.modeChanged).toHaveBeenCalled();
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffClosed);
     // The same state again (after a reconnect): nothing new.
     s.conversation.push(closed);
+    await Promise.resolve();
     expect(s.chat.messages.filter((m) => m.content === T.handoffClosed)).toHaveLength(1);
     // Asking again: waiting again.
     await s.chat.human.request();
@@ -1064,7 +1152,9 @@ describe("a person on the team", () => {
     const released = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }) });
     s.conversation.push(released);
     expect(s.chat.human.pending).toBe(true);
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+    // Its text once the settings are read again (a pause since the chat opened changes it).
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased }));
+    expect(s.view.readPaused).toHaveBeenCalledOnce();
     // The same state again (after a reconnect): nothing new.
     s.conversation.push(released);
     expect(s.chat.messages.filter((m) => m.content === T.handoffReleased)).toHaveLength(1);
@@ -1081,7 +1171,22 @@ describe("a person on the team", () => {
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
     expect(s.chat.human.pending).toBe(true);
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased }));
+  });
+
+  it("handed back while the widget is paused: says the person left, read out with the paused text; notices after it keep their order (1.0.46)", async () => {
+    const s = setup();
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
+    // Taken again at once, before the settings are read.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Luca" }) }));
+    expect(s.chat.human.pending).toBe(false);
+    const notices = () => s.chat.messages.filter((m) => m.role === "notice" && !m.handoff).map((m) => m.content);
+    await vi.waitFor(() => expect(notices()).toHaveLength(3));
+    expect(notices()).toEqual([T.agentJoined.replace("{name}", "Maria"), T.handoffLeft, T.agentJoined.replace("{name}", "Luca")]);
+    expect(s.view.announce).toHaveBeenCalledWith(`${T.handoffLeft} Paused text.`);
   });
 
   it("a person answers, then closes the request: the visitor is told it is closed", async () => {
@@ -1089,7 +1194,35 @@ describe("a person on the team", () => {
     await s.chat.human.request();
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria Rossi" }) }));
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "resolved" }) }));
-    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed }));
+  });
+
+  it("a request nobody took, handed back while the widget is paused: no notice, the paused text read out alone (1.0.46)", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    const count = s.chat.messages.length;
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }) }));
+    await vi.waitFor(() => expect(s.view.announce).toHaveBeenLastCalledWith("Paused text."));
+    expect(s.chat.messages).toHaveLength(count);
+    expect(s.chat.human.pending).toBe(true);
+  });
+
+  it("closed, or switched back, while the widget is paused: says only what happened, read out with the paused text (1.0.46)", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "resolved" }) }));
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosedPaused }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(`${T.handoffClosedPaused} Paused text.`);
+    // Taken again, then switched back without closing: the person left.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Luca" }) }));
+    s.view.readPaused.mockResolvedValueOnce("");
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant" }) }));
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffLeft }));
+    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffLeft);
+    expect(s.chat.messages.map((m) => m.content)).not.toContain(T.handoffClosed);
   });
 
   it("must sign in: the conversation stream and messages to the person show the sign-in screen", async () => {
@@ -2491,6 +2624,8 @@ describe("a request for a person, across pages and reloads", () => {
     s.conversation.push(update(1, { mode: "human", agentName: "Maria" }));
     s.conversation.push(update(2, { mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }));
     s.conversation.push(update(3, { mode: "human", agentName: "Maria" }));
+    // The hand-back's notice waits for the settings, the one after it for that one.
+    await vi.waitFor(() => expect(s.chat.messages.filter((m) => m.role === "notice")).toHaveLength(5));
     const again = setup({ shared: s.store });
     again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })], nextCursor: null });
     again.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
@@ -2526,6 +2661,19 @@ describe("a request for a person, across pages and reloads", () => {
       expect(s.chat.human.note()).not.toBeNull();
       await vi.advanceTimersByTimeAsync(2000);
       expect(s.chat.human.note()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after a long wait while the widget is paused: no line saying the assistant can still help (1.0.46)", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      await s.chat.human.request();
+      s.view.pausedOnScreen.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
     } finally {
       vi.useRealTimers();
     }

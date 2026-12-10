@@ -299,9 +299,12 @@ export class Client {
     return this.session?.subject.kind ?? null;
   }
 
-  /** The widget's public settings; also applies its storage setting unless the page chose one (see setStorage). */
-  async config(): Promise<PublicWidgetConfig> {
-    const cfg = await this.request<PublicWidgetConfig>("GET", `/v1/widgets/${encodeURIComponent(this.widgetId)}/config`, undefined, false);
+  /**
+   * The widget's public settings; also applies its storage setting unless the page chose one (see setStorage).
+   * `fresh`: from the server, not a copy the browser keeps (they may be cached for a minute).
+   */
+  async config(fresh = false): Promise<PublicWidgetConfig> {
+    const cfg = await this.request<PublicWidgetConfig>("GET", `/v1/widgets/${encodeURIComponent(this.widgetId)}/config`, undefined, false, false, "json", fresh ? "no-cache" : undefined);
     if (!this.storageOption) this.setStorage(cfg.features?.storage === "session" ? "session" : "local");
     this.signedInOnly = cfg.access === "signed-in";
     // A stored anonymous session would be refused.
@@ -410,7 +413,7 @@ export class Client {
     return s;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, auth = true, retried = false, as: "json" | "blob" = "json"): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, auth = true, retried = false, as: "json" | "blob" = "json", cache?: RequestCache): Promise<T> {
     const headers: Record<string, string> = {};
     const raw = typeof Blob !== "undefined" && body instanceof Blob;
     if (body !== undefined) headers["content-type"] = raw ? (body as Blob).type || "application/octet-stream" : "application/json";
@@ -422,6 +425,7 @@ export class Client {
         headers,
         body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
         credentials: "omit",
+        cache,
       });
     } catch {
       throw new ApiError(0, "network", "network error");
@@ -429,7 +433,7 @@ export class Client {
     if (res.status === 401 && auth && !retried) {
       this.session = null;
       this.set("session", null);
-      return this.request<T>(method, path, body, auth, true, as);
+      return this.request<T>(method, path, body, auth, true, as, cache);
     }
     if (!res.ok) throw await this.failure(res);
     if (res.status === 204) return undefined as T;
