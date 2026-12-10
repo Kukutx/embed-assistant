@@ -10,7 +10,7 @@ import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import type { EmbeddingModel } from "../models/types.js";
-import { CHUNKER_VERSION, chunkText } from "./chunk.js";
+import { CHUNKER_VERSION, chunkSearchText, chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, RobotsUnreachable, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
@@ -19,7 +19,6 @@ import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
 import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
 import { dropStaleItems, FEED_MAX_ITEMS, feedChanged, feedItems, readFeed, shownPrint, skippedNote, storeFeedItems, touchFeedItems } from "../suggestions/feed.js";
-import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
   sql: Sql;
@@ -202,7 +201,7 @@ export async function upsertDocument(
         INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access,
                             embedding, embedding_model, embedding_dim)
         VALUES (${newId("chk")}, ${source.tenant_id}, ${source.id}, ${docId}, ${i}, ${c.heading}, ${c.content},
-                ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${access},
+                ${chunkSearchText(doc.title, c.heading, c.content)}, ${access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
     return { id: docId, changed: true, hash, vectorDim };

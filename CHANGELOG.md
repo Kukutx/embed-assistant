@@ -11,6 +11,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Changed
 
 - **A changed document embeds only its changed passages.** When the text of a page, an API item, an uploaded file or a pushed document changes, the passages whose text is the same as before keep their vectors, and only the others are sent to the embeddings model; before, every passage of the document was embedded again. When the embeddings model fails meanwhile, the passages that kept their vectors stay searchable by meaning, and the backfill embeds the others later, as before.
+- **Keyword search counts a page's title once.** Each passage was indexed with the page's title and then its heading path, which usually starts with the title (the page's main heading, or the title itself for text before any heading), so the title's words counted twice in every passage of a page: all its sections matched a question naming the page about equally, and the section the question asked about («Costi», «Come fare») stood out less. Each word of the title now counts once in a passage's search text, for crawled pages, API items, uploaded and pushed documents and verified answers (an answer's question still counts in its heading and in its text). Search by meaning is unchanged. Applies once passages are rebuilt after the upgrade (see Before you upgrade).
 
 ### Fixes
 

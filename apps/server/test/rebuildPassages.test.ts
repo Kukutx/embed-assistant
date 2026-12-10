@@ -1,6 +1,7 @@
 /**
  * A new chunker (CHUNKER_VERSION) rebuilds the passages of every kind of source once: pushed documents, pages and API
- * items, also those whose server answers 304 Not Modified; passages whose text stays the same keep their vectors.
+ * items, also those whose server answers 304 Not Modified; passages whose text stays the same keep their vectors. And
+ * what a passage stores for keyword search.
  * Needs TEST_DATABASE_URL (the schema is dropped and recreated).
  */
 import { createHash } from "node:crypto";
@@ -171,5 +172,16 @@ describe.skipIf(!DB)("passages after a new chunker", () => {
     expect((await passages(src.id)).map((p) => p.id)).not.toEqual(first.map((p) => p.id));
     await ingestSource(deps, tenant, src.id);
     expect(reads["/items"]).toEqual({ full: 2, notModified: 2 });
+  });
+});
+
+describe.skipIf(!DB)("what a passage stores for keyword search", () => {
+  it("indexes each word of a page's title once", async () => {
+    const src = await source("Search text", "manual", null);
+    await upsertDocument(deps, src, { externalId: "sad", title: "Voucher SAD", url: null, content: "# Voucher SAD\n\nUn aiuto a casa.\n\n## Costi\n\nGratuito." });
+    expect(await sql`SELECT heading, search_text FROM chunks WHERE source_id = ${src.id} ORDER BY ord`).toEqual([
+      { heading: "Voucher SAD", search_text: "voucher sad un aiuto a casa" },
+      { heading: "Voucher SAD › Costi", search_text: "voucher sad costi gratuito" },
+    ]);
   });
 });
