@@ -215,7 +215,11 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       if (d) break;
     }
     await json(req("POST", `/v1/runs/${run}/cancel`, { token: v.token }), 202);
-    await ended(run);
+    // The run ends before its message is stored; run.cancelled is written after both.
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+      const [c] = await sql`SELECT 1 FROM run_events WHERE run_id = ${run} AND type = 'run.cancelled'`;
+      if (c) break;
+    }
     const [stored] = await sql<{ content: string; status: string; citations: unknown[] }[]>`
       SELECT content, status, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
     expect(stored).toMatchObject({ content: "The registry office opens on Tuesday", status: "cancelled", citations: [] });
