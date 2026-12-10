@@ -30,7 +30,7 @@ async function visitor(browser, widgetId) {
 }
 
 const launcher = (page) => page.locator(".ga-launcher");
-/** The paused text's focus ring: none when the panel was opened with the mouse, the widget's own from the keyboard. */
+/** The paused text's outline while it has the focus: none, it is a text and not a control (1.0.46). */
 const ring = (page) => page.locator("#ga-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
 
 /** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until it is answered. */
@@ -132,14 +132,14 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(notice.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
   await expect(notice.page.locator(".ga-footer")).toBeHidden();
   await expectAccessible(notice.page);
-  // The text takes the focus at a desktop open: no ring after a click, the widget's ring from the keyboard.
+  // The text takes the focus at a desktop open, so it is read first; no ring, after a click or from the keyboard alike.
   await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
   expect(await ring(notice.page)).toBe("none");
   await notice.page.evaluate(() => window.MAiA.close());
   await launcher(notice.page).focus();
   await notice.page.keyboard.press("Enter");
   await expect(notice.page.locator("#ga-paused-text")).toBeFocused();
-  expect(await ring(notice.page)).toBe("solid");
+  expect(await ring(notice.page)).toBe("none");
   await notice.close();
 
   // Resume from the widget's own form: the chat answers again.

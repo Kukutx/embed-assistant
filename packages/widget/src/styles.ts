@@ -235,7 +235,8 @@ button.ga-source{font:inherit;font-size:var(--ga-font-size-sm);width:100%;text-a
 /* sign-in screen (widgets for signed-in users only) */
 .ga-signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100%;padding:24px 12px;text-align:center}
 .ga-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ga-surface);color:var(--ga-accent-link)}
-.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ga-signin-text:focus{outline:none}.ga-signin-text:focus-visible{outline:2px solid var(--ga-focus);outline-offset:4px;border-radius:4px}
+/* A text, not a control: focus moves here from code so it is read out, with no ring that looks like one. */
+.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ga-signin-text:focus{outline:none}
 a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;text-decoration:none}
 .ga-paused-head{min-height:0;padding:12px 8px 4px}
 .ga-paused-under{display:flex;flex-direction:column;gap:14px;margin-top:12px}
