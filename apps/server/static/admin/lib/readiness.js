@@ -44,13 +44,32 @@ const inSentence = (code) => {
   }
 };
 
+/** Languages named inside a sentence, as a list ("in italiano e inglese"). */
+const languagesInSentence = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
+
 /** The languages whose visitors alone see a notice or links (see pausedExtras), one sentence each. */
-export const onlyIn = (s) => {
-  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
-  return [
-    s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", list(s.noticeIn)) : "",
-    s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", list(s.linksIn)) : "",
-  ];
+export const onlyIn = (s) => [
+  s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", languagesInSentence(s.noticeIn)) : "",
+  s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", languagesInSentence(s.linksIn)) : "",
+];
+
+/**
+ * Before Resume: a notice is part of the widget's texts, not of the pause, so it stays on the start screen once the
+ * chat answers again (a notice written for the pause would go on saying it is closed). Its first words when the main
+ * texts have one, else the languages whose texts have one; "" without a notice.
+ */
+export const noticeAfterResume = (w) => {
+  const main = (w.theme?.notice ?? "").trim().replace(/\s+/g, " ");
+  if (main) {
+    // A long one up to the last whole word within 80 characters.
+    const end = main.lastIndexOf(" ", 80);
+    const words = main.length > 80 ? `${main.slice(0, end > 0 ? end : 80)}…` : main;
+    return tx("Its notice {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.", tx("“{0}”", words));
+  }
+  const codes = Object.entries(w.texts ?? {})
+    .filter(([, t]) => Boolean(t?.notice?.trim()))
+    .map(([code]) => code);
+  return codes.length ? tx("The notice for visitors who use the chat in {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.", languagesInSentence(codes)) : "";
 };
 
 /** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */

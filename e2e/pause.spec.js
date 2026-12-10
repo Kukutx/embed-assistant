@@ -352,6 +352,47 @@ test("the pause dialog promises what every visitor reads, names the languages th
   }
 });
 
+test("the Resume confirmation says that a notice stays on the start screen, in the list and in the form, and says nothing of one a widget does not have", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // Named for this run: widgets an earlier run could not remove do not get in the way.
+  const stamp = Date.now() % 100000;
+  const noticed = `Resume notice widget ${stamp}`;
+  const italian = `Resume Italian notice widget ${stamp}`;
+  const bare = `Resume bare widget ${stamp}`;
+  const noticedId = await own.make(noticed, { notice: "The registry office is closed for maintenance until Monday at 9:00; for urgent certificates write to the office." });
+  const ids = [noticedId, await own.make(italian, {}, { it: { notice: "Ufficio chiuso per manutenzione fino a lunedì." } }), await own.make(bare)];
+  try {
+    // The notice is the start screen's, whatever the pause shows: paused here with the chat hidden.
+    for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
+    await signIn(page);
+    await openPage(page, "widgets");
+    const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    const ask = (name) => `Resume "${name}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`;
+    const stays = `${ask(noticed)} Its notice “The registry office is closed for maintenance until Monday at 9:00; for urgent…” stays on the start screen after resuming: remove it with Edit if it is no longer needed.`;
+    for (const [name, text] of [
+      [noticed, stays],
+      // A notice only in a language's texts: those visitors are named.
+      [italian, `${ask(italian)} The notice for visitors who use the chat in Italian stays on the start screen after resuming: remove it with Edit if it is no longer needed.`],
+      [bare, ask(bare)],
+    ]) {
+      await widgetRow(page, name).getByRole("button", { name: "Resume" }).click();
+      await expect(confirm.locator(".confirm > p")).toHaveText(text);
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+    }
+    // The form's Resume says the same, and resumes.
+    await widgetRow(page, noticed).getByRole("button", { name: "Edit" }).click();
+    const box = page.getByRole("dialog", { name: `Edit ${noticed}` }).locator(".pause-box");
+    await box.getByRole("button", { name: "Resume" }).click();
+    await expect(confirm.locator(".confirm > p")).toHaveText(stays);
+    await confirm.getByRole("button", { name: "Resume" }).click();
+    await expect(box.getByRole("button", { name: "Pause" })).toBeVisible();
+    expect(await own.paused(noticedId)).toBeFalsy();
+  } finally {
+    await own.remove();
+  }
+});
+
 test("paused during a conversation: the conversation stays readable, the paused text, notice and link in the input's place (1.0.46)", async ({ browser, request, baseURL }) => {
   const widgetId = await pausableWidget(request, baseURL, "Pause mid-conversation widget");
   const headers = { authorization: `Bearer ${seed().adminKey}` };
