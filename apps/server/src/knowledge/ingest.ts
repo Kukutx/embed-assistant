@@ -87,6 +87,16 @@ async function embedChunks(
   try {
     const made = missing.length ? await deps.embeddings.embed(missing) : [];
     missing.forEach((t, i) => made[i] && vectors.set(t, made[i]));
+    // New vectors of another size under the same model name (the model behind the name changed): the stored ones
+    // cannot be mixed in, so their chunks are embedded too.
+    const size = made.find(Boolean)?.length;
+    const fresh = new Set(missing);
+    const other = size ? texts.filter((t) => !fresh.has(t) && vectors.get(t)?.length !== size) : [];
+    if (other.length) {
+      for (const t of other) vectors.delete(t);
+      const again = await deps.embeddings.embed(other);
+      other.forEach((t, i) => again[i] && vectors.set(t, again[i]));
+    }
   } catch (err) {
     // Keyword search still works; log and continue rather than failing the document.
     deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without new vectors");

@@ -129,6 +129,33 @@ describe.skipIf(!DB)("passages after a new chunker", () => {
     ]);
   });
 
+  it("reuses only vectors of the model in use, and never mixes vector sizes", async () => {
+    const make = (name: string, vec: number[], seen: string[] = []): EmbeddingModel => ({ id: name, model: name, embed: async (texts) => (seen.push(...texts), texts.map(() => vec)) });
+    const rows = (sourceId: string) =>
+      sql<{ m: string | null; dim: number | null; v: string | null }[]>`SELECT embedding_model AS m, embedding_dim AS dim, embedding::text AS v FROM chunks WHERE source_id = ${sourceId} ORDER BY ord`;
+    const doc = { externalId: "g", title: "Guida", url: null, content: "# Guida\n\nIntro.\n\n## Sede\n\nVia Roma 1." };
+    const changed = { ...doc, content: doc.content.replace("Roma 1", "Roma 2") };
+    // Model a, then model b on the same text: every passage is embedded by b.
+    const src = await source("Two models", "manual", null);
+    await upsertDocument({ ...deps, embeddings: make("a", [1, 0, 0]) }, src, doc);
+    const seen: string[] = [];
+    await upsertDocument({ ...deps, embeddings: make("b", [0, 1, 0], seen) }, src, doc);
+    expect(seen).toHaveLength(2);
+    expect((await rows(src.id)).map((r) => [r.m, r.v])).toEqual([["b", "[0,1,0]"], ["b", "[0,1,0]"]]);
+    // Then one section changes: the other passage keeps b's vector, and nothing of a comes back.
+    const seen2: string[] = [];
+    await upsertDocument({ ...deps, embeddings: make("b", [0, 0, 1], seen2) }, src, changed);
+    expect(seen2).toEqual(["Guida › Sede\nVia Roma 2."]);
+    expect((await rows(src.id)).map((r) => [r.m, r.v])).toEqual([["b", "[0,1,0]"], ["b", "[0,0,1]"]]);
+    // The same model name now gives vectors of another size: the passage that would keep its vector is embedded too.
+    const dims = await source("Two sizes", "manual", null);
+    await upsertDocument({ ...deps, embeddings: make("same", [1, 0, 0]) }, dims, doc);
+    const seen3: string[] = [];
+    await upsertDocument({ ...deps, embeddings: make("same", [0, 1, 0, 0], seen3) }, dims, changed);
+    expect(seen3.sort()).toEqual(["Guida\nIntro.", "Guida › Sede\nVia Roma 2."]);
+    expect((await rows(dims.id)).map((r) => [r.m, r.dim])).toEqual([["same", 4], ["same", 4]]);
+  });
+
   it("rebuilds documents stored by 1.0.45, whose hash has no chunker version", async () => {
     const src = await source("Stored by 1.0.45", "manual", null);
     const doc = { externalId: "faq", title: "FAQ", url: null, content: "# FAQ\n\n## Orari\n\nLun-Ven." };
