@@ -83,6 +83,8 @@ function outline(heads: Heading[]): number[] {
   const top = level.reduce((a, b) => Math.min(a, b), 7) - 1;
   /** A heading that ends a run of out-of-place headings, and the parent it goes back to. */
   const backTo = new Map<number, number>();
+  /** How many children of each heading (-1: the top) have each level. */
+  const levels = new Map<number, Map<number, number>>();
   let runEnd = -1;
   const stack: number[] = [];
   for (let i = 0; i < heads.length; i++) {
@@ -98,7 +100,8 @@ function outline(heads: Heading[]): number[] {
         const L = heads[x]!.level;
         // X's level counts as the sections' level only after an earlier sibling of that level: a first deeper heading
         // is often a box or subtitle before the real sections (a category page's h4 box before its h3 list).
-        const established = parent.some((q, k) => k < x && q === p && heads[k]!.level === L);
+        // x is p's latest child: an earlier one of level L makes two.
+        const established = (levels.get(p)?.get(L) ?? 0) >= 2;
         if (established && under + 1 < heads[i]!.level && heads[i]!.level < L) {
           let j = i + 1;
           while (j < heads.length && heads[j]!.level !== L && heads[j]!.level > under + 1) j++;
@@ -115,6 +118,9 @@ function outline(heads: Heading[]): number[] {
       }
     }
     parent[i] = stack.at(-1) ?? -1;
+    const own = levels.get(parent[i]!) ?? new Map<number, number>();
+    own.set(heads[i]!.level, (own.get(heads[i]!.level) ?? 0) + 1);
+    levels.set(parent[i]!, own);
     stack.push(i);
   }
   return parent;
