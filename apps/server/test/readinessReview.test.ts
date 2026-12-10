@@ -216,6 +216,7 @@ describe("confirmations hold for what they covered", () => {
       ["a text changed", withAck({ texts: { it: "Ho letto l'[informativa privacy]" } })],
       ["a language added", withAck({ texts: { ...w.privacyAck.texts, en: "I have read the [privacy notice]" } })],
       ["asked again after some days", withAck({ reaskDays: 180 })],
+      ["asked before a search too", withAck({ alsoBefore: ["search"] })],
     ])("opens again when the privacy acknowledgement is %s", (_what, changed) => {
       expect(itemIn(changed, "privacy_review", c)).toMatchObject({ state: "todo", confirmation: { outdated: true } });
     });
@@ -225,6 +226,10 @@ describe("confirmations hold for what they covered", () => {
       const offConfirmed = confirmedOn(off, "privacy_review");
       expect(itemIn(withAck({ enabled: true }), "privacy_review", offConfirmed).state).toBe("todo");
       expect(itemIn(withAck({ enabled: false, texts: { it: "Altro testo, non mostrato" }, reaskDays: 30 }), "privacy_review", offConfirmed).state).toBe("confirmed");
+      // Nothing else asked before it (1.0.46), said or not: a widget confirmed before keeps its confirmation.
+      expect(itemIn(withAck({ alsoBefore: [] }), "privacy_review", c).state).toBe("confirmed");
+      const both = confirmedOn(withAck({ alsoBefore: ["search", "conversation"] }), "privacy_review");
+      expect(itemIn(withAck({ alsoBefore: ["conversation", "search"] }), "privacy_review", both).state).toBe("confirmed");
       const two = withAck({ texts: { it: "Ho letto l'[informativa privacy]", en: "I have read the [privacy notice]" } });
       expect(itemIn(withAck({ texts: { en: "I have read the [privacy notice]", it: "Ho letto l'[informativa privacy]" } }), "privacy_review", confirmedOn(two, "privacy_review")).state).toBe("confirmed");
     });

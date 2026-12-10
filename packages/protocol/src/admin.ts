@@ -595,6 +595,10 @@ const AckText = z
   .refine(isStorableText, STORABLE_TEXT_HINT)
   .refine(ackLinksOk, because("links must be http:// or https:// addresses", "web_url"));
 
+/** What a widget may also ask the privacy acknowledgement before (PrivacyAckSettings.alsoBefore, 1.0.46). */
+export const PRIVACY_ACK_ALSO_BEFORE = ["conversation", "search"] as const;
+export type PrivacyAckAlsoBefore = (typeof PRIVACY_ACK_ALSO_BEFORE)[number];
+
 /**
  * Acknowledgement of the privacy notice before the first question (1.0.43). Not a consent: the visitor
  * confirms having read the notice. Needs `privacyUrl`. Off by default.
@@ -609,6 +613,16 @@ export const PrivacyAckSettings = z.object({
   texts: TextByLanguage(AckText).default({}),
   /** Ask again after this many days; null = only when the notice address or a text changes. */
   reaskDays: z.number().int().min(1).max(3650).nullable().default(null),
+  /**
+   * What else waits for the acknowledgement (1.0.46), besides questions, requests for a person, messages to them and
+   * uploads, which always do: `conversation` (starting one), `search` (POST /v1/search and the help center's search).
+   * Absent or empty = neither; the data protection officer decides. Not part of the version: visitors are not asked again.
+   */
+  alsoBefore: z
+    .array(z.enum(PRIVACY_ACK_ALSO_BEFORE))
+    .max(PRIVACY_ACK_ALSO_BEFORE.length)
+    .refine((a) => new Set(a).size === a.length, "each at most once")
+    .optional(),
 });
 export type PrivacyAckSettings = z.infer<typeof PrivacyAckSettings>;
 
