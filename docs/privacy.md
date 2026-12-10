@@ -21,7 +21,7 @@ written to local disk besides logs and backups.
 | Searches | Text of `POST /v1/search` and help center search queries and result counts, for Insights | Query text only; no subject id |
 | Topic reports | Groups of similar questions with a few example questions | Example question text |
 | Knowledge | Documents, passages and their vectors | Only what your sources contain |
-| Console users and audit log | Name, e-mail, role, sign-ins; admin changes with IP, user agent and a redacted request body | Staff data |
+| Console users and audit log | Name, e-mail, role. With the console's own passwords: the password as an argon2id hash, and the two-step verification data: the authenticator secret (encrypted with `SECRET_KEY`), passkeys (public key, the name the person gave it, when it was last used) and recovery codes (a keyed hash, marked when used), each kept until it is replaced or removed, the second factor is reset or the account is deleted. Open sessions with IP address and browser, until they end (`CONSOLE_SESSION_HOURS`, 12 hours by default, or sign-out). Sign-ins and admin changes in the audit log, with IP, user agent and a redacted request body (`AUDIT_RETENTION_DAYS`, 400 days by default). Failed sign-in counters keyed by an HMAC of the e-mail and of the address (never either itself), removed 7 days after the last attempt | Staff data |
 | Rate-limit counters | Counters keyed by an HMAC (keyed from `SECRET_KEY`) of the subject id or IP address | No plain IP addresses; the keyed hashes are kept at most 2 days |
 | Usage ledger | Per tenant, widget and UTC day: model tokens in and out and the number of answers | No identifier: no text, no conversation or message id, no subject id |
 
