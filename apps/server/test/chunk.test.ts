@@ -54,6 +54,44 @@ describe("chunkText heading paths", () => {
     // The same after a deep heading without text, and after one that a shallower heading than the title's sections ends.
     expect(headings(md(["# T", "a.", "##### Note", "### Later", "c."]), "T")).toEqual(["T", "T › Later"]);
     expect(headings(md(["## S", "a.", "###### Note", "#### Later", "c.", "# Z", "d."]))).toEqual(["S", "S › Later", "Z"]);
+    // The same where the deep level is already the level of the parent's sections (an earlier sibling has it).
+    expect(headings(md(["# T", "a.", "### Avviso", "x.", "### In breve", "b.", "## Section", "c.", "### Sub", "d."]), "T")).toEqual([
+      "T",
+      "T › Avviso",
+      "T › In breve",
+      "T › Section",
+      "T › Section › Sub",
+    ]);
+    expect(headings(md(["### Avviso", "x.", "### In breve", "b.", "## Section", "c.", "### Sub", "d."]))).toEqual(["Avviso", "In breve", "Section", "Section › Sub"]);
+    expect(headings(md(["# T", "a.", "##### Box", "x.", "##### Note", "### Later", "c."]), "T")).toEqual(["T", "T › Box", "T › Later"]);
+    expect(headings(md(["## S", "a.", "###### Box", "y.", "###### Note", "#### Later", "c.", "# Z", "d."]))).toEqual(["S", "S › Box", "S › Later", "Z"]);
+  });
+
+  it("keeps the usual outline when the deeper heading is the first of its level there (a box, a subtitle)", () => {
+    // A category page: a box (h4) before the list, whose service cards (h4) sit under «Elenco Servizi» (h3).
+    const category = md(["# Salute", "#### Salute", "intro.", "##### Tutti i servizi", "list.", "### Elenco Servizi", "#### Servizio A", "a.", "#### Servizio B", "b.", "### Non hai trovato le risposte?", "#### Richiedi assistenza", "Compila il modulo."]);
+    expect(chunkText(category, "Salute").map((c) => [c.heading, c.content])).toEqual([
+      ["Salute › Salute", "intro."],
+      ["Salute › Salute › Tutti i servizi", "list."],
+      ["Salute › Elenco Servizi › Servizio A", "a."],
+      ["Salute › Elenco Servizi › Servizio B", "b."],
+      ["Salute › Non hai trovato le risposte? › Richiedi assistenza", "Compila il modulo."],
+    ]);
+    // A box before h3 sections, with text and without.
+    expect(headings(md(["# T", "a.", "##### Note", "b.", "### Later", "c.", "#### Part", "d.", "##### Detail", "e."]), "T")).toEqual(["T", "T › Note", "T › Later", "T › Later › Part", "T › Later › Part › Detail"]);
+    expect(headings(md(["# T", "##### Note", "### Later", "c.", "#### Part", "d.", "##### Detail", "e."]), "T")).toEqual(["T", "T › Later", "T › Later › Part", "T › Later › Part › Detail"]);
+    // A Markdown guide with an empty h4 subtitle, then h3 chapters with h4 parts.
+    expect(headings(md(["# Guide", "#### Version 2.0", "### Installation", "text.", "#### Windows", "win.", "#### Linux", "lin.", "### Usage", "use."]), "Guide")).toEqual([
+      "Guide",
+      "Guide › Installation",
+      "Guide › Installation › Windows",
+      "Guide › Installation › Linux",
+      "Guide › Usage",
+    ]);
+    // Word chapters that skip to h3, with an h4 note first.
+    expect(headings(md(["# Cap 1", "uno.", "#### Nota", "n.", "### 1.1", "x.", "#### 1.1.1", "y.", "# Cap 2", "due."]), "Cap 1")).toEqual(["Cap 1", "Cap 1 › Nota", "Cap 1 › 1.1", "Cap 1 › 1.1 › 1.1.1", "Cap 2"]);
+    // A box deeper than the sections, and a section one level under the title later.
+    expect(headings(md(["# T", "#### Box", "b.", "### Sez", "#### Sub", "s.", "## Capitolo", "c."]), "T")).toEqual(["T › Box", "T › Sez › Sub", "T › Capitolo"]);
   });
 
   it("keeps a component's headings inside the section they belong to (inverted levels)", () => {
@@ -74,16 +112,23 @@ describe("chunkText heading paths", () => {
 
   it("closes a run of out-of-place headings when a section of the same level comes back", () => {
     // The section has text of its own before the timeline: the timeline keeps its usual path, the next section goes back.
-    const withIntro = md(["# S", "a.", "##### Tempi", "Le fasi:", "### Entro 10 giorni", "#### Esito", "Ricevi l'esito.", "##### Costi", "Gratis."]);
-    expect(headings(withIntro, "S")).toEqual(["S", "S › Tempi", "S › Entro 10 giorni › Esito", "S › Costi"]);
+    // Each timeline follows another section of its level, as on real service pages.
+    const withIntro = md(["# S", "a.", "##### A chi è rivolto", "Tutti.", "##### Tempi", "Le fasi:", "### Entro 10 giorni", "#### Esito", "Ricevi l'esito.", "##### Costi", "Gratis."]);
+    expect(headings(withIntro, "S")).toEqual(["S", "S › A chi è rivolto", "S › Tempi", "S › Entro 10 giorni › Esito", "S › Costi"]);
     // A run that goes deeper than the section and back up within itself.
-    const deep = md(["# S", "a.", "##### Tempi", "### Fase 1", "#### Passo", "one.", "###### Nota", "n.", "### Fase 2", "two.", "##### Costi", "Gratis.", "##### Contatti", "Tel."]);
-    expect(headings(deep, "S")).toEqual(["S", "S › Tempi › Fase 1 › Passo", "S › Tempi › Fase 1 › Passo › Nota", "S › Tempi › Fase 2", "S › Costi", "S › Contatti"]);
+    const deep = md(["# S", "a.", "##### A chi", "x.", "##### Tempi", "### Fase 1", "#### Passo", "one.", "###### Nota", "n.", "### Fase 2", "two.", "##### Costi", "Gratis.", "##### Contatti", "Tel."]);
+    expect(headings(deep, "S")).toEqual(["S", "S › A chi", "S › Tempi › Fase 1 › Passo", "S › Tempi › Fase 1 › Passo › Nota", "S › Tempi › Fase 2", "S › Costi", "S › Contatti"]);
     // A section one level under the title in between: an ordinary section, nothing goes back.
-    expect(headings(md(["# S", "a.", "#### A", "b.", "### B", "c.", "## C", "d.", "#### D", "e."]), "S")).toEqual(["S", "S › A", "S › B", "S › C", "S › C › D"]);
+    expect(headings(md(["# S", "a.", "#### A0", "z.", "#### A", "b.", "### B", "c.", "## C", "d.", "#### D", "e."]), "S")).toEqual(["S", "S › A0", "S › A", "S › B", "S › C", "S › C › D"]);
     // Two timelines in two sections.
-    const two = md(["# S", "##### Tempi", "### Entro 5 giorni", "#### Passo", "uno.", "##### Scadenze", "### 31 marzo", "#### Domande", "due.", "##### Costi", "Gratis."]);
-    expect(headings(two, "S")).toEqual(["S › Tempi › Entro 5 giorni › Passo", "S › Scadenze › 31 marzo › Domande", "S › Costi"]);
+    const two = md(["# S", "##### A chi", "x.", "##### Tempi", "### Entro 5 giorni", "#### Passo", "uno.", "##### Scadenze", "### 31 marzo", "#### Domande", "due.", "##### Costi", "Gratis."]);
+    expect(headings(two, "S")).toEqual(["S › A chi", "S › Tempi › Entro 5 giorni › Passo", "S › Scadenze › 31 marzo › Domande", "S › Costi"]);
+    // A section with a heading of its own before the run: the run keeps its usual places.
+    const sub = md(["# S", "##### A chi", "a.", "##### Tempi", "###### Nota", "n.", "### Entro", "#### Passo", "p.", "##### Costi", "c."]);
+    expect(headings(sub, "S")).toEqual(["S › A chi", "S › Tempi › Nota", "S › Entro › Passo", "S › Costi"]);
+    // Inside a run, no other run is looked for: a run whose headings go deeper than its section keeps their outline.
+    const inner = md(["# S", "#### A", "a.", "#### X", "x.", "### Y", "###### D0", "d0.", "###### D", "d.", "##### E", "e.", "###### F", "f.", "#### Z", "z."]);
+    expect(headings(inner, "S")).toEqual(["S › A", "S › X", "S › Y › D0", "S › Y › D", "S › Y › E", "S › Y › E › F", "S › Z"]);
   });
 });
 

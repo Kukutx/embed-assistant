@@ -64,8 +64,9 @@ export function chunkText(text: string, title: string): Chunk[] {
  * shallower level, as in any outline, with one exception for headings a page component writes at its own fixed
  * levels inside a section (a timeline's h3 dates and h4 steps inside an h5 «Tempi e scadenze»).
  *
- * After a heading X of level L under a parent of level P, a heading of a level between P+1 and L (shallower than X,
- * yet deeper than any section of X's parent should start) is out of place. When a heading of level L comes back
+ * After a heading X of level L under a parent of level P, where L is already the level of the parent's sections (an
+ * earlier heading of level L has the same parent), a heading of a level between P+1 and L (shallower than X, yet
+ * deeper than any section of X's parent should start) is out of place. When a heading of level L comes back
  * before any of level P+1 or shallower, the out-of-place headings belonged to X's section, and the one that comes
  * back follows X under X's parent instead of standing below them. Without that return, or with a heading of level P+1
  * (an ordinary new section), the usual outline holds. When X has no text of its own (the out-of-place headings follow
@@ -93,7 +94,10 @@ function outline(heads: Heading[]): number[] {
         const p = stack.at(-1) ?? -1;
         const under = p >= 0 ? level[p]! : top;
         const L = heads[x]!.level;
-        if (under + 1 < heads[i]!.level && heads[i]!.level < L) {
+        // X's level counts as the sections' level only after an earlier sibling of that level: a first deeper heading
+        // is often a box or subtitle before the real sections (a category page's h4 box before its h3 list).
+        const established = parent.some((q, k) => k < x && q === p && heads[k]!.level === L);
+        if (established && under + 1 < heads[i]!.level && heads[i]!.level < L) {
           let j = i + 1;
           while (j < heads.length && heads[j]!.level !== L && heads[j]!.level > under + 1) j++;
           if (j < heads.length && heads[j]!.level === L) {
