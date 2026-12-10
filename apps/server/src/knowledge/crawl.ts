@@ -4,7 +4,6 @@
  * (https://x.example/help/ crawls /help/...), honours robots.txt for `*` and
  * our own agent, and skips assets that cannot hold an answer.
  */
-import { outboundProblem } from "../lib/outbound.js";
 import { blockedBy, DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
 export const CRAWLER_AGENT = "m-ai-a";
@@ -113,17 +112,42 @@ export class RobotsUnreachable extends Error {}
 /** The site did not answer at all (no connection, no answer in time, a certificate not verified): nothing may be read. */
 export class SiteUnreachable extends Error {}
 
-/** Why a request got no answer, in a few words: never a server's own text (lib/outbound.ts). */
-function noAnswer(err: unknown, allowPrivate: boolean): string {
-  const p = outboundProblem(err, allowPrivate, "INGEST_ALLOW_PRIVATE_NETWORKS");
-  if (p.code === "timeout") return "no answer in time";
-  if (p.code === "tls") return "its TLS certificate could not be verified";
-  // The network error's code (ECONNREFUSED, ENOTFOUND…), which fetch keeps in a cause.
+/** Network error codes (Node, undici) in plain words. */
+const NO_ANSWER = new Map<string, string>([
+  ["ETIMEDOUT", "no answer in time"],
+  ["UND_ERR_CONNECT_TIMEOUT", "no answer in time"],
+  ["UND_ERR_HEADERS_TIMEOUT", "no answer in time"],
+  ["UND_ERR_BODY_TIMEOUT", "no answer in time"],
+  ["ERR_TLS_HANDSHAKE_TIMEOUT", "no answer in time"],
+  ["ECONNREFUSED", "the connection was refused"],
+  ["ENOTFOUND", "the name was not found"],
+  ["EAI_AGAIN", "the name could not be looked up for now"],
+  ["ECONNRESET", "the connection was closed"],
+  ["UND_ERR_SOCKET", "the connection was closed"],
+  ["EHOSTUNREACH", "the network does not reach it"],
+  ["ENETUNREACH", "the network does not reach it"],
+]);
+/** Certificate checks that failed (Node's TLS and OpenSSL codes). */
+const CERTIFICATE = /^(?:CERT_|ERR_TLS_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|HOSTNAME_MISMATCH$)/;
+
+/**
+ * Why a request got no answer, in plain words. Read from the error codes and names of the error and its causes
+ * (fetch keeps the network error in a cause), never from message text: a host name such as ssl.invalid or
+ * timeout.invalid is in the message. A code without words follows "no connection".
+ */
+export function whyNoAnswer(err: unknown): string {
+  const chain: { code: string; name: string }[] = [];
   for (let e = err, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
-    const code = (e as { code?: unknown }).code;
-    if (typeof code === "string" && /^E[A-Z_]+$/.test(code)) return code;
+    const x = e as { code?: unknown; name?: unknown };
+    chain.push({ code: typeof x.code === "string" ? x.code : "", name: typeof x.name === "string" ? x.name : "" });
   }
-  return "no connection";
+  const known = chain.find((l) => NO_ANSWER.has(l.code));
+  if (known) return NO_ANSWER.get(known.code)!;
+  if (chain.some((l) => l.name === "TimeoutError" || l.name === "AbortError")) return "no answer in time";
+  if (chain.some((l) => CERTIFICATE.test(l.code))) return "its TLS certificate could not be verified";
+  if (chain.some((l) => l.code.startsWith("ERR_SSL_"))) return "the secure connection could not be set up";
+  const other = chain.find((l) => /^[A-Z][A-Z0-9_]{2,}$/.test(l.code));
+  return other ? `no connection: ${other.code}` : "no connection";
 }
 
 /**
@@ -132,14 +156,14 @@ function noAnswer(err: unknown, allowPrivate: boolean): string {
  * 429 throws RobotsUnreachable (RFC 9309, "unreachable": nothing may be crawled); a site that does not answer at all
  * throws SiteUnreachable, with its cause.
  */
-export async function fetchRobots(origin: string, opts: { allowPrivate: boolean }): Promise<Robots> {
+export async function fetchRobots(origin: string, opts: { allowPrivate: boolean; timeoutMs?: number }): Promise<Robots> {
   let res: Awaited<ReturnType<typeof safeFetch>>;
   try {
     res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
   } catch (err) {
     if (blockedBy(err)) return { allow: [], disallow: [], sitemaps: [] };
     // Nothing answered: the address or the site is the problem, not its robots.txt.
-    throw new SiteUnreachable(`the site does not answer at ${origin} (${noAnswer(err, opts.allowPrivate)}), so no page was read and nothing changed`);
+    throw new SiteUnreachable(`the site does not answer at ${origin} (${whyNoAnswer(err)}), so no page was read and nothing changed`);
   }
   // 429 asks to come back later, as a server error does.
   if (res.status >= 500 || res.status === 429) throw new RobotsUnreachable(`robots.txt answered HTTP ${res.status}`);
