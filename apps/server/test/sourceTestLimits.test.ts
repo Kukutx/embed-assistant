@@ -168,19 +168,21 @@ describe.skipIf(!DB)("the test routes (postgres)", () => {
     expect(hits.get("/busy")).toBe(1);
   });
 
-  it(`lets a tenant run ${SOURCE_TESTS_PER_MINUTE} tests a minute, both kinds together, then answers 429 without calling the site`, async () => {
-    const other = generateAdminKey();
-    await insertAdminKey(sql, await createTenant(sql, "Another"), "test", other.hash, other.prefix);
+  it(`lets a tenant run ${SOURCE_TESTS_PER_MINUTE} tests a minute, both kinds and all its keys together, then answers 429 without calling the site`, async () => {
+    const tenant = await createTenant(sql, "Another");
+    const keys = [generateAdminKey(), generateAdminKey()];
+    for (const [i, k] of keys.entries()) await insertAdminKey(sql, tenant, `test ${i + 1}`, k.hash, k.prefix);
     const test = (key: string, n: number) =>
       app.request(`/v1/admin/sources/${n % 2 ? "test-feed" : "test-api"}`, {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: JSON.stringify(n % 2 ? { url: `${base}/busy`, feed: {} } : { url: `${base}/busy`, config: { itemsPath: "data", fields: { title: "title", body: "text" } } }),
       });
-    for (let n = 0; n < SOURCE_TESTS_PER_MINUTE; n++) expect((await test(other.key, n)).status, `test ${n + 1}`).toBe(400);
+    // Two admin keys of the tenant, half of the tests each, of both kinds.
+    for (let n = 0; n < SOURCE_TESTS_PER_MINUTE; n++) expect((await test(keys[n % 2]!.key, n >> 1)).status, `test ${n + 1}`).toBe(400);
     expect(hits.get("/busy")).toBe(SOURCE_TESTS_PER_MINUTE);
-    for (const n of [0, 1]) {
-      const refused = await test(other.key, n);
+    for (const [i, n] of [[0, 0], [1, 1]] as const) {
+      const refused = await test(keys[i]!.key, n);
       expect(refused.status).toBe(429);
       expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
       expect(((await refused.json()) as { error: { code: string; details: unknown } }).error).toMatchObject({ code: "rate_limited", details: { limit: SOURCE_TESTS_PER_MINUTE, windowSeconds: 60 } });
