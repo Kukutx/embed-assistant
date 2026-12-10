@@ -510,6 +510,25 @@ describe("loader, a widget the server refuses on this page (1.0.46)", () => {
     expect(document.querySelector("[data-m-ai-a]")).toBeNull();
   });
 
+  it("search() after the refusal when the chat had been mounted: refused with the reason; close() and identify() reach nothing", async () => {
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)));
+    const calls: string[] = [];
+    const handle = { open: () => calls.push("open"), close: () => calls.push("close"), toggle() {}, ask() {}, setContext: () => calls.push("setContext"), identify: () => calls.push("identify"), search: async () => (calls.push("search"), []), showHelp() {}, destroy: () => calls.push("destroy"), isOpen: () => false };
+    window.__mAiAMount = () => handle as unknown as AppHandle;
+    await load({ "data-widget-id": "wgt_1" });
+    api().open();
+    await vi.waitFor(() => expect(calls).toEqual(["open"]));
+    answer({ ok: false, status: 403, json: async () => ({}) } as unknown as Response);
+    await vi.waitFor(() => expect(calls).toContain("destroy"));
+    await expect(api().search("orari")).rejects.toThrow("config 403");
+    api().close();
+    api().identify(null);
+    api().setContext({ page: "x" } as never);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toEqual(["open", "destroy"]);
+  });
+
   it("refused while the chat UI is still on its way: it is not started when it arrives, nothing opens (no open event)", async () => {
     let answer!: (r: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)));

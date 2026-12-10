@@ -481,6 +481,8 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
         // A chat the page opened meanwhile goes too, and a search it asked for is refused.
         if (refused) {
           app?.destroy();
+          // Gone: close(), identify() and setContext() reach nothing, and a search is refused like the rest.
+          app = null;
           host.remove();
           drop(refused);
         }
