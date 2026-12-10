@@ -79,8 +79,15 @@ export function searchTokens(text: string): string[] {
   return out;
 }
 
+/** Text without the addresses of its Markdown links (`[text](https://…)` becomes `[text]`). */
+export const withoutLinkTargets = (text: string): string => text.replace(/\]\((?:[^()\s]|\([^()\s]*\))+\)/g, "]");
+
+/**
+ * The words a passage is found by. Link addresses are left out (the link's text stays): a page's links would
+ * add the site's name, "https", "www" and path words to every passage that has one.
+ */
 export function toSearchText(text: string): string {
-  return searchTokens(text).join(" ");
+  return searchTokens(withoutLinkTargets(text)).join(" ");
 }
 
 const SUFFIXES = ["ations", "ation", "ments", "ment", "ings", "ing", "ions", "ion", "ies", "ed", "es", "ly", "s"];

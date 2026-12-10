@@ -1,4 +1,5 @@
 import { parse, type HTMLElement, type Node, NodeType } from "node-html-parser";
+import { withoutLinkTargets } from "./tokenize.js";
 
 export interface ExtractedPage {
   title: string;
@@ -12,6 +13,9 @@ export interface ExtractedPage {
   published: string | null;
   modified: string | null;
 }
+
+/** The base address of HTML that has none (a Word file, an API field, an uploaded page): its relative links lead nowhere. */
+export const NO_BASE_URL = "https://invalid.local/";
 
 const DROP = "script,style,noscript,svg,canvas,iframe,form,nav,footer,header,aside,template,[aria-hidden=true],[hidden]";
 
@@ -56,7 +60,7 @@ function sourceMainLength(html: string): number {
     .replace(/\s+/g, "").length;
 }
 
-/** Readable text (markdown-ish, keeps headings and lists) from an HTML page. */
+/** Readable text (markdown-ish, keeps headings, lists and the address of links) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
   const root = parsePage(html);
   const meta = (sel: string) => decode(root.querySelector(sel)?.getAttribute("content")?.trim() ?? "");
@@ -79,11 +83,12 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
     .filter((u): u is string => u !== null);
 
   const dates = pageDates(html, meta);
+  const ctx = linkContext(root, baseUrl);
   const main = contentRoot(root);
   for (const el of main.querySelectorAll(DROP)) el.remove();
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
-  walk(main, out);
+  walk(main, out, ctx);
   const text = out
     .join("")
     .replace(/[ \t]+\n/g, "\n")
@@ -275,8 +280,95 @@ function readableLength(node: Node, skip: Set<HTMLElement>): number {
   return n;
 }
 
+interface LinkContext {
+  /** What relative links resolve against (the page, or its `<base href>`); null when the HTML has no address. */
+  base: URL | null;
+  /** The page itself: links to it are in-page anchors. */
+  page: URL | null;
+  /** Inside a link: a link in it is not a link of its own. */
+  inLink: boolean;
+}
+
+function linkContext(root: HTMLElement, baseUrl: string): LinkContext {
+  const url = (s: string | undefined, against?: URL | null) => {
+    try {
+      return s ? (against ? new URL(s, against) : new URL(s)) : null;
+    } catch {
+      return null;
+    }
+  };
+  const page = baseUrl === NO_BASE_URL ? null : url(baseUrl);
+  return { base: url(root.querySelector("base[href]")?.getAttribute("href")?.trim(), page) ?? page, page, inLink: false };
+}
+
+/** A link's target, kept in the text: a web page or file (http, https), an e-mail address, a phone number. */
+type LinkTarget = { kind: "web" | "mail"; href: string; shown: string } | { kind: "tel"; number: string };
+
+/** Longer addresses (tracking or session data) are left out. */
+const LINK_MAX = 2000;
+
+function linkTarget(a: HTMLElement, ctx: LinkContext): LinkTarget | null {
+  // The parser decodes entities in attribute values.
+  const href = (a.getAttribute("href") ?? "").trim();
+  if (!href || /^#(?![/!])/.test(href) || href.length > LINK_MAX) return null;
+  let u: URL;
+  try {
+    u = ctx.base ? new URL(href, ctx.base) : new URL(href);
+  } catch {
+    // A relative address without a page to resolve it against.
+    return null;
+  }
+  if (u.protocol === "http:" || u.protocol === "https:") {
+    const p = ctx.page;
+    // The page itself or one of its sections; `#/…` and `#!…` are routes of a single-page app.
+    if (p && u.origin === p.origin && u.pathname === p.pathname && u.search === p.search && !/^#[/!]/.test(u.hash)) return null;
+    // Characters that would end a Markdown link or a table cell early, percent-encoded.
+    const out = u.href.replace(/[()|<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+    return { kind: "web", href: out, shown: u.href };
+  }
+  if (u.protocol === "mailto:") {
+    const address = safeDecode(u.pathname);
+    // Without an address it is a share button ("send this page by e-mail").
+    if (!address || !/^[^\s@()[\]<>]+@[^\s@()[\]<>]+$/.test(address.split(",")[0]!)) return null;
+    return { kind: "mail", href: `mailto:${address}`, shown: address };
+  }
+  if (u.protocol === "tel:") {
+    const number = (safeDecode(u.pathname) ?? "").replace(/\s+/g, " ").trim();
+    if (!/^\+?[\d ().\-/]+$/.test(number) || (number.match(/\d/g)?.length ?? 0) < 3) return null;
+    return { kind: "tel", number };
+  }
+  return null;
+}
+
+function safeDecode(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A link in the text: `[text](address)`, as answers write links and the widget shows them; a phone number
+ * after its text, since the widget does not open `tel:` links. Text that already is the address stays as it is.
+ */
+function asLink(text: string, target: LinkTarget): string {
+  if (target.kind === "tel") {
+    const digits = (s: string) => s.replace(/\D/g, "");
+    const own = digits(text);
+    return own.length >= 3 && digits(target.number).endsWith(own) ? text : `${text} (${target.number})`;
+  }
+  const bare = (s: string) => s.toLowerCase().replace(/^(?:https?:\/\/|mailto:)?(?:www\.)?/, "").replace(/\/$/, "");
+  if (bare(text) === bare(target.shown) || /[[\]]/.test(text)) return text;
+  return `[${text}](${target.href})`;
+}
+
+const BLOCK_INSIDE = "p,div,section,article,ul,ol,li,table,tr,blockquote,dl,dt,dd,figure,main,pre,h1,h2,h3,h4,h5,h6";
+/** Text of a block link (a card) that names it when it has no heading. */
+const LINK_LABEL_MAX = 100;
+
 /** Appends the node's text to `out`; returns how many headings it holds. */
-function walk(node: Node, out: string[]): number {
+function walk(node: Node, out: string[], ctx: LinkContext): number {
   if (node.nodeType === NodeType.TEXT_NODE) {
     out.push(decode(node.rawText).replace(/\s+/g, " "));
     return 0;
@@ -286,7 +378,18 @@ function walk(node: Node, out: string[]): number {
   const tag = el.tagName?.toLowerCase() ?? "";
   const h = /^h([1-6])$/.exec(tag);
   if (h) {
-    out.push(`\n\n${"#".repeat(Number(h[1]))} ${decode(el.text).replace(/\s+/g, " ").trim()}\n\n`);
+    const text = plain(el.text);
+    out.push(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
+    // The address of a link in the heading (a card's page, a file) goes on a line of its own under it.
+    if (!ctx.inLink) {
+      const lines = el.querySelectorAll("a").flatMap((a) => {
+        const target = linkTarget(a, ctx);
+        const label = plain(a.text);
+        const line = target && label ? asLink(label, target) : "";
+        return line && line !== label ? [line] : [];
+      });
+      if (lines.length) out.push(`${lines.join("\n\n")}\n\n`);
+    }
     return 1;
   }
   if (tag === "pre") {
@@ -297,15 +400,32 @@ function walk(node: Node, out: string[]): number {
     out.push("\n");
     return 0;
   }
+  const target = tag === "a" && !ctx.inLink ? linkTarget(el, ctx) : null;
+  if (target && !el.querySelector(BLOCK_INSIDE)) {
+    const inner: string[] = [];
+    for (const child of el.childNodes) walk(child, inner, { ...ctx, inLink: true });
+    const raw = inner.join("");
+    const text = raw.replace(/\s+/g, " ").trim();
+    // Spaces at its edges stay outside the brackets.
+    out.push(text ? `${/^\s/.test(raw) ? " " : ""}${asLink(text, target)}${/\s$/.test(raw) ? " " : ""}` : /\s/.test(raw) ? " " : "");
+    return 0;
+  }
   if (tag === "li") out.push("\n- ");
   const block = /^(p|div|section|article|ul|ol|table|tr|blockquote|dl|dt|dd|figure|main)$/.test(tag);
   if (block) out.push("\n\n");
   if (tag === "td" || tag === "th") out.push(" | ");
   const inner: string[] = [];
   let headings = 0;
-  for (const child of el.childNodes) headings += walk(child, inner);
+  const within = target ? { ...ctx, inLink: true } : ctx;
+  for (const child of el.childNodes) headings += walk(child, inner, within);
   out.push(headings === 1 ? kickerAfterHeading(inner.join("")) : inner.join(""));
   if (block) out.push("\n\n");
+  if (target) {
+    // A link around blocks (a card): its address after them, named by its heading or its short text.
+    const label = plain(el.querySelector("h1,h2,h3,h4,h5,h6")?.text ?? "") || plain(el.text);
+    const line = label && label.length <= LINK_LABEL_MAX ? asLink(label, target) : "";
+    if (line && line !== label) out.push(`\n\n${line}\n\n`);
+  }
   return headings;
 }
 
@@ -377,14 +497,15 @@ const KICKER_MAX = 80;
  * Cards on listing pages often put a category or date above their heading. Left in place, that
  * label ends the previous card's section and the card loses it, so the chunker gives one card's
  * date to its neighbour. For an element with a single heading, a short label before the heading
- * moves to just after it.
+ * moves to just after it. A link's address does not count in its length.
  */
 export function kickerAfterHeading(text: string): string {
   const m = /\n#{1,6} [^\n]*\n/.exec(text);
   if (!m || m.index === 0) return text;
   const before = text.slice(0, m.index);
   const label = before.trim();
-  if (!label || label.length > KICKER_MAX || /[.!?。！？]\s/.test(`${label} `) || label.includes("\n#")) return text;
+  const shown = withoutLinkTargets(label);
+  if (!label || shown.length > KICKER_MAX || /[.!?。！？]\s/.test(`${shown} `) || label.includes("\n#")) return text;
   return `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
 }
 

@@ -3,8 +3,12 @@
  * leaves elements open, the address of its links, no empty headings, no ARIA chrome, every named character reference.
  */
 import { describe, expect, it } from "vitest";
+import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { chunkText } from "../src/knowledge/chunk.js";
-import { extractPage } from "../src/knowledge/html.js";
+import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
+import { extractDocument } from "../src/knowledge/extract.js";
+import { extractPage, NO_BASE_URL } from "../src/knowledge/html.js";
+import { toSearchText } from "../src/knowledge/tokenize.js";
 
 const site = "https://comune.example.it";
 
@@ -105,5 +109,85 @@ describe("page reader", () => {
     expect(text).toContain("## Due");
     expect(text).toContain("## Tre");
     expect(text).not.toContain("banner1");
+  });
+
+  it("keeps the address of links to other pages, files, e-mail and phone", () => {
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).toContain(`[Prenotazione appuntamenti](${site}/prenotazione-appuntamento?id_office=12)`);
+    expect(page.text).toContain(`[Modulo di cambio di residenza (PDF)](${site}/media/modulo-residenza.pdf)`);
+    expect(page.text).toContain("E-mail: [Scrivi all'ufficio](mailto:anagrafe@comune.example.it)");
+    // A phone number shown as the link's text stays as it is.
+    expect(page.text).toContain("Telefono: 035 1234567\n");
+
+    const url = `${site}/servizi/tari?lang=it`;
+    const { text } = extractPage(
+      `<html><head><title>TARI</title></head><body><main><h1>TARI</h1>
+        <p>Paga <a href="../pagamenti/tari?anno=2026&amp;rata=1">online</a>,<a href="https://pagopa.example.org/avvisi"> con pagoPA </a>o leggi <a href="https://www.comune.example.it/regolamento">www.comune.example.it/regolamento</a>.</p>
+        <p>Vai a <a href="#costi">Costi</a>, <a href="${url}#scadenze">Scadenze</a> o all'<a href="#/area-riservata">area riservata</a>; <a href="javascript:apri()">apri</a> o <a href="${url}">ricarica</a>.</p>
+        <p>Chiama il <a href="tel:+39%20035%20123%204567">numero verde</a>, <a href="tel:800123456">800 123 456</a> o <a href="mailto:tributi@comune.example.it">tributi@comune.example.it</a>.</p>
+        <p><a href="mailto:?subject=TARI">Inoltra</a> o <a href="mailto:tributi">scrivi</a>.</p>
+        <p>Una <a href="https://it.wikipedia.org/wiki/Tassa_(diritto)">tassa</a>, una tabella <a href="/tabella?a=1|2">tariffe [2026]</a>.</p>
+        <h3 id="costi"><a href="/media/tariffe-2026.pdf">Tariffe 2026</a></h3><p>Le tariffe.</p>
+        <a class="card" href="/servizi/rifiuti"><h4>Rifiuti</h4><p>Raccolta e calendario.</p></a>
+      </main></body></html>`,
+      url,
+    );
+    // Relative addresses resolved against the page; spaces at a link's edges stay outside it.
+    expect(text).toContain(`Paga [online](${site}/pagamenti/tari?anno=2026&rata=1), [con pagoPA](https://pagopa.example.org/avvisi) o leggi www.comune.example.it/regolamento.`);
+    // The page's own sections and itself are not links of their own; a single-page app's route is another page.
+    expect(text).toContain(`Vai a Costi, Scadenze o all'[area riservata](${url}#/area-riservata); apri o ricarica.`);
+    // A phone number after its text, since the widget does not open tel: links.
+    expect(text).toContain("Chiama il numero verde (+39 035 123 4567), 800 123 456 o tributi@comune.example.it.");
+    // An e-mail link without an address (a "send this page" button, a broken link) keeps its text only.
+    expect(text).toContain("Inoltra o scrivi.");
+    // Parentheses and table bars in an address are escaped; text with brackets keeps only its text.
+    expect(text).toContain("Una [tassa](https://it.wikipedia.org/wiki/Tassa_%28diritto%29), una tabella tariffe [2026].");
+    // A link in a heading goes on a line of its own under it; a link around a card after the card.
+    expect(text).toContain(`### Tariffe 2026\n\n[Tariffe 2026](${site}/media/tariffe-2026.pdf)\n\nLe tariffe.`);
+    expect(text).toContain(`#### Rifiuti\n\nRaccolta e calendario.\n\n[Rifiuti](${site}/servizi/rifiuti)`);
+    // The heading stays plain for the chunker.
+    expect(chunkText(text, "TARI").map((c) => c.heading)).toContain("TARI › Tariffe 2026");
+  });
+
+  it("keeps a card's linked label with its card, however long the link's address", () => {
+    const card = (topic: string, title: string) =>
+      `<div class="card"><div class="category-top"><a href="/argomenti/${"categoria-con-un-nome-lungo-".repeat(3)}${topic}">${topic}</a> <span>10/12/2026</span></div><h3>${title}</h3><p>Testo di ${title}.</p></div>`;
+    const page = extractPage(`<main><h1>Notizie</h1>${card("Tributi", "Scadenza TARI")}${card("Scuola", "Iscrizioni aperte")}</main>`, `${site}/notizie`);
+    const chunks = chunkText(page.text, page.title);
+    expect(chunks.map((c) => c.heading)).toEqual(["Notizie › Scadenza TARI", "Notizie › Iscrizioni aperte"]);
+    expect(chunks[1]!.content.startsWith("[Scuola](")).toBe(true);
+    expect(chunks[0]!.content).not.toContain("Scuola");
+  });
+
+  it("resolves links against <base href>", () => {
+    const { text } = extractPage(`<html><head><base href="/sezione/"></head><body><main><p><a href="modulo.pdf">Modulo</a></p></main></body></html>`, `${site}/pagina`);
+    expect(text).toBe(`[Modulo](${site}/sezione/modulo.pdf)`);
+  });
+
+  it("keeps only full addresses in HTML without a page: API fields and Word files", async () => {
+    // Word files: a table of contents points inside the file; a relative link leads nowhere.
+    const docx = extractPage(`<main><p><a href="#_Toc1">Indice</a></p><p>Vedi <a href="https://example.com/regole">le regole</a> e <a href="regole.html">la copia</a>.</p></main>`, NO_BASE_URL);
+    expect(docx.text).toBe("Indice\n\nVedi [le regole](https://example.com/regole) e la copia.");
+    // An uploaded page: the same.
+    const upload = await extractDocument(Buffer.from(`<html><body><main><p><a href="/x">Interno</a> <a href="https://example.com/y">Esterno</a></p></main></body></html>`), {
+      contentType: "text/html",
+      name: "pagina.html",
+    });
+    expect(upload.text).toBe("Interno [Esterno](https://example.com/y)");
+    // An API's HTML field (here the portal's relative topic links), read the same way.
+    const cfg = ApiSourceConfig.parse({ fields: { title: "t", body: "b" }, bodyFormat: "html" });
+    const item = {
+      t: "Anagrafe",
+      b: `<p>Argomenti: <a href="/argomenti/anagrafe" hreflang="it">Anagrafe</a>. Modulo: <a href="https://comune.example.it/modulo.pdf">scarica</a>, <a href="mailto:anagrafe@comune.example.it">scrivici</a>.</p>`,
+    };
+    const r = await renderItem(item, cfg, "https://comune.example.it/api/uffici.json");
+    expect(r.doc!.content).toBe("# Anagrafe\n\nArgomenti: Anagrafe. Modulo: [scarica](https://comune.example.it/modulo.pdf), [scrivici](mailto:anagrafe@comune.example.it).");
+    expect(r.doc!.content).not.toContain("invalid");
+  });
+
+  it("leaves link addresses out of the words a passage is found by", () => {
+    expect(toSearchText("Prenota [online](https://www.comune.example.it/prenota?id=4) o [qui](https://x.example/a_(b)) ora")).toBe("prenota online o qui ora");
+    // An address written as text is part of the text.
+    expect(toSearchText("Vai su https://comune.example.it")).toBe("vai su https comune example it");
   });
 });
