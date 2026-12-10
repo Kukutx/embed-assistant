@@ -2231,6 +2231,8 @@
 "Add a notice": "添加公告",
 "Pause and add a notice": "暂停并添加公告",
 "Until it is saved, visitors read only that the chat is paused.": "保存公告之前，访客只会看到聊天已暂停。",
+"Until it is saved, visitors read that the chat is paused, with the widget's links.": "保存公告之前，访客会看到聊天已暂停，以及该聊天组件的链接。",
+"Until it is saved, the other visitors read only that the chat is paused.": "保存公告之前，其他访客只会看到聊天已暂停。",
 "It stays visible after you resume too: remove it when you are done.": "恢复后公告仍会显示：处理完后请将其删除。",
 "{0} of 1 tool in use": "1 个工具中 {0} 个在用",
 "{0} of {1} tools in use": "{1} 个工具中 {0} 个在用",

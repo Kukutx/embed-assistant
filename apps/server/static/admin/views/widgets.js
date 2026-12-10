@@ -198,7 +198,16 @@ function pauseDialog(w, canAdd = false) {
                 dlg.close();
               },
             }),
-            h("span", { class: "small muted", text: tx("Until it is saved, visitors read only that the chat is paused.") }),
+            // Until then, what the paused chat shows: the main texts' links, or nothing besides saying so (a language with
+            // its own notice or links, named just above, shows those).
+            h("span", {
+              class: "small muted",
+              text: shows.links
+                ? tx("Until it is saved, visitors read that the chat is paused, with the widget's links.")
+                : shows.noticeIn.length || shows.linksIn.length
+                  ? tx("Until it is saved, the other visitors read only that the chat is paused.")
+                  : tx("Until it is saved, visitors read only that the chat is paused."),
+            }),
           )
         : null;
     const options = [

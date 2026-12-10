@@ -2231,6 +2231,8 @@
 "Add a notice": "Aggiungi un avviso",
 "Pause and add a notice": "Sospendi e aggiungi un avviso",
 "Until it is saved, visitors read only that the chat is paused.": "Finché non lo salvi, i visitatori leggono solo che la chat è sospesa.",
+"Until it is saved, visitors read that the chat is paused, with the widget's links.": "Finché non lo salvi, i visitatori leggono che la chat è sospesa, con i link del widget.",
+"Until it is saved, the other visitors read only that the chat is paused.": "Finché non lo salvi, gli altri visitatori leggono solo che la chat è sospesa.",
 "It stays visible after you resume too: remove it when you are done.": "Resta visibile anche dopo la ripresa: toglilo quando hai finito.",
 "{0} of 1 tool in use": "{0} di 1 strumento in uso",
 "{0} of {1} tools in use": "{0} di {1} strumenti in uso",

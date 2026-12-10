@@ -267,6 +267,8 @@ test("the pause dialog promises what every visitor reads, names the languages th
     await expect(addNotice(dialog)).toBeHidden();
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
     await expect(addNotice(dialog)).toBeVisible();
+    // Until the notice is saved, the links are what visitors read besides the pause.
+    await expect(dialog.locator(".choice-more")).toContainText("Until it is saved, visitors read that the chat is paused, with the widget's links.");
     await dialog.getByRole("radio", { name: /Hide the chat/ }).check();
     await expect(addNotice(dialog)).toBeHidden();
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -278,6 +280,7 @@ test("the pause dialog promises what every visitor reads, names the languages th
       "The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help. Only visitors who use the chat in Italian see a notice.",
     );
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await expect(dialog.locator(".choice-more")).toContainText("Until it is saved, the other visitors read only that the chat is paused.");
     await expectAccessible(page, { include: "dialog" });
     // On a small phone (320 px with text at 130 %: 246 px), the options and the button stay inside the dialog.
     const size = page.viewportSize();
@@ -309,6 +312,7 @@ test("the pause dialog promises what every visitor reads, names the languages th
     dialog = page.getByRole("dialog", { name: `Pause ${bare}` });
     await expect(noticeChoice(dialog)).toContainText("The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help.");
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await expect(dialog.locator(".choice-more")).toContainText("Until it is saved, visitors read only that the chat is paused.");
     await addNotice(dialog).click();
     await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
     await expect(form.getByText(stays)).toBeVisible();
