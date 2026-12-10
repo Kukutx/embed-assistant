@@ -469,8 +469,9 @@ export class Client {
   privacyAck(conversationId: string, version: string): Promise<PrivacyAckResult> {
     return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/privacy-ack`, { version });
   }
-  createConversation(): Promise<Conversation> {
-    return this.request("POST", "/v1/conversations", {});
+  /** `ack`: the version of the privacy notice the visitor acknowledged, recorded on the new conversation (and needed where the widget asks for it first). */
+  createConversation(ack?: string | null): Promise<Conversation> {
+    return this.request("POST", "/v1/conversations", ack ? { privacyAckVersion: ack } : {});
   }
   listConversations(cursor?: string): Promise<ConversationList> {
     return this.request("GET", `/v1/conversations?limit=30${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
@@ -500,16 +501,18 @@ export class Client {
       idempotencyKey,
     });
   }
-  search(query: string, limit = 5): Promise<SearchResponse> {
-    return this.request("POST", "/v1/search", { query: query.slice(0, 500), limit: Math.min(10, Math.max(1, Math.round(limit))) });
+  /** `ack`: as for createConversation, needed where the widget asks for it before a search. */
+  search(query: string, limit = 5, ack?: string | null): Promise<SearchResponse> {
+    return this.request("POST", "/v1/search", { query: query.slice(0, 500), limit: Math.min(10, Math.max(1, Math.round(limit))), ...(ack ? { privacyAckVersion: ack } : {}) });
   }
   helpCollections(): Promise<HelpCollectionList> {
     return this.request("GET", "/v1/help/collections");
   }
-  helpArticles(p: { collection?: string | undefined; q?: string | undefined; cursor?: string | null | undefined }): Promise<HelpArticleList> {
+  helpArticles(p: { collection?: string | undefined; q?: string | undefined; cursor?: string | null | undefined; ack?: string | null | undefined }): Promise<HelpArticleList> {
     const q = new URLSearchParams();
     if (p.collection) q.set("collection", p.collection);
     if (p.q) q.set("q", p.q.slice(0, 500));
+    if (p.q && p.ack) q.set("privacyAckVersion", p.ack);
     if (p.cursor) q.set("cursor", p.cursor);
     const qs = q.toString();
     return this.request("GET", `/v1/help/articles${qs ? `?${qs}` : ""}`);

@@ -154,10 +154,71 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await dialog.getByLabel("Text", { exact: true }).first().fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
     await dialog.getByRole("button", { name: "Remove language" }).last().click();
     await dialog.getByLabel("Ask again after (days)").fill("180");
+    // After the save, the widget's readiness check, which opens when the widget is not ready yet.
+    let checked = page.waitForResponse((r) => r.url().includes(`/v1/admin/widgets/${widget.id}/readiness`));
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
+    await checked;
+    const readiness = page.getByRole("dialog", { name: /^Readiness of / });
+    if (await readiness.count()) await readiness.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
     const saved = await (await request.get(`/v1/admin/widgets/${widget.id}`, { headers })).json();
     expect(saved.theme.privacyAck).toEqual({ enabled: true, texts: { en: "I have read the [privacy notice] and the [terms of use](https://www.example.org/terms)." }, reaskDays: 180 });
+
+    // What else waits for it (1.0.46): off until the data protection officer decides, then saved as ticked.
+    await page.locator("tr", { hasText: "Privacy test" }).getByRole("button", { name: "Edit" }).click();
+    const also = dialog.getByRole("group", { name: "Also ask before" });
+    await expect(also.getByLabel("A new conversation")).not.toBeChecked();
+    await expect(also.getByLabel("A search")).not.toBeChecked();
+    await also.getByLabel("A search").check();
+    checked = page.waitForResponse((r) => r.url().includes(`/v1/admin/widgets/${widget.id}/readiness`));
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await checked;
+    if (await readiness.count()) await readiness.getByRole("button", { name: "Close" }).first().click();
+    expect((await (await request.get(`/v1/admin/widgets/${widget.id}`, { headers })).json()).theme.privacyAck.alsoBefore).toEqual(["search"]);
+    await page.locator("tr", { hasText: "Privacy test" }).getByRole("button", { name: "Edit" }).click();
+    await expect(dialog.getByRole("group", { name: "Also ask before" }).getByLabel("A search")).toBeChecked();
+  } finally {
+    await remove();
+  }
+});
+
+test("a file sent before the acknowledgement waits in the tray while the notice is asked for", async ({ page, request }) => {
+  const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE });
+  try {
+    expect((await request.patch(`/v1/admin/widgets/${widget.id}`, { headers, data: { features: { attachments: true } } })).status()).toBe(200);
+    // The built-in answers read no files: the chat is told they are taken, so it offers to attach one.
+    await page.route(`**/v1/widgets/${widget.id}/config`, async (route) => {
+      const res = await route.fetch();
+      const cfg = await res.json();
+      await route.fulfill({ response: res, json: { ...cfg, features: { ...cfg.features, files: true } } });
+    });
+    await page.goto(`/demo?widget=${widget.id}`);
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
+    const input = page.getByRole("textbox").last();
+    await expect(input).toBeVisible();
+    // Switched on after the chat read its settings: they say nothing of it, so only the server can ask.
+    const on = await request.patch(`/v1/admin/widgets/${widget.id}`, { headers, data: { theme: { ...widget.theme, privacyUrl: NOTICE, privacyAck: { enabled: true } } } });
+    expect(on.status()).toBe(200);
+    await page.locator("input[type=file]").setInputFiles({ name: "form.txt", mimeType: "text/plain", buffer: Buffer.from("Name: Mario Rossi") });
+    await expect(page.locator(".ga-tray-item")).toHaveCount(1);
+    await input.fill("Is my form complete?");
+    // The browser logs the refused upload; the chat handles it.
+    allowConsoleError(page, /status of 428 .*\/v1\/conversations\/conv_\w+\/attachments/);
+    const uploads = [];
+    page.on("response", (r) => r.url().includes("/attachments") && uploads.push(r.status()));
+    await input.press("Enter");
+    const block = page.getByRole("group", { name: "Privacy notice", exact: true });
+    await expect(block).toBeVisible();
+    await expect(block.getByRole("button", { name: "I have read" })).toBeFocused();
+    // The server refused the file before storing it; it waits in the tray, without an error, with the question.
+    expect(uploads).toEqual([428]);
+    await expect(page.locator(".ga-tray-item")).toHaveCount(1);
+    await expect(page.locator(".ga-tray-error")).toHaveCount(0);
+    await expect(input).toHaveValue("Is my form complete?");
+    await expect(page.locator(".ga-msg-user")).toHaveCount(0);
+    await expectAccessible(page);
   } finally {
     await remove();
   }

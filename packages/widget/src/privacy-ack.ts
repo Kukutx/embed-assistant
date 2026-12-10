@@ -49,6 +49,12 @@ export function textFor(texts: Readonly<Record<string, string>>, locale: string 
 
 const DAY_MS = 86_400_000;
 
+/** "version,time" as the browser keeps an acknowledgement: of this version, recently enough for its `days` (reaskDays). */
+export const keptAck = (kept: string | null, version: string, days: number | null | undefined): boolean => {
+  const [v, at] = (kept ?? "").split(",");
+  return v === version && (!days || Date.now() - Number(at) < days * DAY_MS);
+};
+
 export class PrivacyAck {
   readonly el: HTMLDivElement;
   private readonly text: HTMLParagraphElement;
@@ -105,8 +111,7 @@ export class PrivacyAck {
   /** The visitor acknowledged this version here, recently enough: `days` are that version's (reaskDays of its notice). */
   given(version: string, days: number | null | undefined): boolean {
     // Given on this page and not written (storage blocked, full, or another identity's): that one counts.
-    const [v, at] = (this.mem || this.client.get("privacyAck") || "").split(",");
-    return v === version && (!days || Date.now() - Number(at) < days * DAY_MS);
+    return keptAck(this.mem || this.client.get("privacyAck"), version, days);
   }
 
   /** The version the visitor acknowledged, while the widget asks for one; else null. */
@@ -157,7 +162,9 @@ export class PrivacyAck {
     const v = `${n.version},${Date.now()}`;
     this.client.set("privacyAck", v);
     this.mem = this.client.get("privacyAck") === v ? "" : v;
+    // Once: render calls done() itself when the button had the focus.
+    const focused = (this.el.getRootNode() as ShadowRoot).activeElement === this.button;
     this.render();
-    this.done();
+    if (!focused) this.done();
   }
 }

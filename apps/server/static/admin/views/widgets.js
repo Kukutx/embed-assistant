@@ -343,8 +343,8 @@ function rowHint(hint, ...inputs) {
 
 /**
  * The acknowledgement of the privacy notice before the first question (1.0.43): on or off, a text per language,
- * and after how many days to ask again. It is an acknowledgement, not a consent. Fields are named after their
- * place in the API (theme.privacyAck.…), so a refused value is marked where it is.
+ * after how many days to ask again, and what else waits for it (1.0.46). It is an acknowledgement, not a consent.
+ * Fields are named after their place in the API (theme.privacyAck.…), so a refused value is marked where it is.
  */
 function privacyAckEditor(initial) {
   // The language alone, lowercase, as every text per language (the API takes pt, not pt-BR; a pt-BR visitor reads pt).
@@ -392,6 +392,17 @@ function privacyAckEditor(initial) {
     rows.lastElementChild?.querySelector("input")?.focus();
   });
   const reask = h("input", { type: "number", min: 1, max: 3650, value: initial?.reaskDays ?? "", placeholder: tx("Only when it changes"), name: "theme.privacyAck.reaskDays" });
+  // What else waits for it besides questions, files and requests for a person (the data protection officer decides).
+  const beforeBox = (value) => h("input", { type: "checkbox", value, checked: initial?.alsoBefore?.includes(value) === true, name: "theme.privacyAck.alsoBefore" });
+  const before = { conversation: beforeBox("conversation"), search: beforeBox("search") };
+  const alsoBefore = h(
+    "fieldset",
+    { class: "field" },
+    h("legend", { text: tx("Also ask before") }),
+    checkWithHint(before.conversation, tx("A new conversation"), tx("Matters only for other apps that use the API: the chat itself starts a conversation only with the first question or request for a person, after the acknowledgement.")),
+    checkWithHint(before.search, tx("A search"), tx("The search of the chat's Help tab and searches from your site. Off: the words searched are kept for the statistics and go to the search service before the visitor confirms.")),
+    h("p", { class: "muted small", style: "margin:4px 0 0", text: tx("Questions, files, requests for a person and messages to them always wait for it. Your data protection officer decides whether these two wait too; both are off by default.") }),
+  );
   const textsHint = rowHint(
     tx("One text per language code (it, en, pt…, without the region). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer."),
   );
@@ -402,6 +413,7 @@ function privacyAckEditor(initial) {
     h("div", { class: "row" }, add),
     textsHint,
     field(tx("Ask again after (days)"), reask, tx("Empty: only when the notice address or the text changes.")),
+    alsoBefore,
   );
   const syncShown = () => (details.hidden = !enabled.checked);
   enabled.addEventListener("change", syncShown);
@@ -413,7 +425,7 @@ function privacyAckEditor(initial) {
       checkWithHint(
         enabled,
         tx("Ask visitors to confirm they have read the privacy notice"),
-        tx("Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address."),
+        tx("Before their first question or file, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address."),
       ),
       details,
     ),
@@ -440,8 +452,10 @@ function privacyAckEditor(initial) {
     value: () => {
       const texts = Object.fromEntries([...rows.children].map((r) => r.ackValue()).filter(([lang, text]) => lang || text));
       const reaskDays = reask.value ? Number(reask.value) : null;
-      if (!initial && !enabled.checked && !Object.keys(texts).length && reaskDays === null) return undefined;
-      return { enabled: enabled.checked, texts, reaskDays };
+      const also = Object.entries(before).flatMap(([k, box]) => (box.checked ? [k] : []));
+      if (!initial && !enabled.checked && !Object.keys(texts).length && reaskDays === null && !also.length) return undefined;
+      // Sent only when set, or set before: a widget saved without it stays as it was.
+      return { enabled: enabled.checked, texts, reaskDays, ...(also.length || initial?.alsoBefore ? { alsoBefore: also } : {}) };
     },
   };
 }

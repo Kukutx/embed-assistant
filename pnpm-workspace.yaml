@@ -10,3 +10,11 @@ minimumReleaseAge: 10080
 overrides:
   cross-spawn@7: ^7.1.1
   minimatch@11: ^11.0.10
+
+# node-html-parser 9.0.7 (and 9.0.17, the latest checked on 2026-12-10): with closeAllByClosing, an end tag
+# that also closes elements left open inside it is read again after the match (`continue` instead of `break`):
+# when the element now innermost has the same name, that one is closed too and it stops; otherwise everything up
+# to the next ancestor with that name is closed and the tag is read again. So <main> can end early. Drop the
+# patch once a release fixes it.
+patchedDependencies:
+  node-html-parser@9.0.7: patches/node-html-parser@9.0.7.patch

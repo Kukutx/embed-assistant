@@ -425,6 +425,11 @@ export type Conversation = z.infer<typeof Conversation>;
 
 export const CreateConversationRequest = z.object({
   title: Text().max(200).optional(),
+  /**
+   * The version of the widget's privacy notice the visitor acknowledged (1.0.46): recorded on the new conversation as
+   * POST /v1/conversations/{id}/privacy-ack records it. Needed when the widget asks for it before a conversation starts.
+   */
+  privacyAckVersion: z.string().min(1).max(64).optional(),
 });
 
 export const ConversationList = z.object({
@@ -486,6 +491,8 @@ export type CreateRunRequest = z.infer<typeof CreateRunRequest>;
 export const SearchRequest = z.object({
   query: Text().trim().min(1).max(500),
   limit: z.number().int().min(1).max(10).default(5),
+  /** The version of the widget's privacy notice the visitor acknowledged (1.0.46); needed when the widget asks for it before a search. */
+  privacyAckVersion: z.string().min(1).max(64).optional(),
 });
 export type SearchRequest = z.input<typeof SearchRequest>;
 

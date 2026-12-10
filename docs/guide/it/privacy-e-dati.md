@@ -15,7 +15,7 @@ Indice: [In sintesi](#in-sintesi) · [Dati trattati](#quali-dati-vengono-trattat
 | Dove sono conservati? | Nel database del server che fa funzionare il servizio, scelto da voi o dal vostro fornitore. |
 | Chi altro riceve i testi? | Il fornitore del modello di IA che collegate, per scrivere le risposte. Con un modello installato sui vostri server non esce nulla. Altri destinatari solo se li configurate. |
 | Per quanto tempo? | Per il numero di giorni che stabilite; la cancellazione è automatica e definitiva. |
-| Cookie? | Nessuno. Tre piccoli elementi nella memoria locale del browser. |
+| Cookie? | Nessuno. Alcuni piccoli elementi nella memoria del browser, elencati in [Nel browser del visitatore](#nel-browser-del-visitatore). |
 | Si possono cancellare i dati di una persona? | Sì, dalla console, con un'unica operazione. |
 
 ## Quali dati vengono trattati
@@ -111,7 +111,7 @@ I dati scaduti vengono eliminati definitivamente da un'attività che gira ogni o
 
 | Richiesta | Come procedere |
 | --- | --- |
-| **Accesso e portabilità** (artt. 15 e 20 GDPR) | L'assistenza tecnica esporta in un file leggibile da una macchina le conversazioni della persona tramite l'interfaccia di amministrazione (`GET /v1/admin/conversations/export?subjectId=…`) e ciò che l'assistente ricorda (`GET /v1/admin/subjects/{id}/memories`). La console offre solo l'esportazione di tutte le conversazioni degli ultimi 30 giorni. Gli utenti autenticati possono consultare da soli la propria memoria nella chat |
+| **Accesso e portabilità** (artt. 15 e 20 GDPR) | L'assistenza tecnica esporta in un file leggibile da una macchina le conversazioni della persona tramite l'interfaccia di amministrazione (`GET /v1/admin/conversations/export?subjectId=…`), ciascuna con il momento e la versione dell'informativa privacy di cui la persona ha confermato la lettura, e ciò che l'assistente ricorda (`GET /v1/admin/subjects/{id}/memories`). La console offre solo l'esportazione di tutte le conversazioni degli ultimi 30 giorni. Gli utenti autenticati possono consultare da soli la propria memoria nella chat |
 | **Cancellazione** (art. 17) | **Impostazioni → Cancella i dati di un visitatore**: elimina con un'unica operazione tutte le conversazioni, gli allegati e la memoria della persona. Il visitatore può anche eliminare da sé una conversazione nella chat, e l'utente autenticato può cancellare la propria memoria |
 | **Rettifica** (art. 16) | L'utente corregge un'informazione in memoria dicendolo all'assistente, oppure la elimina. La cronologia delle conversazioni è un documento e non si modifica |
 | **Opposizione e limitazione** (artt. 18 e 21) | Cancellate i dati; per gli utenti autenticati, il sito può smettere di identificarli |
@@ -139,14 +139,20 @@ Dettagli tecnici, in inglese: [security](../../security.md) e [privacy (tecnico)
 
 ## Nel browser del visitatore
 
-La chat **non imposta cookie**. Nella memoria locale del browser, con una chiave per ogni widget, conserva:
+La chat **non imposta cookie**. Nella memoria locale del browser, con chiavi che iniziano con `m-ai-a:` e l'identificativo del widget (gli elementi conservati con il nome precedente del progetto, prima della versione 1.0.45, vengono spostati qui una volta), conserva:
 
-- un identificativo casuale del visitatore;
-- un token di sessione di breve durata;
-- l'identificativo della conversazione aperta;
-- se il widget chiede di confermare la lettura dell'informativa privacy, quale versione dell'informativa è stata confermata e quando.
+- un identificativo casuale del visitatore e un token di sessione che dura alcune ore (non per gli utenti autenticati, il cui accesso viene dal vostro sito);
+- una breve sigla che indica di chi sono questi elementi (anonimo, autenticato, uscito), così chi usa dopo lo stesso computer condiviso non vede la conversazione di chi c'era prima;
+- l'identificativo della conversazione aperta e gli avvisi mostrati nelle ultime 5 conversazioni (ad esempio la conferma della richiesta di un operatore);
+- finché una richiesta di un operatore è aperta, a quale conversazione si riferisce e quante risposte non sono ancora state lette (dimenticata 24 ore dopo l'ultima attività);
+- se il widget chiede di confermare la lettura dell'informativa privacy, quale versione è stata confermata e quando;
+- la lingua scelta dal visitatore nel menu della chat, se ne ha scelta una;
+- quali passaggi di una risposta questo browser ha già gestito, così che ricaricando la pagina non vengano ripetuti (cancellati la prima volta che la chat si carica dopo un'ora, quindi possono restare più a lungo);
+- solo nella scheda aperta, se il messaggio di invito accanto al pulsante è già stato mostrato.
 
-Servono a fornire il servizio richiesto dal visitatore (ritrovare la propria conversazione), per cui di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso. Le regole su cookie e strumenti analoghi valgono anche per la memoria locale del browser: decidete secondo la vostra policy. Se il widget è impostato su **Solo nella scheda aperta**, questi elementi vengono cancellati alla chiusura della scheda (scelta consigliata sui computer condivisi).
+Nessuno di questi elementi contiene ciò che il visitatore ha scritto. I nomi degli elementi e per quanto tempo viene conservato ciascuno, in inglese: [privacy (tecnico)](../../privacy.md#in-the-visitors-browser).
+
+Servono a fornire il servizio richiesto dal visitatore (ritrovare la propria conversazione, seguire una richiesta a un operatore), per cui di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso. Le regole su cookie e strumenti analoghi valgono anche per la memoria locale del browser: decidete secondo la vostra policy. Se il widget è impostato su **Solo nella scheda aperta**, questi elementi vengono cancellati alla chiusura della scheda (scelta consigliata sui computer condivisi); resta solo la traccia dei passaggi già gestiti, fino al primo caricamento della chat dopo un'ora.
 
 ## Trasparenza sull'uso dell'IA
 
@@ -156,7 +162,7 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 - La chat mostra sempre la dicitura **IA** nella lingua del visitatore (AI, KI…) sotto ogni risposta dell'assistente («Assistente virtuale · IA · 11:39»); i lettori di schermo leggono «Assistente con intelligenza artificiale», anche all'apertura della chat. L'intestazione non ha la dicitura, perché a rispondere può essere un operatore. Non si può disattivare. I messaggi scritti dagli operatori riportano il loro nome, senza la dicitura.
 - Il titolo della chat è il nome dell'assistente: un nome come «Assistente virtuale» aiuta.
 - **Informativa privacy** (**Widget → Modifica**) aggiunge in fondo alla chat il collegamento alla vostra informativa.
-- **Chiedi ai visitatori di confermare di aver letto l'informativa privacy** (stesso punto, spenta di default) mostra prima della prima domanda un breve testo con il link e il pulsante **Ho letto**: una volta per visitatore e widget, di nuovo a tutti i visitatori quando cambiano l'indirizzo dell'informativa o un testo (in qualsiasi lingua), oppure dopo i giorni che scegliete. Fino ad allora domande, richieste di un operatore e messaggi all'operatore vengono rifiutati e non vengono salvati. Le ricerche non vengono rifiutate: le parole cercate sono conservate a fini statistici e vanno al servizio di ricerca, come ogni ricerca (vedi [Dati trattati](#quali-dati-vengono-trattati) e [Chi riceve i dati](#chi-riceve-i-dati)). Ogni conversazione registra quando è iniziata con la presa visione; il momento in cui il visitatore l'ha data la prima volta nel browser non viene salvato sul server. È una presa visione, non un consenso, e non è una base giuridica del trattamento. Il testo predefinito è «Ho letto l'informativa privacy» nella lingua del visitatore; potete scriverne uno vostro per ogni lingua, con link ad altre pagine, oppure una variante per i minori approvata dal RPD/DPO. L'avviso sull'intelligenza artificiale resta visibile fuori dal riquadro.
+- **Chiedi ai visitatori di confermare di aver letto l'informativa privacy** (stesso punto, spenta di default) mostra prima della prima domanda un breve testo con il link e il pulsante **Ho letto**: una volta per visitatore e widget, di nuovo a tutti i visitatori quando cambiano l'indirizzo dell'informativa o un testo (in qualsiasi lingua), oppure dopo i giorni che scegliete. Fino ad allora domande, file, richieste di un operatore e messaggi all'operatore vengono rifiutati e non vengono salvati. Ricerche e nuove conversazioni la attendono solo se le spuntate in **Chiedila anche prima di** (entrambe spente di default; decide il RPD/DPO): altrimenti le parole cercate sono conservate a fini statistici e vanno al servizio di ricerca, come ogni ricerca (vedi [Dati trattati](#quali-dati-vengono-trattati) e [Chi riceve i dati](#chi-riceve-i-dati)). Ogni conversazione registra quando è iniziata con la presa visione; il momento in cui il visitatore l'ha data la prima volta nel browser non viene salvato sul server. È una presa visione, non un consenso, e non è una base giuridica del trattamento. Il testo predefinito è «Ho letto l'informativa privacy» nella lingua del visitatore; potete scriverne uno vostro per ogni lingua, con link ad altre pagine, oppure una variante per i minori approvata dal RPD/DPO. L'avviso sull'intelligenza artificiale resta visibile fuori dal riquadro.
 - Le risposte indicano le fonti, e quelle basate su risposte controllate dalla redazione sono contrassegnate come «Verificata dalla redazione».
 
 ## Lista di controllo per il RPD/DPO
@@ -190,6 +196,7 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 | Computer condivisi | Conversazione conservata nel browser oppure solo nella scheda aperta | **Widget → Modifica** |
 | Inoltro a un operatore e destinazione delle trascrizioni | Richieste all'operatore nella console; helpdesk tramite webhook | **Assistenti**, **Webhook** |
 | Avvertenza e collegamento all'informativa | Testo e indirizzo | **Assistenti**, **Widget** |
+| Conferma di lettura dell'informativa, e se anche una nuova conversazione o una ricerca la attendono | Spenta / accesa; **Chiedila anche prima di**: una nuova conversazione, una ricerca (entrambe spente di default) | **Widget → Modifica** |
 | Ruoli nella console | Proprietario, amministratore, redattore, analista, operatore, visualizzatore | **Utenti e accesso** |
 | Contenuti pubblici e riservati | Tag di accesso per ogni fonte | **Base di conoscenza** |
 | Ubicazione del server, cifratura dei dischi, backup, log | Secondo l'hosting | Assistenza tecnica |
@@ -210,6 +217,6 @@ Un punto di partenza per la sezione dell'informativa dedicata all'assistente. So
 >
 > **Conservazione.** Le conversazioni sono conservate per [numero] giorni e poi cancellate automaticamente.
 >
-> **Browser.** L'assistente non utilizza cookie. Conserva nella memoria locale del browser un identificativo casuale e il riferimento alla conversazione, necessari al suo funzionamento. [Sui computer condivisi vengono cancellati alla chiusura della scheda.]
+> **Browser.** L'assistente non utilizza cookie. Conserva nella memoria locale del browser un identificativo casuale, il riferimento alla conversazione e alcune impostazioni necessarie al suo funzionamento (ad esempio la lingua scelta e la conferma di lettura di questa informativa). [Sui computer condivisi vengono cancellati alla chiusura della scheda.]
 >
 > **Diritti.** È possibile eliminare in qualsiasi momento una conversazione direttamente dall'assistente. Per accedere ai propri dati, chiederne la cancellazione o esercitare gli altri diritti previsti dal GDPR è possibile rivolgersi a [contatti del titolare] o al responsabile della protezione dei dati all'indirizzo [contatto del RPD/DPO]. È inoltre possibile proporre reclamo al Garante per la protezione dei dati personali [o all'autorità di controllo competente].

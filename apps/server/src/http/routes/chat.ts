@@ -49,7 +49,7 @@ import { ApiError, badRequest, conflictBecause, notFound, widgetPaused } from ".
 import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
-import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
+import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired, requireAckBefore } from "../../lib/privacyAck.js";
 import { budgetUsedUp as usedUp } from "../../lib/rateLimit.js";
 import { lostRunMessage, pausedRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
@@ -217,7 +217,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
 
   /**
    * When the widget asks visitors to acknowledge its privacy notice, none of these is stored before the conversation
-   * holds it: a question, a request for a person and its reason, a message to that person (searches are not refused).
+   * holds it: a question, a request for a person and its reason, a message to that person, an uploaded file (searches
+   * and new conversations only where the widget asks for it before them too: requireAckBefore).
    * 428 `privacy_ack_required` with what to show (not a consent; see lib/privacyAck.ts).
    */
   function requireAck(c: Context<AppEnv>, conv: ConversationRow) {
@@ -244,7 +245,11 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       path: "/v1/conversations",
       tag: "Chat",
       summary: "Create a conversation",
-      description: "403 `widget_paused` while the widget is paused.",
+      description:
+        "`privacyAckVersion`: the version of the widget's privacy notice the visitor acknowledged, recorded on the new conversation " +
+        "as POST /v1/conversations/{id}/privacy-ack records it (another version is not recorded). Where the widget asks for the " +
+        "acknowledgement before a conversation starts (`theme.privacyAck.alsoBefore` holds `conversation`), a request without the " +
+        "current version gets 428 `privacy_ack_required` and nothing is stored. 403 `widget_paused` while the widget is paused.",
       auth: "session",
       body: CreateConversationRequest,
       response: { status: 201, schema: Conversation },
@@ -255,10 +260,13 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       // database (a resume on another instance counts at once); a pause made elsewhere is seen within seconds.
       const widget = c.get("widget");
       if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
+      requireAckBefore(widget, "conversation", body.privacyAckVersion, sess.locale);
+      const ack = privacyAckOf(widget);
       const conv = await createConversation(
         sql,
         { ...owner(c), assistantId: c.get("widget").assistant_id, subjectKind: sess.subjectKind },
         body.title ?? null,
+        ack && body.privacyAckVersion === ack.version ? ack.version : null,
       );
       void emitWebhook(sql, conv.tenant_id, "conversation.created", {
         conversation: { id: conv.id, widgetId: conv.widget_id, assistantId: conv.assistant_id, createdAt: conv.created_at.toISOString() },
@@ -376,7 +384,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "Files: PDF, Word (.docx), plain text, Markdown or CSV, at most 10 MiB; their text is read once on upload and " +
         "the model reads that text (also in later questions of the conversation). Types are detected from the bytes. " +
         "Send the returned id in `attachmentIds` of POST /runs. Uploads not sent within 24 hours are deleted. " +
-        "Only when the widget enables attachments.",
+        "Only when the widget enables attachments. Like a question, it needs the privacy acknowledgement when the widget asks " +
+        "for one (428 `privacy_ack_required`, before the file is read or stored).",
       auth: "session",
       query: UploadQuery,
       rawBody: [...ATTACHMENT_MEDIA_TYPES],
@@ -388,6 +397,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
       if (!assistant || widget.features.attachments !== true) throw new ApiError(ErrorCode.FilesUnavailable, "attachments are not enabled for this assistant");
+      // Before the file is read or stored, or counted against the visitor's allowance.
+      requireAck(c, conv);
       await s.limiter.hit(`att:sub:${sess.widgetId}:${sess.subjectId}`, 30, 3600);
       await s.limiter.hit(`att:ip:${c.get("clientIp")}`, s.cfg.UPLOADS_PER_HOUR_IP, 3600);
       const data = new Uint8Array(await c.req.arrayBuffer());

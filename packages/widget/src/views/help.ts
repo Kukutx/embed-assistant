@@ -1,5 +1,6 @@
 /** The Help tab of the help center: collections, the articles of one, search results; and the article reader. */
 import type { HelpArticleSummary, HelpCollection } from "@m-ai-a/protocol";
+import { privacyAckVersion, type ApiError } from "../client.js";
 import { I, h, link, loading, markdownOptions } from "../dom.js";
 import { errorText, formatDate } from "../format.js";
 import type { Strings } from "../i18n/types.js";
@@ -81,9 +82,12 @@ export class HelpView {
     s.body.scrollTop = 0;
     s.chrome();
     const empty = () => h("div", { class: "ga-empty", text: s.env.t.noArticles });
+    /** The acknowledgement sent with the search. */
+    let ack: string | null = null;
     try {
       if (st.q) {
-        const r = await s.client.helpArticles({ q: st.q });
+        ack = s.ackVersion();
+        const r = await s.client.helpArticles({ q: st.q, ack });
         if (seq !== this.st.seq) return;
         list.replaceChildren(...(r.items.length ? r.items.map((a) => this.articleRow(a)) : [empty()]));
         return;
@@ -113,6 +117,15 @@ export class HelpView {
     } catch (err) {
       if (seq !== this.st.seq) return;
       list.replaceChildren();
+      if (st.q && privacyAckVersion(err) !== null) {
+        // The widget asks for the acknowledgement of its privacy notice before a search too: the notice here, with its
+        // button; once given, the search goes on (see App.searchAck).
+        list.appendChild(s.searchAck.el);
+        s.searchAck.require((err as ApiError).details);
+        if (!s.searchAck.el.hidden) return s.announce(s.env.t.privacyAckRequired);
+        // Given already (in another tab, or a newer notice read meanwhile): searched again, once, with it.
+        if (s.ackVersion() !== ack) return void this.show();
+      }
       s.banner(errorText(s.env.t, err));
     }
   }
