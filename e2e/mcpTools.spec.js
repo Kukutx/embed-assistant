@@ -182,6 +182,10 @@ test("each tool shows the title visitors see in the chat, with its name under it
     const item = (name) => dialog.locator(`li[data-tool="${name}"]`);
     // Said once: the title is what visitors see, on every call and when asked to confirm.
     await expect(dialog.getByText("The title is what visitors see in the chat, also when they are asked to confirm.")).toHaveCount(1);
+    // In the dialog's first paragraph, after what an approval does, not as a block of its own.
+    await expect(dialog.locator("p", { hasText: "The assistant uses a tool only once a person approves it" })).toContainText(
+      "A tool the server adds or changes waits here until it is approved. The title is what visitors see in the chat, also when they are asked to confirm.",
+    );
     // The title is the heading; the tool's name stays under it.
     await expect(item("find_case").locator(".tool-title")).toHaveText("Find a case");
     await expect(item("find_case").locator("code").first()).toHaveText("find_case");

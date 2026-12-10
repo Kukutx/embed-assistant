@@ -448,8 +448,14 @@ async function mcpTools(x) {
     body.replaceChildren(
       ...[
         note,
-        h("p", { class: "muted", text: tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved.") }),
-        h("p", { class: "muted", text: tx("The title is what visitors see in the chat, also when they are asked to confirm.") }),
+        // One paragraph: what an approval does, then what the title is.
+        h(
+          "p",
+          { class: "muted" },
+          tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved."),
+          " ",
+          tx("The title is what visitors see in the chat, also when they are asked to confirm."),
+        ),
         r.approveBlocked === "person_only" ? h("p", { class: "notice", text: tx("Only a person signed in to the console as Owner or Admin can approve tools. With an admin key you can see them, not approve them.") }) : null,
         r.approveBlocked === "permission" ? h("p", { class: "notice", text: tx("Only an Owner or Admin can approve tools. With your role you can see them, not approve them.") }) : null,
         x.confirm ? null : h("p", { class: "small muted", text: tx("This server is set never to ask the visitor (Edit), so the setting of each tool has no effect.") }),
