@@ -268,9 +268,13 @@ describe("chunkText long paragraphs", () => {
     const chunks = chunkText(text, "T");
     expect(chunks.filter((c) => c.content === long)).toHaveLength(1);
     for (const c of chunks) expect(c.content.replace(long, "")).not.toMatch(/Modulo|https/);
-    // Text that happens to hold the characters links stand in for comes back as it was.
-    const odd = `\uE0007\uE001 ${"parola ".repeat(300)}`;
-    expect(chunkText(odd, "T").map((c) => c.content).join(" ")).toContain("\uE0007\uE001");
+    // Text that happens to hold the characters links stand in for comes back as it was, beside a link too.
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `parola${i % 10}`).join(" ");
+    const short = "[Prenota](https://comune.example.it/prenota?ufficio=12)";
+    for (const odd of [`\uE0007\uE001 ${"parola ".repeat(300)}`, `\uE0000\uE001 ${words(150)} ${short} ${words(150)}`, `${words(150)} pre\uE000post ${words(150)}`, `${words(150)} pre\uE001post \uE000 ${words(150)}`]) {
+      const out = chunkText(odd, "T").map((c) => c.content);
+      expect(out.join(" ").replace(/\s+/g, "")).toBe(odd.replace(/\s+/g, ""));
+    }
     // A code of 3,000 characters without spaces: cut by length, as before.
     for (const c of chunkText("x".repeat(3000), "T")) expect(c.content.length).toBeLessThanOrEqual(1100);
   });

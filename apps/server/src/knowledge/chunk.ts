@@ -158,9 +158,10 @@ const LINK = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
  * anywhere, as before.
  */
 function splitLong(p: string): string[] {
-  // Each link stands in as a token without spaces or sentence marks, put back at the end.
+  // Each link stands in as a token without spaces or sentence marks, put back at the end; so does each character the
+  // stand-ins are made of that the text already holds (an icon font's), so it comes back as it was.
   const links: string[] = [];
-  const masked = p.replace(LINK, (m) => `\uE000${links.push(m) - 1}\uE001`);
+  const masked = p.replace(new RegExp(`${LINK.source}|[\uE000\uE001]`, "g"), (m) => `\uE000${links.push(m) - 1}\uE001`);
   const restore = (s: string) => s.replace(/\uE000(\d+)\uE001/g, (m, i: string) => links[Number(i)] ?? m);
   const size = (s: string) => restore(s).length;
   const out: string[] = [];
