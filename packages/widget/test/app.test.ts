@@ -1632,6 +1632,11 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => !w.$("#ga-paused-text"));
     // No keyboard opens: the conversation has the focus.
     expect(w.root.activeElement).toBe(w.$(".ga-body"));
+    // Moved there by the widget, as to the paused text: no ring around the whole conversation (the browser draws its
+    // own after a key press, such as Enter on the phone's keyboard). Not a tab stop, so no keyboard user lands there.
+    const none = [...STYLES.matchAll(/([^{}]+)\{outline:none\}/g)].flatMap((m) => m[1]!.trim().split(","));
+    expect(none).toEqual(expect.arrayContaining([".ga-body:focus", ".ga-signin-text:focus"]));
+    expect(w.$(".ga-body")!.getAttribute("tabindex")).toBe("-1");
   });
 
   it("paused, a person closes the request they handled: the paused view again at once, the notice invites no questions (1.0.46)", async () => {

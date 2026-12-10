@@ -145,7 +145,7 @@ a.ga-notice:hover{border-color:var(--ga-faint)}
 .ga-panel[dir=rtl] :is(.ga-suggestion,.ga-link-card,.ga-notice,.ga-source,.ga-help-row,.ga-menu-item,.ga-content a) svg.ga-dir{transform:scaleX(-1)}
 
 .ga-msg{margin:0 0 18px;display:flex;flex-direction:column}
-.ga-msg:focus{outline:none}
+.ga-body:focus,.ga-msg:focus{outline:none}
 .ga-msg-user{align-items:flex-end}
 .ga-meta{display:flex;align-items:baseline;gap:6px;margin-top:4px;font-size:var(--ga-font-size-xs);line-height:1.3;color:var(--ga-muted);white-space:nowrap}
 .ga-meta b{font-weight:400}
