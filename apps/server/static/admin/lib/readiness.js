@@ -12,12 +12,20 @@ export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateS
 /**
  * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
  * whom, and what visitors see. `p`: { at, by, mode }. `afterBadge`: next to a "Paused" badge, which says it already.
+ * `shows`: { notice, links }, whether the widget has them, when known (Widgets); otherwise they are named in general.
  */
-export const pauseText = (p, afterBadge = false) =>
-  sentences(
-    pauseSince(p, afterBadge),
-    p.mode === "hide" ? tx("Visitors see no chat button.") : tx("Visitors see that the chat is paused, with the widget's notice and links."),
-  );
+export const pauseText = (p, afterBadge = false, shows = null) =>
+  sentences(pauseSince(p, afterBadge), p.mode === "hide" ? tx("Visitors see no chat button.") : pausedNotice(shows));
+
+/** What the paused chat shows besides saying so, by what the widget has: never a notice it does not have. */
+const pausedNotice = (s) =>
+  !s || (s.notice && s.links)
+    ? tx("Visitors see that the chat is paused, with the widget's notice and links.")
+    : s.notice
+      ? tx("Visitors see that the chat is paused, with the widget's notice.")
+      : s.links
+        ? tx("Visitors see that the chat is paused, with the widget's links.")
+        : tx("Visitors see only that the chat is paused: the widget has no notice or links.");
 
 const pauseSince = (p, afterBadge) => {
   const at = fmtDate(p.at);

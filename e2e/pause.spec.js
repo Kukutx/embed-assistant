@@ -226,6 +226,52 @@ test("after Pause or Resume the keyboard stays on the widget's toggle, in the li
   }
 });
 
+test("the pause dialog says what visitors read without a notice or links, and leads to them", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  // Named for this run: widgets an earlier run could not remove do not get in the way.
+  const stamp = Date.now() % 100000;
+  const bare = `Pause bare widget ${stamp}`;
+  const linked = `Pause links widget ${stamp}`;
+  await own.make(bare);
+  await own.make(linked, { links: [{ label: "Contact the office", url: "https://www.example.com/contact" }] });
+  try {
+    await signIn(page);
+    await openPage(page, "widgets");
+    const noticeChoice = (dialog) => dialog.locator("label.choice", { hasText: "Show a notice instead" });
+
+    // Links only: the dialog promises the links, not a notice.
+    await widgetRow(page, linked).getByRole("button", { name: "Pause" }).click();
+    let dialog = page.getByRole("dialog", { name: `Pause ${linked}` });
+    await expect(noticeChoice(dialog)).toContainText("The chat says it is paused and shows the widget's links, so visitors know where else to get help.");
+    await expect(dialog.getByRole("button", { name: "Add a notice or links" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // Neither: it says what visitors read, and offers to add them in the widget's form, on the Notice field.
+    await widgetRow(page, bare).getByRole("button", { name: "Pause" }).click();
+    dialog = page.getByRole("dialog", { name: `Pause ${bare}` });
+    await expect(noticeChoice(dialog)).toContainText("The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help.");
+    await expectAccessible(page, { include: "dialog" });
+    await dialog.getByRole("button", { name: "Add a notice or links" }).click();
+    const form = page.getByRole("dialog", { name: `Edit ${bare}` });
+    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
+    await expect(widgetRow(page, bare).locator(".badge.warn")).toHaveCount(0);
+    // The same from the form's own Pause: back to its Notice field.
+    await form.locator(".pause-box").getByRole("button", { name: "Pause" }).click();
+    await page.getByRole("dialog", { name: `Pause ${bare}` }).getByRole("button", { name: "Add a notice or links" }).click();
+    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
+    await form.getByRole("button", { name: "Close" }).click();
+
+    // Paused showing a notice: the row says what visitors read, and promises no notice.
+    await widgetRow(page, bare).getByRole("button", { name: "Pause" }).click();
+    dialog = page.getByRole("dialog", { name: `Pause ${bare}` });
+    await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await dialog.getByRole("button", { name: "Pause" }).click();
+    await expect(widgetRow(page, bare).locator(".badge.warn + .muted")).toHaveText(/^since .+\. Visitors see only that the chat is paused: the widget has no notice or links\.$/);
+  } finally {
+    await own.remove();
+  }
+});
+
 test("a form opened before another administrator resumed the widget does not pause it again", async ({ page, browser, request, baseURL }) => {
   const name = "Pause two administrators";
   const widgetId = await pausableWidget(request, baseURL, name);

@@ -197,7 +197,7 @@ To stop the chat at once, for example during an incident, while a knowledge sour
 - **Hide the chat** (the default): pages loaded from then on show no chat button (within a minute). If the site opens the chat from its own button or link, visitors read "The assistant is paused for now. Please try again later." in their language.
 - **Show a notice instead**: the button stays, and the chat shows the same sentence instead of the input box. Choose it when visitors need to know where else to get help.
 
-Either way the paused chat also shows the widget's **Notice** and **Links on the start screen**: write the reason and the other channels there (an office phone number, a contact form) before pausing.
+Either way the paused chat also shows the widget's **Notice** and **Links on the start screen**: write the reason and the other channels there (an office phone number, a contact form) before pausing. The pause dialog says what this widget's visitors will read; when the widget has neither, it says so and offers **Add a notice or links**, which opens the widget's **Notice** field without pausing (you can also add them while it is paused).
 
 While the widget is paused:
 

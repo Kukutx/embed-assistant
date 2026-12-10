@@ -197,7 +197,7 @@ Per fermare subito la chat, per esempio durante un problema, mentre una fonte de
 - **Nascondi la chat** (la scelta predefinita): le pagine aperte da quel momento non mostrano il pulsante della chat (entro un minuto). Se il sito apre la chat da un suo pulsante o link, il visitatore legge «L'assistente è sospeso per il momento. Riprova più tardi.» nella sua lingua.
 - **Mostra un avviso**: il pulsante resta e la chat mostra la stessa frase al posto della casella di testo. Sceglilo quando i visitatori devono sapere dove trovare aiuto.
 
-In entrambi i casi la chat sospesa mostra anche l'**Avviso** e i **Link nella schermata iniziale** del widget: scrivi lì il motivo e gli altri canali (il telefono di un ufficio, un modulo di contatto) prima di sospendere.
+In entrambi i casi la chat sospesa mostra anche l'**Avviso** e i **Link nella schermata iniziale** del widget: scrivi lì il motivo e gli altri canali (il telefono di un ufficio, un modulo di contatto) prima di sospendere. La finestra di sospensione dice cosa leggeranno i visitatori di questo widget; quando il widget non ha né l'uno né gli altri, lo dice e offre **Aggiungi un avviso o dei link**, che apre il campo **Avviso** del widget senza sospenderlo (puoi aggiungerli anche mentre è sospeso).
 
 Mentre il widget è sospeso:
 

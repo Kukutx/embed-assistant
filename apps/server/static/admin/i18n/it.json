@@ -2209,5 +2209,13 @@
 "list to confirm": "elenco da confermare",
 "updated in part": "aggiornata in parte",
 "Read only in part: {0}. Knowledge says why and what to do.": "Lette solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
-"A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.": "Un elenco molto più corto attende di essere accettato: {0}. Accettalo in Base di conoscenza solo se la fonte ora elenca davvero meno."
+"A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.": "Un elenco molto più corto attende di essere accettato: {0}. Accettalo in Base di conoscenza solo se la fonte ora elenca davvero meno.",
+"The button stays. The chat says it is paused and shows the widget's notice, so visitors know where else to get help.": "Il pulsante resta. La chat avvisa che è sospesa e mostra l'avviso del widget, così i visitatori sanno dove trovare aiuto.",
+"The button stays. The chat says it is paused and shows the widget's links, so visitors know where else to get help.": "Il pulsante resta. La chat avvisa che è sospesa e mostra i link del widget, così i visitatori sanno dove trovare aiuto.",
+"The button stays. The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help.": "Il pulsante resta. La chat dice solo che è sospesa e di riprovare più tardi: questo widget non ha un avviso né link che dicano ai visitatori dove trovare aiuto.",
+"Add a notice or links": "Aggiungi un avviso o dei link",
+"You can also add them while the widget is paused.": "Puoi aggiungerli anche mentre il widget è sospeso.",
+"Visitors see that the chat is paused, with the widget's notice.": "I visitatori vedono che la chat è sospesa, con l'avviso del widget.",
+"Visitors see that the chat is paused, with the widget's links.": "I visitatori vedono che la chat è sospesa, con i link del widget.",
+"Visitors see only that the chat is paused: the widget has no notice or links.": "I visitatori vedono solo che la chat è sospesa: il widget non ha un avviso né link."
 }
