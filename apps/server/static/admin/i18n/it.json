@@ -2217,5 +2217,6 @@
 "You can also add them while the widget is paused.": "Puoi aggiungerli anche mentre il widget è sospeso.",
 "Visitors see that the chat is paused, with the widget's notice.": "I visitatori vedono che la chat è sospesa, con l'avviso del widget.",
 "Visitors see that the chat is paused, with the widget's links.": "I visitatori vedono che la chat è sospesa, con i link del widget.",
-"Visitors see only that the chat is paused: the widget has no notice or links.": "I visitatori vedono solo che la chat è sospesa: il widget non ha un avviso né link."
+"Visitors see only that the chat is paused: the widget has no notice or links.": "I visitatori vedono solo che la chat è sospesa: il widget non ha un avviso né link.",
+"Empty: visitors who write in this language read the built-in message, in this language.": "Vuoto: chi scrive in questa lingua legge il messaggio predefinito, in questa lingua."
 }

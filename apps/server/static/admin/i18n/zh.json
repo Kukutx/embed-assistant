@@ -2217,5 +2217,6 @@
 "You can also add them while the widget is paused.": "聊天组件暂停期间也可以添加。",
 "Visitors see that the chat is paused, with the widget's notice.": "访客会看到聊天已暂停，以及该聊天组件的公告。",
 "Visitors see that the chat is paused, with the widget's links.": "访客会看到聊天已暂停，以及该聊天组件的链接。",
-"Visitors see only that the chat is paused: the widget has no notice or links.": "访客只会看到聊天已暂停：该聊天组件没有公告或链接。"
+"Visitors see only that the chat is paused: the widget has no notice or links.": "访客只会看到聊天已暂停：该聊天组件没有公告或链接。",
+"Empty: visitors who write in this language read the built-in message, in this language.": "留空：用这种语言书写的访客会看到内置消息，并以这种语言显示。"
 }

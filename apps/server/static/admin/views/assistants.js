@@ -349,7 +349,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       path: `handoff.messages.${code}`,
       value: () => messageInput.value.trim() || undefined,
       main: () => ownText("handoff", f.handoffMessage),
-      builtIn: BUILT_IN(),
+      // Without one, visitors writing this language get the built-in message in it, not the main one (i18n/messages.ts handoffMessage).
+      empty: tx("Empty: visitors who write in this language read the built-in message, in this language."),
       counts: () => handoffOn() && !!ownText("handoff", f.handoffMessage),
     });
     const all = [...Object.values(fields), message];

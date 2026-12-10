@@ -134,6 +134,8 @@ test("writes an assistant's texts in another language, under a language bar, and
     const greeting = panel.locator('[name="texts.it.greeting"]');
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.greeting"]') })).toContainText(`Main text: ${first.greeting}`);
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.suggestions"]') })).toContainText("Empty: no suggested questions in this language.");
+    // Without its own handoff message, a visitor writing Italian reads the built-in one in Italian, not the main one.
+    await expect(panel.locator("label", { has: page.locator('[name="handoff.messages.it"]') })).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
     // The tab counts the main texts it lacks: name, greeting, suggestions, disclaimer.
     const count = italian.locator(".badge");
     await expect(count).toHaveText("4");
