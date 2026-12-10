@@ -89,6 +89,8 @@ function server(o: { config: Json | null; search?: boolean; searchVersion?: stri
       if (path === "/v1/help/articles") {
         if (o.search && u.searchParams.has("q")) {
           state.searches++;
+          // A widget that retried without end would never yield to the test's timers; stop it with a server error.
+          if (state.searches > 10) return json({ error: { code: "internal", message: "too many searches" } }, 500);
           if (o.refuseSearch?.(state.searches) || u.searchParams.get("privacyAckVersion") !== current) return searchRefused();
         }
         return json({ items: [{ id: "doc_1", collectionId: "src_1", title: "Carta d'identità", url: null, date: null, snippet: "Si richiede in Comune." }], nextCursor: null });
