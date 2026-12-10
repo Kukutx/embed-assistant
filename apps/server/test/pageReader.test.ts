@@ -215,4 +215,16 @@ describe("page reader", () => {
     // Other roles are content.
     expect(read(`<div role="region" aria-label="Orari"><p>Orari estivi.</p></div><div role="dialog"><p>Avviso.</p></div>`)).toContain("Orari estivi.");
   });
+
+  it("decodes every named character reference of HTML5, once", () => {
+    const page = extractPage(
+      `<html><head><title>Attivit&agrave; &amp;amp; Co &ndash; Comune</title><meta property="og:site_name" content="Comune"></head><body><main>
+        <h1>Attivit&agrave; &amp;amp; Co</h1><p>Citt&agrave; dell&rsquo;Ente &laquo;sicura&raquo; &copy; 2026 &euro;&nbsp;10 &hellip; &#232;&#xE8;</p>
+        <h2>Pi&ugrave; servizi</h2><p><a href="/x">Universit&agrave;</a> &amp;lt;tag&amp;gt; &unknown;</p></main></body></html>`,
+      `${site}/ufficio`,
+    );
+    expect(page.title).toBe("Attività &amp; Co");
+    expect(page.text).toBe(`# Attività &amp; Co\n\nCittà dell’Ente «sicura» © 2026 € 10 … èè\n\n## Più servizi\n\n[Università](${site}/x) &lt;tag&gt; &unknown;`);
+  });
+
 });

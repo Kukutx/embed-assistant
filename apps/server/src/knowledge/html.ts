@@ -1,4 +1,4 @@
-import { parse, type HTMLElement, type Node, NodeType } from "node-html-parser";
+import { parse, type HTMLElement, type Node, NodeType, TextNode } from "node-html-parser";
 import { withoutLinkTargets } from "./tokenize.js";
 
 export interface ExtractedPage {
@@ -70,11 +70,12 @@ function sourceMainLength(html: string): number {
 /** Readable text (markdown-ish, keeps headings, lists and the address of links) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
   const root = parsePage(html);
-  const meta = (sel: string) => decode(root.querySelector(sel)?.getAttribute("content")?.trim() ?? "");
-  const h1 = decode(root.querySelector("h1")?.text.replace(/\s+/g, " ").trim() ?? "");
+  // The parser decodes character references in attribute values and in `text`.
+  const meta = (sel: string) => root.querySelector(sel)?.getAttribute("content")?.trim() ?? "";
+  const h1 = root.querySelector("h1")?.text.replace(/\s+/g, " ").trim() ?? "";
   const title =
     meta("meta[property='og:title']") ||
-    pageTitle(decode(root.querySelector("title")?.text.replace(/\s+/g, " ").trim() ?? ""), h1, meta("meta[property='og:site_name']") || meta("meta[name='application-name']")) ||
+    pageTitle(root.querySelector("title")?.text.replace(/\s+/g, " ").trim() ?? "", h1, meta("meta[property='og:site_name']") || meta("meta[name='application-name']")) ||
     h1 ||
     baseUrl;
   const canonicalHref = root.querySelector("link[rel='canonical']")?.getAttribute("href");
@@ -377,7 +378,7 @@ const LINK_LABEL_MAX = 100;
 /** Appends the node's text to `out`; returns how many headings it holds. */
 function walk(node: Node, out: string[], ctx: LinkContext): number {
   if (node.nodeType === NodeType.TEXT_NODE) {
-    out.push(decode(node.rawText).replace(/\s+/g, " "));
+    out.push(node.text.replace(/\s+/g, " "));
     return 0;
   }
   if (node.nodeType !== NodeType.ELEMENT_NODE) return 0;
@@ -402,7 +403,7 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
     return 1;
   }
   if (tag === "pre") {
-    out.push(`\n\n${decode(el.text)}\n\n`);
+    out.push(`\n\n${el.text.replace(/\u00a0/g, " ")}\n\n`);
     return 0;
   }
   if (tag === "br") {
@@ -486,12 +487,13 @@ function samePageSection(href: string | undefined, baseUrl: string): boolean {
 }
 
 function textOutsideLinks(node: Node): string {
-  if (node.nodeType === NodeType.TEXT_NODE) return decode(node.rawText);
+  if (node.nodeType === NodeType.TEXT_NODE) return node.text;
   if (node.nodeType !== NodeType.ELEMENT_NODE || (node as HTMLElement).tagName?.toLowerCase() === "a") return "";
   return node.childNodes.map(textOutsideLinks).join("");
 }
 
-const plain = (s: string) => decode(s).replace(/\s+/g, " ").trim();
+/** An element's text (`.text`, already decoded) on one line. */
+const plain = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** The element's whole text is one heading inside it, below the page's title (h2 to h6). */
 function onlyHeading(el: HTMLElement): boolean {
@@ -529,16 +531,8 @@ function resolve(href: string, base: string): string | null {
   }
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-function decode(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] === "#") {
-      const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
-    }
-    return ENTITIES[e.toLowerCase()] ?? m;
-  });
-}
+/** Character references decoded as the parser decodes text: every named reference of HTML5, and numeric ones. */
+const decode = (s: string): string => new TextNode(s).text;
 
 /** <loc> entries from a sitemap or sitemap index. */
 export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] } {
