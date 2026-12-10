@@ -1,4 +1,4 @@
-import { parse, type HTMLElement, type Node, NodeType, TextNode } from "node-html-parser";
+import { parse, type HTMLElement, type Node, NodeType } from "node-html-parser";
 import { withoutLinkTargets } from "./tokenize.js";
 
 export interface ExtractedPage {
@@ -537,12 +537,21 @@ function resolve(href: string, base: string): string | null {
   }
 }
 
-/** Character references decoded as the parser decodes text: every named reference of HTML5, and numeric ones. */
-const decode = (s: string): string => new TextNode(s).text;
+const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** XML text: its five named references and numeric ones, each ended by ";" (an address's "&sect=2" is text). */
+function decodeXml(s: string): string {
+  return s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m, hex: string | undefined, dec: string | undefined, name: string | undefined) => {
+    if (name) return XML_ENTITIES[name.toLowerCase()] ?? m;
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+  });
+}
 
 /** <loc> entries from a sitemap or sitemap index. */
 export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] } {
   const isIndex = /<sitemapindex[\s>]/i.test(xml);
-  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?([^<\]]+?)(?:\]\]>)?\s*<\/loc>/gi)].map((m) => decode(m[1]!.trim()));
+  // A CDATA section is taken as written.
+  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*?))\s*<\/loc>/gi)].map((m) => (m[1] ?? decodeXml(m[2]!)).trim());
   return isIndex ? { urls: [], sitemaps: locs } : { urls: locs, sitemaps: [] };
 }

@@ -7,7 +7,7 @@ import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
 import { extractDocument } from "../src/knowledge/extract.js";
-import { extractPage, NO_BASE_URL } from "../src/knowledge/html.js";
+import { extractPage, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
 import { toSearchText } from "../src/knowledge/tokenize.js";
 
 const site = "https://comune.example.it";
@@ -248,6 +248,22 @@ describe("page reader", () => {
     expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p> oppure <p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
     // Paragraphs only, as the templates write them: other elements with one link each stay as they are.
     expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
+  });
+
+  it("reads sitemap addresses with XML's character references only", () => {
+    // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy") is part of the address.
+    const xml = `<?xml version="1.0"?><urlset>
+      <url><loc>https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3</loc></url>
+      <url><loc>https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it</loc></url>
+      <url><loc>https://www.comune.example.it/a?x=1&amp;sect=2&#38;y=&#x33;</loc></url>
+      <url><loc><![CDATA[https://www.comune.example.it/b?x=1&reg=2&amp;z=3]]></loc></url>
+    </urlset>`;
+    expect(parseSitemap(xml).urls).toEqual([
+      "https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3",
+      "https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it",
+      "https://www.comune.example.it/a?x=1&sect=2&y=3",
+      "https://www.comune.example.it/b?x=1&reg=2&amp;z=3",
+    ]);
   });
 
   it("decodes every named character reference of HTML5, once", () => {
