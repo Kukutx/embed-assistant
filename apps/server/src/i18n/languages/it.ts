@@ -17,6 +17,7 @@ export default {
     },
     paused: "L'assistente è sospeso per il momento. Riprova più tardi.",
     handoff: "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.",
+    handoffOriginal: "La tua richiesta è stata inoltrata al team. Ecco il suo messaggio, nella lingua originale:",
     guardrailRefusal: "Mi dispiace, non posso aiutarti con questa richiesta. Posso esserti utile in altro modo?",
     guardrailSupport:
       "Sembra che tu stia attraversando un momento difficile. Non devi affrontarlo senza aiuto: parlane con una persona di cui ti fidi oppure, se sei in pericolo, chiama il 112 o un servizio di ascolto.",

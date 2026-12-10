@@ -17,6 +17,7 @@ export default {
     },
     paused: "Der Assistent ist vorübergehend pausiert. Bitte versuchen Sie es später noch einmal.",
     handoff: "Ich habe Ihre Anfrage an einen Mitarbeiter weitergeleitet. Wir melden uns so schnell wie möglich.",
+    handoffOriginal: "Ihre Anfrage wurde an das Team weitergeleitet. Hier ist seine Nachricht in der Originalsprache:",
     guardrailRefusal: "Entschuldigung, dabei kann ich nicht helfen. Kann ich Ihnen anders weiterhelfen?",
     guardrailSupport:
       "Es klingt, als gingen Sie gerade durch eine schwere Zeit. Sie müssen das nicht allein bewältigen: Sprechen Sie mit einer Person, der Sie vertrauen, oder wenden Sie sich an eine Krisenhotline oder den Notruf, wenn Sie in Gefahr sind.",

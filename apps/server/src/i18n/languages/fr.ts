@@ -17,6 +17,7 @@ export default {
     },
     paused: "L'assistant est en pause pour le moment. Veuillez réessayer plus tard.",
     handoff: "J'ai transmis votre demande à un conseiller. Nous vous répondrons dès que possible.",
+    handoffOriginal: "Votre demande a été transmise à l'équipe. Voici son message, dans sa langue d'origine :",
     guardrailRefusal: "Désolé, je ne peux pas vous aider sur ce point. Puis-je vous aider autrement ?",
     guardrailSupport:
       "Vous semblez traverser un moment difficile. Vous n'avez pas à y faire face sans aide : parlez-en à une personne de confiance ou, si vous êtes en danger, appelez une ligne d'écoute ou les services d'urgence.",

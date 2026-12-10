@@ -1902,6 +1902,30 @@ describe("the AI notice", () => {
     expect(answer.querySelector(".ga-actions, .ga-content, .ga-rate")).toBeNull();
   });
 
+  it("a confirmation with a line in the visitor's language before the team's message shows both, each on its own line (1.0.46)", async () => {
+    const confirmation = "你的请求已转交给团队。以下是团队的原文消息：\nCompila il modulo al link qui sotto: non rispondiamo in chat.";
+    const w = mount(undefined, {}, (path) => {
+      if (path === "/v1/runs/run_1/events")
+        return sse([
+          ["message.started", { messageId: "msg_a" }],
+          ["handoff.requested", { message: confirmation, url: "https://www.comune.example.com/modulo" }],
+          ["message.completed", { message: message({ id: "msg_a", role: "assistant", content: "" }) }],
+          ["run.completed", { usage: null }],
+        ]);
+      if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-handoff") && !w.$(".ga-msg-assistant .ga-dots"));
+    const box = w.$(".ga-msg-assistant .ga-handoff")!;
+    // The text as the server wrote it, its line break kept on screen; the link after it.
+    expect(box.querySelector(":scope > span")!.textContent).toBe(confirmation);
+    expect(STYLES).toContain(".ga-handoff>span{white-space:pre-line}");
+    expect(box.querySelector("a")!.getAttribute("href")).toBe("https://www.comune.example.com/modulo");
+  });
+
   it("an answer that repeats the handoff message shows it once, with nothing to rate when that is all it says", async () => {
     const said = "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.";
     const answerTo = async (content: string, url: string | null) => {

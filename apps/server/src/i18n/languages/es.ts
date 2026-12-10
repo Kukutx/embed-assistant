@@ -17,6 +17,7 @@ export default {
     },
     paused: "El asistente está en pausa por ahora. Inténtalo más tarde.",
     handoff: "He pasado tu solicitud a un agente. Te responderemos lo antes posible.",
+    handoffOriginal: "Tu solicitud se ha enviado al equipo. Este es su mensaje, en el idioma original:",
     guardrailRefusal: "Lo siento, no puedo ayudarte con eso. ¿Puedo ayudarte en algo más?",
     guardrailSupport:
       "Parece que estás pasando por un momento difícil. No tienes que afrontarlo sin ayuda: habla con alguien de confianza o, si estás en peligro, llama a una línea de crisis o a los servicios de emergencia.",

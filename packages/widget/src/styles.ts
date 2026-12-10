@@ -315,6 +315,8 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-btn-primary:hover{background:var(--ga-accent);filter:brightness(.95)}
 .ga-btn:disabled{opacity:.5;cursor:default}
 .ga-handoff{display:flex;flex-direction:column;align-items:flex-start;gap:8px;border-inline-start:3px solid var(--ga-accent);background:var(--ga-surface-2);padding:10px 12px;border-start-start-radius:0;border-end-start-radius:0;border-start-end-radius:var(--ga-radius-md);border-end-end-radius:var(--ga-radius-md);margin:6px 0;font-size:var(--ga-font-size-sm)}
+/* A line in the visitor's language may come before the team's message, which keeps its own lines. */
+.ga-handoff>span{white-space:pre-line}
 .ga-handoff a{color:var(--ga-accent-link)}
 .ga-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ga-system{text-align:center;color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin:4px 0}
