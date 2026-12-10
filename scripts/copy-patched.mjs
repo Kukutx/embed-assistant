@@ -34,7 +34,9 @@ function packageRoot(name, dir) {
     file = require.resolve(name);
   }
   const tail = join("node_modules", name);
-  return file.slice(0, file.lastIndexOf(tail + sep) + tail.length);
+  const at = file.lastIndexOf(tail + sep);
+  if (at < 0) throw new Error(`${name}: ${file} is not inside node_modules/${name}`);
+  return file.slice(0, at + tail.length);
 }
 
 const names = patchedPackages(readFileSync("pnpm-workspace.yaml", "utf8"));
