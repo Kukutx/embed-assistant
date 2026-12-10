@@ -471,6 +471,12 @@ label.choice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(-
 label.choice:has(input:checked){border-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
 label.choice input{margin-top:3px}
 label.choice > span{display:flex;flex-direction:column;gap:2px}
+/* An option with a step of its own under it (the pause dialog's notice): the box is the option's, the step inside it. */
+.choice-box{display:flex;flex-direction:column;gap:8px;border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.choice-box:has(input:checked){border-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.choice-box > label.choice,.choice-box > label.choice:has(input:checked){border:0;padding:0;background:none}
+.choice-more{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding-left:23px}
+.choice-more[hidden]{display:none}
 .qs-done h3{margin:16px 0 4px}
 .qs-done ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:6px}
 /* Readiness check (lib/readiness.js): a plain list, the state on the left edge. */

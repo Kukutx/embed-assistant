@@ -12,12 +12,39 @@ export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateS
 /**
  * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
  * whom, and what visitors see. `p`: { at, by, mode }. `afterBadge`: next to a "Paused" badge, which says it already.
- * `shows`: { notice, links }, whether the widget has them, when known (Widgets); otherwise they are named in general.
+ * `shows`: what the widget has, when known (Widgets, see pausedExtras); otherwise its notice and links are named in general.
  */
 export const pauseText = (p, afterBadge = false, shows = null) =>
-  sentences(pauseSince(p, afterBadge), p.mode === "hide" ? tx("Visitors see no chat button.") : pausedNotice(shows));
+  sentences(pauseSince(p, afterBadge), ...(p.mode === "hide" ? [tx("Visitors see no chat button.")] : [pausedNotice(shows), ...onlyIn(shows)]));
 
-/** What the paused chat shows besides saying so, by what the widget has: never a notice it does not have. */
+/**
+ * What a paused chat shows besides saying so: the notice and links of the widget's main texts, which every visitor
+ * sees, and, where the main texts have none, the languages whose own texts have one (only their visitors see it).
+ * `w`: the widget as the API gives it (theme, texts).
+ */
+export const pausedExtras = (w) => {
+  const main = w.theme ?? {};
+  const versions = Object.entries(w.texts ?? {});
+  const notice = Boolean(main.notice?.trim());
+  const links = (main.links?.length ?? 0) > 0;
+  return {
+    notice,
+    links,
+    noticeIn: notice ? [] : versions.filter(([, t]) => Boolean(t?.notice?.trim())).map(([code]) => code),
+    linksIn: links ? [] : versions.filter(([, t]) => (t?.links?.length ?? 0) > 0).map(([code]) => code),
+  };
+};
+
+/** The languages whose visitors alone see a notice or links (see pausedExtras), one sentence each. */
+export const onlyIn = (s) => {
+  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(languageName));
+  return [
+    s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", list(s.noticeIn)) : "",
+    s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", list(s.linksIn)) : "",
+  ];
+};
+
+/** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */
 const pausedNotice = (s) =>
   !s || (s.notice && s.links)
     ? tx("Visitors see that the chat is paused, with the widget's notice and links.")
@@ -25,7 +52,9 @@ const pausedNotice = (s) =>
       ? tx("Visitors see that the chat is paused, with the widget's notice.")
       : s.links
         ? tx("Visitors see that the chat is paused, with the widget's links.")
-        : tx("Visitors see only that the chat is paused: the widget has no notice or links.");
+        : s.noticeIn?.length || s.linksIn?.length
+          ? tx("Visitors see that the chat is paused: the main texts have no notice or links.")
+          : tx("Visitors see only that the chat is paused: the widget has no notice or links.");
 
 const pauseSince = (p, afterBadge) => {
   const at = fmtDate(p.at);

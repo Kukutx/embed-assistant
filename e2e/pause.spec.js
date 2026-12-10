@@ -173,18 +173,24 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await back.close();
 });
 
-/** Widgets of their own for a test, on the seeded widget's assistant: `make(name, theme)` gives the id; `remove()`. */
+/**
+ * Widgets of their own for a test, on the seeded widget's assistant: `make(name, theme, texts)` gives the id;
+ * `paused(id)`, the pause as stored; `remove()`.
+ */
 async function ownWidgets(request, baseURL) {
   const headers = { authorization: `Bearer ${seed().adminKey}` };
   const widgets = await (await request.get("/v1/admin/widgets", { headers })).json();
   const assistantId = widgets.find((w) => w.id === seed().widgetId).assistantId;
   const ids = [];
   return {
-    make: async (name, theme = {}) => {
-      const res = await request.post("/v1/admin/widgets", { headers, data: { assistantId, name, allowedOrigins: [new URL(baseURL).origin], theme } });
+    make: async (name, theme = {}, texts = {}) => {
+      const res = await request.post("/v1/admin/widgets", { headers, data: { assistantId, name, allowedOrigins: [new URL(baseURL).origin], theme, texts } });
       expect(res.status(), await res.text()).toBe(201);
-      ids.push((await res.json()).widget.id);
+      const id = (await res.json()).widget.id;
+      ids.push(id);
+      return id;
     },
+    paused: async (id) => (await (await request.get(`/v1/admin/widgets/${id}`, { headers })).json()).paused,
     remove: async () => {
       for (const id of ids) await request.delete(`/v1/admin/widgets/${id}`, { headers });
     },
@@ -226,47 +232,80 @@ test("after Pause or Resume the keyboard stays on the widget's toggle, in the li
   }
 });
 
-test("the pause dialog says what visitors read without a notice or links, and leads to them", async ({ page, request, baseURL }) => {
+test("the pause dialog promises what every visitor reads, names the languages that alone see a notice, and pauses before leading to the notice", async ({ page, request, baseURL }) => {
   const own = await ownWidgets(request, baseURL);
   // Named for this run: widgets an earlier run could not remove do not get in the way.
   const stamp = Date.now() % 100000;
   const bare = `Pause bare widget ${stamp}`;
   const linked = `Pause links widget ${stamp}`;
-  await own.make(bare);
+  const italian = `Pause Italian notice widget ${stamp}`;
+  const bareId = await own.make(bare);
   await own.make(linked, { links: [{ label: "Contact the office", url: "https://www.example.com/contact" }] });
+  // A notice only in the Italian texts: visitors in other languages read none.
+  const italianId = await own.make(italian, {}, { it: { notice: "Ufficio chiuso: chiamate lo 0123 456789." } });
   try {
     await signIn(page);
     await openPage(page, "widgets");
     const noticeChoice = (dialog) => dialog.locator("label.choice", { hasText: "Show a notice instead" });
+    const addNotice = (dialog, name = "Pause and add a notice") => dialog.getByRole("button", { name });
+    const stays = "It stays visible after you resume too: remove it when you are done.";
 
-    // Links only: the dialog promises the links, not a notice.
+    // Links in the main texts: the dialog promises the links. The way to a notice is inside the notice option only.
     await widgetRow(page, linked).getByRole("button", { name: "Pause" }).click();
     let dialog = page.getByRole("dialog", { name: `Pause ${linked}` });
     await expect(noticeChoice(dialog)).toContainText("The chat says it is paused and shows the widget's links, so visitors know where else to get help.");
-    await expect(dialog.getByRole("button", { name: "Add a notice or links" })).toHaveCount(0);
+    await expect(addNotice(dialog)).toBeHidden();
+    await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await expect(addNotice(dialog)).toBeVisible();
+    await dialog.getByRole("radio", { name: /Hide the chat/ }).check();
+    await expect(addNotice(dialog)).toBeHidden();
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
-    // Neither: it says what visitors read, and offers to add them in the widget's form, on the Notice field.
-    await widgetRow(page, bare).getByRole("button", { name: "Pause" }).click();
+    // A notice only in Italian: every visitor is promised none, and the Italian ones are named.
+    await widgetRow(page, italian).getByRole("button", { name: "Pause" }).click();
+    dialog = page.getByRole("dialog", { name: `Pause ${italian}` });
+    await expect(noticeChoice(dialog)).toContainText(
+      "The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help. Only visitors who use the chat in Italiano see a notice.",
+    );
+    await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await expectAccessible(page, { include: "dialog" });
+    // Pause and add a notice: paused at once with the notice, then the form on its Notice field.
+    await addNotice(dialog).click();
+    const italianForm = page.getByRole("dialog", { name: `Edit ${italian}` });
+    await expect(italianForm.locator('input[name="theme.notice"]')).toBeFocused();
+    await expect(italianForm.getByText(stays)).toBeVisible();
+    expect((await own.paused(italianId))?.mode).toBe("notice");
+    await italianForm.getByRole("button", { name: "Close" }).click();
+    await expect(widgetRow(page, italian).locator(".badge.warn + .muted")).toHaveText(
+      /^since .+\. Visitors see that the chat is paused: the main texts have no notice or links\. Only visitors who use the chat in Italiano see a notice\.$/,
+    );
+
+    // Neither, from the form's own Pause: the same, in that form.
+    await widgetRow(page, bare).getByRole("button", { name: "Edit" }).click();
+    const form = page.getByRole("dialog", { name: `Edit ${bare}` });
+    await expect(form.getByText(stays)).toBeHidden();
+    const box = form.locator(".pause-box");
+    await box.getByRole("button", { name: "Pause" }).click();
     dialog = page.getByRole("dialog", { name: `Pause ${bare}` });
     await expect(noticeChoice(dialog)).toContainText("The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help.");
-    await expectAccessible(page, { include: "dialog" });
-    await dialog.getByRole("button", { name: "Add a notice or links" }).click();
-    const form = page.getByRole("dialog", { name: `Edit ${bare}` });
-    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
-    await expect(widgetRow(page, bare).locator(".badge.warn")).toHaveCount(0);
-    // The same from the form's own Pause: back to its Notice field.
-    await form.locator(".pause-box").getByRole("button", { name: "Pause" }).click();
-    await page.getByRole("dialog", { name: `Pause ${bare}` }).getByRole("button", { name: "Add a notice or links" }).click();
-    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
-    await form.getByRole("button", { name: "Close" }).click();
-
-    // Paused showing a notice: the row says what visitors read, and promises no notice.
-    await widgetRow(page, bare).getByRole("button", { name: "Pause" }).click();
-    dialog = page.getByRole("dialog", { name: `Pause ${bare}` });
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
-    await dialog.getByRole("button", { name: "Pause" }).click();
-    await expect(widgetRow(page, bare).locator(".badge.warn + .muted")).toHaveText(/^since .+\. Visitors see only that the chat is paused: the widget has no notice or links\.$/);
+    await addNotice(dialog).click();
+    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
+    await expect(form.getByText(stays)).toBeVisible();
+    await expect(box).toContainText("Visitors see only that the chat is paused: the widget has no notice or links.");
+    expect((await own.paused(bareId))?.mode).toBe("notice");
+    // Paused with the chat hidden, "Add a notice" shows the notice instead, then leads to it.
+    await box.getByRole("button", { name: "Change what visitors see" }).click();
+    dialog = page.getByRole("dialog", { name: "Change what visitors see" });
+    await dialog.getByRole("radio", { name: /Hide the chat/ }).check();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(box).toContainText("Visitors see no chat button.");
+    await box.getByRole("button", { name: "Change what visitors see" }).click();
+    await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await addNotice(dialog, "Add a notice").click();
+    await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
+    await expect(box).toContainText("Visitors see only that the chat is paused: the widget has no notice or links.");
+    expect((await own.paused(bareId))?.mode).toBe("notice");
   } finally {
     await own.remove();
   }

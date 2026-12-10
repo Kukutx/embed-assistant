@@ -2219,8 +2219,6 @@
 "The button stays. The chat says it is paused and shows the widget's notice, so visitors know where else to get help.": "Il pulsante resta. La chat avvisa che è sospesa e mostra l'avviso del widget, così i visitatori sanno dove trovare aiuto.",
 "The button stays. The chat says it is paused and shows the widget's links, so visitors know where else to get help.": "Il pulsante resta. La chat avvisa che è sospesa e mostra i link del widget, così i visitatori sanno dove trovare aiuto.",
 "The button stays. The chat only says it is paused and to try again later: this widget has no notice or links telling visitors where else to get help.": "Il pulsante resta. La chat dice solo che è sospesa e di riprovare più tardi: questo widget non ha un avviso né link che dicano ai visitatori dove trovare aiuto.",
-"Add a notice or links": "Aggiungi un avviso o dei link",
-"You can also add them while the widget is paused.": "Puoi aggiungerli anche mentre il widget è sospeso.",
 "Visitors see that the chat is paused, with the widget's notice.": "I visitatori vedono che la chat è sospesa, con l'avviso del widget.",
 "Visitors see that the chat is paused, with the widget's links.": "I visitatori vedono che la chat è sospesa, con i link del widget.",
 "Visitors see only that the chat is paused: the widget has no notice or links.": "I visitatori vedono solo che la chat è sospesa: il widget non ha un avviso né link.",
@@ -2230,5 +2228,13 @@
 "tool to approve on the MCP server {0}": "strumento da approvare sul server MCP {0}",
 "The assistant does not use it until an Owner or Admin approves it.": "L'assistente non lo usa finché un Proprietario o un Amministratore non lo approva.",
 "Empty: visitors who write in this language read one line in their language, then the main message as written:": "Vuoto: chi scrive in questa lingua legge una riga nella sua lingua, poi il messaggio principale così com'è:",
-"“{0}”": "«{0}»"
+"“{0}”": "«{0}»",
+"Only visitors who use the chat in {0} see a notice.": "Solo chi usa la chat in {0} vede un avviso.",
+"Only visitors who use the chat in {0} see links.": "Solo chi usa la chat in {0} vede i link.",
+"Visitors see that the chat is paused: the main texts have no notice or links.": "I visitatori vedono che la chat è sospesa: i testi principali non hanno un avviso né link.",
+"The button stays. The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help.": "Il pulsante resta. La chat avvisa che è sospesa e di riprovare più tardi: i testi principali non hanno un avviso né link che dicano ai visitatori dove trovare aiuto.",
+"Add a notice": "Aggiungi un avviso",
+"Pause and add a notice": "Sospendi e aggiungi un avviso",
+"Until it is saved, visitors read only that the chat is paused.": "Finché non lo salvi, i visitatori leggono solo che la chat è sospesa.",
+"It stays visible after you resume too: remove it when you are done.": "Resta visibile anche dopo la ripresa: toglilo quando hai finito."
 }
