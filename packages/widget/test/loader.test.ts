@@ -510,6 +510,42 @@ describe("loader, a widget the server refuses on this page (1.0.46)", () => {
     expect(document.querySelector("[data-m-ai-a]")).toBeNull();
   });
 
+  it("refused while the chat UI is still on its way: it is not started when it arrives, nothing opens (no open event)", async () => {
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)));
+    // The chat UI is not there yet: the loader adds its script, which loads later than the refusal (a small JSON).
+    delete g.__mAiAMount;
+    let tag: HTMLScriptElement | undefined;
+    const append = document.head.appendChild.bind(document.head);
+    const held = vi.spyOn(document.head, "appendChild").mockImplementation(<T extends Node>(n: T): T => (n instanceof HTMLScriptElement && n.src.endsWith("assistant.test.js") ? ((tag = n), n) : append(n)));
+    const events: string[] = [];
+    (g.MAiA as unknown) = [["on", "error", (e: { code: string }) => events.push(e.code)], ["on", "open", () => events.push("open")], ["open"]];
+    await load({ "data-widget-id": "wgt_1" });
+    expect(tag).toBeDefined();
+    // A search the page asked for meanwhile waits for the chat UI too.
+    const search = api().search("orari").then(
+      () => "resolved",
+      (e: Error) => e.message,
+    );
+    answer({ ok: false, status: 403, json: async () => ({}) } as unknown as Response);
+    await vi.waitFor(() => expect(events).toEqual(["config_failed"]));
+    expect(await search).toBe("config 403");
+    expect(document.querySelector("[data-m-ai-a]")).toBeNull();
+    // The script arrives: the chat UI is not started, the queued open is gone.
+    const app = recordingApp();
+    tag!.onload!(new Event("load"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(app.mounted()).toBe(0);
+    expect(app.calls).toEqual([]);
+    expect(events).toEqual(["config_failed"]);
+    // Asked again later: refused at once, nothing loaded.
+    await expect(api().search("orari")).rejects.toThrow("config 403");
+    api().open();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(app.mounted()).toBe(0);
+    held.mockRestore();
+  });
+
   it("a failure that may pass (the network, the server, too many requests): the page can still open the chat, which tries again", async () => {
     for (const fail of [500, 503, 429, 0]) {
       api()?.destroy();

@@ -272,6 +272,16 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       .finally(() => clearTimeout(timer));
   }
 
+  /** Why the server refused this widget here (a site it does not allow, no such widget): like its button, nothing opens. */
+  let refused: Error | null = null;
+  /** Refused: nothing queued runs, and callers waiting for a result are told why none comes. */
+  const drop = (err: Error) => {
+    pending = [];
+    const waiting = failed;
+    failed = [];
+    waiting.forEach((fn) => fn(err));
+  };
+
   function loadApp(): Promise<void> {
     const l = lang;
     loading ??= Promise.all([
@@ -293,6 +303,8 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       l != "en" && languageFile(l),
     ])
       .then(([, t]) => {
+        // Refused while the chat UI was on its way: it is not started (no open, no history entry).
+        if (refused) return drop(refused);
         if (app || !window.__mAiAMount) return;
         app = window.__mAiAMount({ options, root, host, launcher, emit, initial, tools, strings: [l, t] });
         const queued = pending;
@@ -311,13 +323,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
   }
 
   const withApp = (fn: (a: AppHandle) => void) => {
+    if (refused) return drop(refused);
     if (app) return fn(app);
     pending.push(fn);
     void loadApp();
   };
-  /** The server refused this widget here (a site it does not allow, no such widget): like its button, the chat stays shut. */
-  let refused = false;
-  const show = (fn: (a: AppHandle) => void) => refused || withApp(fn);
 
   /** Runs one queued command: ["open"], ["ask", "…"], ["on", "message", fn]… Only the API's own methods. */
   const run = (command: unknown) => {
@@ -333,17 +343,17 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
 
   const api: MAiAApi = {
     version: __VERSION__,
-    open: () => show((a) => a.open()),
+    open: () => withApp((a) => a.open()),
     close: () => app?.close(),
-    toggle: () => show((a) => a.toggle()),
-    ask: (q) => show((a) => a.ask(q)),
+    toggle: () => withApp((a) => a.toggle()),
+    ask: (q) => withApp((a) => a.ask(q)),
     search: (q, opts) =>
       new Promise((resolve, reject) => {
         if (typeof q !== "string" || !q.trim()) return reject(new TypeError("[m-ai-a] search needs a query"));
         if (!app) failed.push(reject);
         withApp((a) => a.search(q, opts?.limit).then(resolve, reject));
       }),
-    showHelp: (o) => show((a) => a.showHelp(o)),
+    showHelp: (o) => withApp((a) => a.showHelp(o)),
     setContext: (ctx) => {
       initial.context = { ...initial.context, ...ctx };
       app?.setContext(ctx);
@@ -438,9 +448,10 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
         if (!res.ok) {
+          const err = new Error(`config ${res.status}`);
           // Refused, not a failure that may pass (the network, the server, too many requests).
-          refused = res.status < 500 && res.status != 429;
-          throw new Error(`config ${res.status}`);
+          if (res.status < 500 && res.status != 429) refused = err;
+          throw err;
         }
         type Texts = { launcherLabel?: string | null; teaser?: string | null };
         const cfg = (await res.json()) as LanguageConfig & {
@@ -467,10 +478,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       })
       .catch((err: Error) => {
         console.warn("[m-ai-a] widget unavailable on this site:", err.message);
-        // A chat the page opened meanwhile goes too.
+        // A chat the page opened meanwhile goes too, and a search it asked for is refused.
         if (refused) {
           app?.destroy();
           host.remove();
+          drop(refused);
         }
         emit("error", { code: "config_failed", message: err.message });
       });
