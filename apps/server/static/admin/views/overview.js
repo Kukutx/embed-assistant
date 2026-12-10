@@ -95,7 +95,7 @@ export async function overview(main) {
         kpi(
           tx("Questions without an answer"),
           pct(rate(cur.unanswered, cur.questions)),
-          tx("{0} of {1} questions found no knowledge", fmtNumber(cur.unanswered), fmtNumber(cur.questions)),
+          tx("{0} of {1} questions without an answer", fmtNumber(cur.unanswered), fmtNumber(cur.questions)),
           delta(rate(cur.unanswered, cur.questions), rate(prev.unanswered, prev.questions), { points: true, better: -1 }),
           `#/insights?days=${days}`,
         ),
@@ -180,8 +180,8 @@ function attentionCard(a, days, notReady = []) {
     // The questions and answers themselves are in Insights only for roles that read conversations: others get the count.
     a.knowledgeGaps
       ? allowed("conversations:read")
-        ? item(a.knowledgeGaps, tx("questions found no knowledge: write the answers"), `#/insights?days=${days}`)
-        : item(a.knowledgeGaps, tx("questions found no knowledge"))
+        ? item(a.knowledgeGaps, tx("questions without an answer: write the answers"), `#/insights?days=${days}`)
+        : item(a.knowledgeGaps, tx("questions without an answer"))
       : null,
     a.downvoted
       ? allowed("conversations:read")

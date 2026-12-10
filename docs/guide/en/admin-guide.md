@@ -22,7 +22,7 @@ What is on the page, from top to bottom:
    - **Conversations**, with the number of questions;
    - **Resolved by the assistant**: the share of conversations with an answer that the assistant handled alone (nobody asked for a person, no answer rated not helpful, the last question got an answer);
    - **Handed to a person**;
-   - **Questions without an answer**: questions that found nothing in your knowledge, or for which the assistant searched your knowledge again and could cite none of it (it said it does not know). An answer is not counted only because it cites nothing: a greeting or a thank-you cites nothing either;
+   - **Questions without an answer**: questions that found nothing in your knowledge, or for which the assistant searched your knowledge again and could cite none of it (it said it does not know). A greeting or a thank-you counts only when the search finds nothing for it;
    - **Helpful ratings**: the share of positive ratings.
 3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
 4. **Needs attention**: visitors waiting for a person, questions without an answer, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.

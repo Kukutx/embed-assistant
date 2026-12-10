@@ -22,7 +22,7 @@ Dall'alto verso il basso trovi:
    - **Conversazioni**, con il numero di domande;
    - **Risolte dall'assistente**: la quota di conversazioni con almeno una risposta che l'assistente ha gestito da solo (nessuna richiesta di un operatore, nessuna risposta valutata non utile, l'ultima domanda ha avuto risposta);
    - **Passate a un operatore**;
-   - **Domande senza risposta**: domande per cui non sono stati trovati contenuti, o per cui l'assistente ha cercato di nuovo nei contenuti senza poterne citare nessuno (ha risposto di non saperlo). Una risposta non conta solo perché non cita nulla: anche un saluto o un ringraziamento non cita nulla;
+   - **Domande senza risposta**: domande per cui non sono stati trovati contenuti, o per cui l'assistente ha cercato di nuovo nei contenuti senza poterne citare nessuno (ha risposto di non saperlo). Un saluto o un ringraziamento conta solo quando la ricerca non trova nulla per esso;
    - **Valutazioni positive**: la quota di valutazioni favorevoli.
 3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
 4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, widget sospesi. Ogni riga porta alla pagina in cui intervenire.
