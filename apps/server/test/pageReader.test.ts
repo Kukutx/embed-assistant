@@ -70,8 +70,8 @@ describe("page reader", () => {
   });
 
   it("closes only up to the matching element, as a browser does, so <main> keeps what follows", () => {
-    // node-html-parser 9.0.7 closed the <section> too when `</div>` closed the open <span> and its <div>, and every
-    // later end tag one level too high: «dopo» fell out of <main> (patches/node-html-parser@9.0.7.patch).
+    // node-html-parser 9.0.7, once `</div>` had closed the open <span> and its <div>, went on closing up to the
+    // outermost <div>, <section> and <main> with it: «dopo» fell out of <main> (patches/node-html-parser@9.0.7.patch).
     const { text } = extractPage(`<div class="a"><main><h1>Pagina</h1><section><div class="b"><span>x</div><p>dopo</p></section></main></div><p>fuori</p>`, `${site}/p`);
     expect(text).toContain("dopo");
     expect(text).not.toContain("fuori");
