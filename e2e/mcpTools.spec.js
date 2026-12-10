@@ -151,6 +151,49 @@ test("each tool shows the title visitors read when asked to confirm, with its na
   }
 });
 
+test("the assistant form counts the tools in use and those waiting for approval", async ({ page, request }) => {
+  const desk = await helpDesk(
+    request,
+    cachedTools(["a_one", "a_two", "a_three", "a_four"].map((name) => ({ name, description: `Tool ${name}.`, inputSchema: { type: "object", properties: {} } }))),
+  );
+  try {
+    await signInAs(page, "admin");
+    const form = async () => {
+      await openPage(page, "assistants");
+      await page.getByRole("button", { name: "Edit" }).first().click();
+      const dialog = page.locator("dialog[open]");
+      await dialog.locator("summary", { hasText: "Advanced settings" }).click();
+      return dialog.locator("fieldset", { has: page.locator("legend", { hasText: /^MCP servers$/ }) }).locator("label", { hasText: "Help desk" });
+    };
+    // None approved yet: the assistant can use none of them.
+    let server = await form();
+    await expect(server).toContainText("0 of 4 in use");
+    await expect(server.locator(".badge.warn")).toHaveText("4 tools to approve");
+    await page.keyboard.press("Escape");
+
+    // Two approved, by a person.
+    await openPage(page, "mcp");
+    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+    const tools = page.getByRole("dialog", { name: "Tools of Help desk" });
+    for (const name of ["a_one", "a_three"]) {
+      await tools.getByRole("button", { name: `Approve ${name}` }).click();
+      await expect(tools.getByRole("status")).toHaveText(`Approved: ${name}.`);
+    }
+    await tools.getByRole("button", { name: "Close" }).click();
+    server = await form();
+    await expect(server).toContainText("2 of 4 in use");
+    await expect(server.locator(".badge.warn")).toHaveText("2 tools to approve");
+    // A tool hidden by Allowed tools is not in use, and does not wait either.
+    await page.keyboard.press("Escape");
+    expect((await request.patch(`/v1/admin/mcp-servers/${desk.id}`, { headers: headers(), data: { allowedTools: ["a_one", "a_two"] } })).status()).toBe(200);
+    server = await form();
+    await expect(server).toContainText("1 of 4 in use");
+    await expect(server.locator(".badge.warn")).toHaveText("1 tool to approve");
+  } finally {
+    await desk.remove();
+  }
+});
+
 test("the tools a refresh marks say why, and a tick box shows the keyboard focus", async ({ page, request }) => {
   const tag = (s) => [...s].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
   const desk = await helpDesk(

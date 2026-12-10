@@ -2204,5 +2204,6 @@
 "1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "已删除 1 个已不存在（或现在需要登录）的页面。",
 "{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。",
 "Title visitors read when asked to confirm": "请求访客确认时访客看到的标题",
-"No title from the server: visitors read this one when asked to confirm": "服务器未提供标题：请求访客确认时访客看到的是这个"
+"No title from the server: visitors read this one when asked to confirm": "服务器未提供标题：请求访客确认时访客看到的是这个",
+"{0} of {1} in use": "{1} 个中有 {0} 个在用"
 }
