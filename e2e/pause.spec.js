@@ -327,10 +327,11 @@ test("the pause dialog promises what every visitor reads, names the languages th
     await expect(box).toContainText("Visitors see only that the chat is paused: the widget has no notice or links.");
     expect((await own.paused(bareId))?.mode).toBe("notice");
 
-    // In Italian and Chinese the language is named in the console's language, as a word of the sentence.
+    // In Italian and Chinese the language is named in the console's language, as a word of the sentence, and the main
+    // texts by the name of their tab ("Testi principali", "主要文字").
     for (const [lang, line] of [
       ["it", "I visitatori vedono che la chat è sospesa: i testi principali non hanno un avviso né link. Solo chi usa la chat in italiano vede un avviso."],
-      ["zh", "只有使用意大利语聊天的访客会看到公告。"],
+      ["zh", "访客会看到聊天已暂停：主要文字没有公告或链接。只有使用意大利语聊天的访客会看到公告。"],
     ]) {
       const context = await browser.newContext();
       try {
