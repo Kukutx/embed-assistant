@@ -5,11 +5,12 @@ import { linkList, noticeCard } from "./home.js";
 
 /**
  * A fixed text, the widget's notice and its links (where visitors can still get help). No input, no tabs:
- * nothing can be asked while it lasts. `under`: the same under an answer the pause stopped, in the conversation.
+ * nothing can be asked while it lasts. `under`: the same in the conversation, under an answer the pause stopped or,
+ * in place of the input, under the whole conversation (`focusable`, as the screen's text is).
  */
-export function pausedScreen(env: Env, under?: boolean): HTMLElement {
+export function pausedScreen(env: Env, under?: boolean, focusable = !under): HTMLElement {
   // Focusable from code: focus lands here when the screen replaces what had it.
-  const text = h("p", { class: "ga-signin-text", text: env.t.paused, ...(under ? {} : { id: "ga-paused-text", tabindex: "-1" }) });
+  const text = h("p", { class: "ga-signin-text", text: env.t.paused, ...(focusable ? { id: "ga-paused-text", tabindex: "-1" } : {}) });
   const head = h("div", { class: "ga-signin" }, h("span", { class: "ga-signin-icon", html: I.pause }), text);
   const notice = noticeCard(env);
   const links = linkList(env);

@@ -227,8 +227,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Only under passages: the "nothing found" answer of the same mode quotes none.
   if (done && vm.quotes && vm.citations.length) note(t.quotesOnly);
   if (stopped) note(t.stopped);
-  // Stopped by a pause: what the paused screen says, and where to get help meanwhile.
-  if (stopped && vm.paused) wrap.appendChild(pausedScreen(env, true));
+  // Stopped by a pause: what the paused screen says, and where to get help meanwhile (once the input is gone, under
+  // the conversation instead: see the paused view in app.ts).
+  if (stopped && vm.paused && d.nav.view !== "paused") wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
     const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
     if (vm.retryText) {

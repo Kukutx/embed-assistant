@@ -1107,22 +1107,31 @@ class App {
     else this.showBanner(this.env.t.paused);
   }
 
-  /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
+  /**
+   * Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. A conversation
+   * stays readable: the paused text, notice and links take the input's place, under it.
+   */
   private showPaused(atOpen = false) {
     if (!this.built) return;
     const was = this.nav.view;
     const active = this.ctx.root.activeElement;
+    const b = this.body;
     this.nav.view = "paused";
     // The screen says why: an error banner about it would repeat it.
     this.clearBanner();
-    this.body.replaceChildren(pausedScreen(this.env));
-    this.body.scrollTop = 0;
+    let under: HTMLElement | null = null;
+    if (this.chat.messages.length) {
+      this.list.render();
+      under = b.appendChild(pausedScreen(this.env, true, true));
+    } else b.replaceChildren(pausedScreen(this.env));
     this.chrome();
+    // From the top, or with the start of what replaces the input in view (the browser stops at the end).
+    b.scrollTop = under ? under.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 12 : 0;
     // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page; so does focus the
     // page got when what had it in the panel was removed (e.g. the approval card after a decision).
     const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
     if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
-      this.body.querySelector<HTMLElement>(".ga-signin-text")?.focus({ preventScroll: true });
+      b.querySelector<HTMLElement>("#ga-paused-text")?.focus({ preventScroll: true });
     if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }
 

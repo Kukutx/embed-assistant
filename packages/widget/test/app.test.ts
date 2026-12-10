@@ -2406,6 +2406,41 @@ describe("a paused widget (1.0.45)", () => {
     await until(() => w.$(".ga-msg-assistant .ga-actions"));
   });
 
+  it("refused during a conversation: the conversation stays readable, the paused text, notice and links in the input's place (1.0.46)", async () => {
+    let asked = 0;
+    const w = mount(undefined, { notice: "Uffici chiusi fino alle 18." }, (path, method) =>
+      path === "/v1/conversations/conv_1/runs" && method === "POST" && ++asked > 1 ? json({ error: { code: "widget_paused", message: "paused" } }, 403) : undefined,
+    );
+    await ask(w);
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.focus();
+    input.value = "Ci siete?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$("#ga-paused-text"));
+    // The exchange before the pause, then what the paused screen says, last: no screen instead of the conversation.
+    expect(w.$$(".ga-msg-user").map((m) => m.querySelector(".ga-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
+    expect(w.$(".ga-msg-assistant .ga-content")!.textContent).toContain("L'anagrafe è aperta");
+    expect(w.$(".ga-paused")).toBeNull();
+    const under = w.$(".ga-body")!.lastElementChild!;
+    expect(under.className).toBe("ga-paused-under");
+    expect(under.querySelector("#ga-paused-text")!.textContent).toBe(IT.paused);
+    expect(under.querySelector(".ga-notice-text")!.textContent).toBe("Uffici chiusi fino alle 18.");
+    expect([...under.querySelectorAll(".ga-link-card b")].map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    expect(w.$$(".ga-paused-under")).toHaveLength(1);
+    // Nothing to ask: the input is gone, the question waits in it; the focus on the text, which is announced.
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    expect(input.value).toBe("Ci siete?");
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+    await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.paused);
+    // Opened again within the minute: the same, the conversation read as it was.
+    w.handle.close();
+    w.handle.open();
+    await tick(100);
+    expect(w.$$(".ga-msg").length).toBe(2);
+    expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
+  });
+
   it("resumed: a desktop open a minute later shows the chat with the focus in the input box, not left on the page", async () => {
     const state = { paused: "notice" as string | null };
     let slow = false;
@@ -2475,13 +2510,18 @@ describe("a paused widget (1.0.45)", () => {
     expect(answer.querySelector(".ga-confirm")).toBeNull();
     expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("");
     expect(w.events.some(([e]) => e === "error")).toBe(false);
-    // Asked again: refused, the paused screen with the question in the box.
+    // Asked again: refused, the question in the box; the paused text once, in the input's place under the conversation.
     const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Ci siete?";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     w.$<HTMLButtonElement>(".ga-send")!.click();
     await until(() => w.$("#ga-paused-text"));
     expect(input.value).toBe("Ci siete?");
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    expect(w.$(".ga-msg-assistant .ga-content")!.textContent).toBe("Controllo l'ordine.");
+    expect(w.$(".ga-msg-assistant .ga-paused-under")).toBeNull();
+    expect(w.$$(".ga-paused-under")).toHaveLength(1);
+    expect(w.$(".ga-body")!.lastElementChild!.querySelector("#ga-paused-text")).not.toBeNull();
   });
 
   it("a stopped answer keeps the pause in mind: opened again within the minute, the paused screen, nothing asked", async () => {

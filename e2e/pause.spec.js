@@ -173,6 +173,36 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await back.close();
 });
 
+test("paused during a conversation: the conversation stays readable, the paused text, notice and link in the input's place (1.0.46)", async ({ browser, request, baseURL }) => {
+  const widgetId = await pausableWidget(request, baseURL, "Pause mid-conversation widget");
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const v = await visitor(browser, widgetId);
+  await launcher(v.page).click();
+  const input = v.page.getByRole("textbox").last();
+  await input.fill("How do I add the assistant to my website?");
+  await input.press("Enter");
+  await expect(v.page.locator(".ga-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
+  // Paused by an administrator; the visitor asks again from the keyboard.
+  expect((await request.post(`/v1/admin/widgets/${widgetId}/pause`, { headers, data: { mode: "notice" } })).status()).toBe(200);
+  await input.fill("When is the office open?");
+  await input.press("Enter");
+  await expect(v.page.locator("#ga-paused-text")).toHaveText(pausedText);
+  // The exchange before the pause stays, the paused text, notice and link under it; nothing to ask.
+  await expect(v.page.locator(".ga-msg-user")).toHaveText([/How do I add the assistant to my website\?/]);
+  await expect(v.page.locator(".ga-msg-assistant").first()).toContainText(/script/i);
+  const under = v.page.locator(".ga-body > .ga-paused-under");
+  await expect(under).toContainText("closed for maintenance until 18:00");
+  await expect(under.getByRole("link", { name: /Contact the office/ })).toBeVisible();
+  await expect(v.page.locator(".ga-footer")).toBeHidden();
+  // The focus left the input for the text, which shows no ring.
+  await expect(v.page.locator("#ga-paused-text")).toBeFocused();
+  expect(await ring(v.page)).toBe("none");
+  await expectAccessible(v.page);
+  // The question waits in the hidden box for the resume (app.test.ts follows it back).
+  await expect(v.page.locator(".ga-input")).toHaveValue("When is the office open?");
+  await v.close();
+});
+
 test("a form opened before another administrator resumed the widget does not pause it again", async ({ page, browser, request, baseURL }) => {
   const name = "Pause two administrators";
   const widgetId = await pausableWidget(request, baseURL, name);
