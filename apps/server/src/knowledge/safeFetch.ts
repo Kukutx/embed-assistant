@@ -268,8 +268,10 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
       },
       ...(opts.body !== undefined ? { body: opts.body } : {}),
     });
-    if (hop < maxRedirects && res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+    if (maxRedirects > 0 && res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       await res.body?.cancel();
+      // One more redirect than allowed (a loop, most often): say so, rather than hand on the redirect itself.
+      if (hop === maxRedirects) break;
       url = new URL(res.headers.get("location")!, url);
       continue;
     }

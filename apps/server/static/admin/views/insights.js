@@ -45,7 +45,7 @@ export async function insights(main) {
           class: "muted small",
           style: "margin:-8px 0 16px",
           // One sentence, so each language can order the counts its own way.
-          text: tx("Resolved: {0} of {1} conversations with an answer. Not resolved: {2} handed to a person, {3} with an answer rated not helpful, {4} whose last question found no knowledge (a conversation can count in several).", ...["resolved", "engaged", "handedOff", "downvoted", "noKnowledge"].map((k) => fmtNumber(ins.resolution[k]))),
+          text: tx("Resolved: {0} of {1} conversations with an answer. Not resolved: {2} handed to a person, {3} with an answer rated not helpful, {4} whose last question went without an answer (a conversation can count in several).", ...["resolved", "engaged", "handedOff", "downvoted", "noKnowledge"].map((k) => fmtNumber(ins.resolution[k]))),
         })
       : null,
     // Roles that cannot read conversations get the figures, not what visitors wrote.
@@ -81,7 +81,7 @@ function quoteLists(ins, { list, question, act }) {
   return [
     list(
       tx("Knowledge gaps"),
-      tx("Questions for which no relevant knowledge was found. Writing or fixing these docs improves answers the most."),
+      tx("Questions without an answer: nothing relevant was found, or the assistant searched again and could cite nothing. Writing or fixing these docs improves answers the most."),
       ins.knowledgeGaps.map((q) =>
         h(
           "tr",

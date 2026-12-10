@@ -20,12 +20,12 @@ What is on the page, from top to bottom:
 1. **Getting started** (only until the setup is complete): five steps marked "to do" or "done", and the **Quick setup** button until an assistant has a widget allowed on your site.
 2. **Five key figures**, each a link to its details:
    - **Conversations**, with the number of questions;
-   - **Resolved by the assistant**: the share of conversations with an answer that the assistant handled alone (nobody asked for a person, no answer rated not helpful, the last question found knowledge);
+   - **Resolved by the assistant**: the share of conversations with an answer that the assistant handled alone (nobody asked for a person, no answer rated not helpful, the last question got an answer);
    - **Handed to a person**;
-   - **Questions without an answer**: questions that found nothing in your knowledge;
+   - **Questions without an answer**: questions that found nothing in your knowledge, or for which the assistant searched your knowledge again and could cite none of it (it said it does not know). A greeting or a thank-you counts only when the search finds nothing for it;
    - **Helpful ratings**: the share of positive ratings.
 3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
-4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.
+4. **Needs attention**: visitors waiting for a person, questions without an answer, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.
 5. **Health and forecast**: see below.
 6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
 
@@ -485,7 +485,7 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 
 - **Figures**: **Conversations**, **Resolved by the assistant**, **Questions**, **Answered from knowledge**, **Handoffs to people**, **Satisfaction**, **Ratings**.
 - **Topics**: press **Analyze the last … days** to group the questions by what people need. The groups that go worst come first, with the share of problems and a **Suggested article** to write or update, with an outline. It runs in the background and sends the questions to the AI model.
-- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question. A question copied from a visitor stays marked *A visitor's words* until you rewrite its first line, and until then it is not offered as a suggested question.
+- **Knowledge gaps**: the questions without an answer, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question. A question copied from a visitor stays marked *A visitor's words* until you rewrite its first line, and until then it is not offered as a suggested question.
 - **Searches without results**: searches typed in a search box connected to the assistant that found nothing.
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
 - **Top questions**: **Add to suggested questions** puts one into an assistant's suggested questions, in the language you choose, with personal data masked. Rewrite it as your team would ask it: until you do, it is marked as a visitor's words.

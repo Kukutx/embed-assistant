@@ -152,7 +152,7 @@ The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome
 - **Conversations**, **Resolved by the assistant** (same rule as Insights, below), **Handed to a person**, **Questions without an answer** and **Helpful ratings**. Counts change in percent, rates in percentage points; green and red show whether the change is good, not whether the number went up.
 - Periods are whole calendar days in the viewer's time zone, today so far included. The previous period ends at the same time of day, so a morning look compares mornings.
 - **Conversations per day**, with resolved and handed-off counts on hover.
-- **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
+- **Needs attention**: visitors waiting for a person, questions without an answer, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
 - **Health and forecast**: alerts in plain words (a model that keeps failing over, failed or slow answers, daily budgets running out, storage, failed syncs), then who answered, speed, budgets, storage and an estimated cost ([operations.md](operations.md#capacity-and-forecast)).
 - Tokens, response times and model aliases are folded away under *Usage and performance*.
 
@@ -160,8 +160,9 @@ The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome
 
 `GET /v1/admin/insights?days=30` (the console's *Insights* page) summarises a period:
 
-- **Resolved by the assistant**: the share of conversations with at least one answer that the assistant handled on its own. A conversation is *not* resolved when a person was asked for, an answer was rated not helpful, or its last answer found no knowledge (with sources configured). `resolution` has the counts behind the rate. It is a conservative proxy: a visitor who leaves without rating counts as resolved, so read it with satisfaction and handoffs.
-- **Knowledge gaps**: questions that matched no knowledge, most frequent first. *Write the answer* saves one as a verified answer (see below); *Add to a test set* turns it into a test case.
+- **Resolved by the assistant**: the share of conversations with at least one answer that the assistant handled on its own. A conversation is *not* resolved when a person was asked for, an answer was rated not helpful, or its last question went without an answer (below). `resolution` has the counts behind the rate. It is a conservative proxy: a visitor who leaves without rating counts as resolved, so read it with satisfaction and handoffs.
+- **Questions without an answer** (`unanswered`, and **Questions without an answer** on the Overview): the knowledge search found nothing for the question, or the assistant, set to answer only from its sources, searched the knowledge again while answering and its answer cites none of it (it says it does not know). Nothing else counts only because the answer cites no source: a greeting or a thank-you counts only when the search finds nothing for it, and an answer from a tool, a playbook, a file or a remembered fact, or from an assistant that may use general knowledge, does not count. Numbers written loosely («[1, 2]», «[ 1 ]») are read as citations when one of them is a source and none is 0 or starts with 0. An answer that cites a source while saying the sources lack what was asked is not recognised yet. A question stopped by a guardrail counts under the guardrails instead. Questions answered before 1.0.46 keep the earlier rule: only those for which nothing was found.
+- **Knowledge gaps**: the questions without an answer, most frequent first. *Write the answer* saves one as a verified answer (see below); *Add to a test set* turns it into a test case.
 - **Searches without results**: queries sent to `POST /v1/search` that matched nothing (`searches`).
 - Top questions, answers rated not helpful, tool calls and errors, and guardrail refusals.
 
@@ -177,7 +178,7 @@ Ways to add them:
 
 ## Topics and the weekly digest
 
-*Insights → Topics* (`POST /v1/admin/insights/topics` with `{"days": 30}`, optionally `assistantId`) groups the period's questions by what people need and shows, per topic, how many questions it had, how many found no knowledge, were rated not helpful or ended with a request for a person, its closest documents, and a few example questions. Topics that go worst come first, and for up to five of them the model proposes the article to write or the existing one to fix, with an outline.
+*Insights → Topics* (`POST /v1/admin/insights/topics` with `{"days": 30}`, optionally `assistantId`) groups the period's questions by what people need and shows, per topic, how many questions it had, how many went without an answer, were rated not helpful or ended with a request for a person, its closest documents, and a few example questions. Topics that go worst come first, and for up to five of them the model proposes the article to write or the existing one to fix, with an outline.
 
 - It runs in the background job queue (`GET /v1/admin/insights/topics/{id}` until `status` is `completed`); one analysis at a time per tenant.
 - With a language model (the `fast` alias, else `standard`), the 300 most frequent distinct questions are grouped by the model in one call, plus one short call per suggestion. Without one, questions are grouped by shared words and there are no suggestions (`method` says which).
