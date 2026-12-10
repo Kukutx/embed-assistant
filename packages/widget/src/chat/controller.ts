@@ -504,7 +504,9 @@ export class ChatController {
         ? { images: files.map((p) => (p.image ? { url: p.url ?? undefined, name: p.name } : { blob: p.blob, name: p.name, file: true, size: p.blob.size })) }
         : undefined,
     );
-    if (!retried || this.messages.at(-1)?.content !== content) this.append(user);
+    // A failed answer asked again: its question is shown already.
+    const shown = retried && this.messages.at(-1)?.content === content ? this.messages.at(-1)! : user;
+    if (shown === user) this.append(user);
     const vm = localMessage("assistant", "", { status: "streaming", phase: "searching" });
     this.append(vm);
     // The previous answer is complete, but its run may still be sending the follow-up questions.
@@ -674,12 +676,12 @@ export class ChatController {
         return;
       }
       if (err instanceof ApiError && err.code === "widget_paused") {
-        // Nothing was asked: the question stays in view, marked as not sent; it (and its files) wait in the box, behind the
-        // paused view, to be sent once the widget runs again.
+        // Nothing was asked: the question stays in view (also a failed one asked again, unless the server has it), marked
+        // as not sent; it (and its files) wait in the box, behind the paused view, to be sent once the widget runs again.
         this.remove(vm);
-        if (this.messages.includes(user)) {
-          user.unsent = true;
-          view.changed(user);
+        if (this.messages.includes(shown) && !shown.id) {
+          shown.unsent = true;
+          view.changed(shown);
         }
         back();
         view.paused();

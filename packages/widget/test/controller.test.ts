@@ -316,6 +316,35 @@ describe("asking", () => {
     ]);
   });
 
+  it("a failed answer asked again and refused by a pause: its question is kept as not sent, unless the server has it (1.0.46)", async () => {
+    const s = setup();
+    const shown = () => s.chat.messages.map((m) => [m.role, m.content, m.unsent ?? false]);
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(0, "network", "network error"));
+    await s.chat.send("Q");
+    const failed = s.chat.messages[1]!;
+    expect(failed).toMatchObject({ status: "failed", retryText: "Q" });
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    s.chat.retry(failed);
+    await vi.waitFor(() => expect(s.view.paused).toHaveBeenCalledOnce());
+    expect(shown()).toEqual([["user", "Q", true]]);
+    expect(s.view.changed).toHaveBeenCalledWith(s.chat.messages[0]);
+    // Running again: sent from the box, the question shows once.
+    await s.chat.send("Q");
+    expect(shown()).toEqual([
+      ["user", "Q", false],
+      ["assistant", TEXT, false],
+    ]);
+
+    // The server has the question (the answer failed after it was taken): asked again and refused, it is not marked.
+    const t = setup({ events: [ev("run.failed", { code: "model_error", message: "boom" })] });
+    await t.chat.send("Q");
+    expect(t.chat.messages[0]!.id).toBe("msg_u");
+    t.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    t.chat.retry(t.chat.messages[1]!);
+    await vi.waitFor(() => expect(t.view.paused).toHaveBeenCalledOnce());
+    expect(t.chat.messages.map((m) => [m.role, m.unsent ?? false])).toEqual([["user", false]]);
+  });
+
   it("a question not sent gives way to any message sent next, also to a person who took the conversation over", async () => {
     const s = setup({ stored: "conv_1" });
     s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
