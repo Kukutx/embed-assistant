@@ -369,7 +369,7 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       await expectAgree(src.id);
     });
 
-    it("an import waits for a delete from the documents list, which takes no answer lock in any version", async () => {
+    it("an import waits for an older instance's delete from the documents list, which takes no answer lock", async () => {
       const { src, x } = await seeded("Documenti");
       const gate = shutGate();
       await gate.ready;
@@ -474,6 +474,29 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
         expect(await outcomes([gate.done, imp, del])).toEqual(["ok", "ok", "ok"]);
         expect(await del).toBe(true);
         // Changed by the import, then deleted with its document.
+        expect(await answersOf(src.id)).toEqual([]);
+        await expectAgree(src.id);
+      });
+
+      it(`two deletes of one answer at once, from the answers list and from the documents list (by ${by}), end without a deadlock`, async () => {
+        const { src, x } = await seeded(`Due cancellazioni per ${by}`);
+        const gate = shutGate();
+        await gate.ready;
+        let first: Promise<boolean> | undefined;
+        let second: Promise<boolean> | undefined;
+        try {
+          // This version's delete from the answers list (on the connection the gate holds): the answer row is
+          // deleted, its document not yet.
+          first = deleteAnswer({ ...deps(), sql: older }, tenantId, src.id, x.id);
+          await atGate();
+          // The same answer deleted from the documents list meanwhile: it waits for the first before it deletes anything.
+          second = deleteSourceDocument(deps(), src, by === "id" ? { id: x.document_id } : { externalId: `answer:${x.id}` });
+          expect(await waitsForLock(second, 3000, 1), "the second delete waits for the first").toBe(true);
+        } finally {
+          gate.release();
+        }
+        expect(await outcomes([gate.done, first, second])).toEqual(["ok", "ok", "ok"]);
+        expect([await first, await second]).toEqual([true, false]);
         expect(await answersOf(src.id)).toEqual([]);
         await expectAgree(src.id);
       });

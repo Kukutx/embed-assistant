@@ -173,7 +173,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `icon`, `iconUrl` | Icon of the button and the header: `chat` (default), `help`, `support`, `sparkle`, or `brand` for the organization's logo from the console look, served by the assistant server ([api.md](api.md#widget-icon)); `iconUrl`, a square image at an `https://` address. An image that cannot be loaded shows the built-in icon. |
 | `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
 | `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |
-| `privacyAck` | `{ enabled, texts, reaskDays }`: visitors acknowledge the privacy notice before their first question, in a short block above the input box (not a consent). Needs `privacyUrl`. See [api.md](api.md#privacy-acknowledgement). |
+| `privacyAck` | `{ enabled, texts, reaskDays, alsoBefore }`: visitors acknowledge the privacy notice before their first question or file, in a short block above the input box (not a consent); `alsoBefore` (`conversation`, `search`; none by default) asks for it before a new conversation or a search too. Needs `privacyUrl`. See [api.md](api.md#privacy-acknowledgement). |
 | `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
 | `zIndex`, `zIndexOpen`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
 

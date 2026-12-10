@@ -32,8 +32,9 @@ const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscri
  * still open at the end of the page stays. By default the parser skips an end tag that does not match the
  * innermost open element and at the end unwraps every element still open, so one `<div>` left unclosed
  * inside `<main>` made the page lose its `<main>` and `<body>`.
- * (node-html-parser 9.0.7 did not stop at the matching element there: it went on closing up to the outermost
- * ancestor with the same tag name, patches/node-html-parser@9.0.7.patch.)
+ * (node-html-parser 9.0.7 then read the same end tag again: when the element left innermost had the same name,
+ * it closed that one too and stopped; otherwise it closed everything up to the next ancestor of that name and
+ * read the tag again. patches/node-html-parser@9.0.7.patch fixes it.)
  */
 const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClosedTags: true };
 

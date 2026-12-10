@@ -298,7 +298,12 @@ function contextOf(
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
       privacyUrls: languagePrivacyUrls(w),
-      privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
+      privacyAck: {
+        enabled: w.theme.privacyAck?.enabled ?? false,
+        texts: w.theme.privacyAck?.texts ?? {},
+        reaskDays: w.theme.privacyAck?.reaskDays ?? null,
+        alsoBefore: w.theme.privacyAck?.alsoBefore ?? [],
+      },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
       paused: pausedOf(w),
