@@ -2,6 +2,7 @@ import { z } from "zod";
 import { OutputMarking, Region } from "@m-ai-a/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
+import { embeddingsBatchWarning } from "./models/openaiCompatible.js";
 
 const bool = z
   .enum(["true", "false", "1", "0", "yes", "no"])
@@ -360,6 +361,8 @@ export function checkConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): 
     try {
       const r = readModelsFile(cfg.MODELS_CONFIG, env);
       warnings.push(...r.warnings);
+      const batch = embeddingsBatchWarning(r.file.embeddings?.batchSize, `embeddings.batchSize in ${cfg.MODELS_CONFIG}`);
+      if (batch) warnings.push(batch);
       referenced = r.variables;
     } catch (err) {
       errors.push((err as Error).message);
@@ -377,6 +380,8 @@ export function checkConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): 
     for (const v of ["EMBEDDINGS_API_KEY", "EMBEDDINGS_BATCH_SIZE"] as const) {
       if (set[v] && !set.EMBEDDINGS_BASE_URL) warnings.push(`${v} is set without EMBEDDINGS_BASE_URL and is ignored`);
     }
+    const batch = set.EMBEDDINGS_BASE_URL ? embeddingsBatchWarning(cfg.EMBEDDINGS_BATCH_SIZE, "EMBEDDINGS_BATCH_SIZE") : null;
+    if (batch) warnings.push(batch);
     if (set.RERANK_API_KEY && !set.RERANK_BASE_URL) warnings.push("RERANK_API_KEY is set without RERANK_BASE_URL and is ignored");
   }
 

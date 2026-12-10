@@ -244,7 +244,7 @@ export class McpClient {
 
 /**
  * Cached shape of a remote tool, with the digest of what is kept (a person approves that): texts cut at their
- * limits, then invisible format characters removed (as migration 047 does), and what was noticed in `warnings`.
+ * limits, then invisible characters removed (withoutHidden, as migration 055 does), and what was noticed in `warnings`.
  */
 export function toRemoteTool(t: McpToolDef): McpRemoteTool {
   const schema = t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : {};
