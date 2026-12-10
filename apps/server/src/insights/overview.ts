@@ -10,6 +10,7 @@ import { pauseOf, type WidgetRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 import { availabilityOf, dayOf } from "../models/expiry.js";
+import { unansweredRun } from "./unanswered.js";
 
 /**
  * True for an IANA zone name (or UTC); otherwise the caller falls back to UTC. UTC offsets are refused:
@@ -40,7 +41,7 @@ export const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date
   SELECT cv.id, cv.created_at, cv.assistant_id, cv.widget_id, cv.handoff_at IS NOT NULL AS handed,
     EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
     EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
-    coalesce((SELECT r.source_count = 0 AND r.guardrail IS NULL FROM runs r
+    coalesce((SELECT ${unansweredRun(sql)} FROM runs r
               WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
   FROM conversations cv
   WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from} AND cv.created_at < ${to}`;
@@ -55,8 +56,8 @@ async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise
         count(*) FILTER (WHERE handed)::int AS handoffs
       FROM c`,
     () => sql<{ questions: number; unanswered: number }[]>`
-      SELECT count(*)::int AS questions, count(*) FILTER (WHERE source_count = 0 AND guardrail IS NULL)::int AS unanswered
-      FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to}`,
+      SELECT count(*)::int AS questions, count(*) FILTER (WHERE ${unansweredRun(sql)})::int AS unanswered
+      FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.created_at < ${to}`,
     () => sql<{ up: number; down: number }[]>`
       SELECT count(*) FILTER (WHERE feedback = 'up')::int AS up, count(*) FILTER (WHERE feedback = 'down')::int AS down
       FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to} AND feedback IS NOT NULL`,
@@ -113,7 +114,7 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
            AND handoff_resolved_at IS NULL AND mode = 'assistant' AND deleted_at IS NULL)::int AS waiting,
         (SELECT count(DISTINCT lower(regexp_replace(btrim(m.content), '\\s+', ' ', 'g')))
            FROM runs r JOIN messages m ON m.id = r.user_message_id
-           WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL)::int AS gaps,
+           WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${unansweredRun(sql)})::int AS gaps,
         (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down')::int AS down,
         (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND status = 'failed')::int AS failed`,
     () => sql<{ id: string; name: string; error: string | null }[]>`

@@ -9,7 +9,7 @@
  */
 import type { SourcePassage } from "../models/types.js";
 import { questionPart } from "./answerText.js";
-import { queryParts, searchTokens, stripAccents, termMatches, type QueryParts } from "./tokenize.js";
+import { queryParts, searchTokens, stripAccents, termMatches, wordsText, type QueryParts } from "./tokenize.js";
 
 /** What retrieval knows about a passage's fit to the question it was found for. */
 export interface PassageMatch {
@@ -53,7 +53,7 @@ interface Words {
 
 function words(text: string): Words {
   const exact = new Set(searchTokens(text).map(stripAccents));
-  return { exact, folded: new Set([...exact].map(fold)), chars: new Set(Array.from(stripAccents(text.normalize("NFKC").toLowerCase()))) };
+  return { exact, folded: new Set([...exact].map(fold)), chars: new Set(Array.from(stripAccents(wordsText(text).normalize("NFKC").toLowerCase()))) };
 }
 
 const found = (term: string, w: Words) => {

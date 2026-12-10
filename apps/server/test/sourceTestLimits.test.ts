@@ -1,6 +1,7 @@
 /**
  * Tests of an API or feed source's settings (POST /sources/test-api, /sources/test-feed) end soon, as a person waits
- * for them: no retries, at most TEST_MAX_REQUESTS requests with redirects, one time limit for the whole test.
+ * for them: no retries, at most TEST_MAX_REQUESTS requests with redirects, one time limit for the whole test, and
+ * SOURCE_TESTS_PER_MINUTE tests a minute per tenant.
  * Postgres parts need TEST_DATABASE_URL.
  */
 import { createServer, type ServerResponse, type Server } from "node:http";
@@ -13,6 +14,7 @@ import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
+import { SOURCE_TESTS_PER_MINUTE } from "../src/http/routes/admin.js";
 import type { Services } from "../src/http/env.js";
 import { ApiThrottled, previewApi, TEST_MAX_REQUESTS, testLimits, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
 import { createLogger } from "../src/lib/log.js";
@@ -164,5 +166,29 @@ describe.skipIf(!DB)("the test routes (postgres)", () => {
     expect(r.status).toBe(400);
     expect(r.body.error).toMatchObject({ details: { reason: "http_error", status: 429 } });
     expect(hits.get("/busy")).toBe(1);
+  });
+
+  it(`lets a tenant run ${SOURCE_TESTS_PER_MINUTE} tests a minute, both kinds and all its keys together, then answers 429 without calling the site`, async () => {
+    const tenant = await createTenant(sql, "Another");
+    const keys = [generateAdminKey(), generateAdminKey()];
+    for (const [i, k] of keys.entries()) await insertAdminKey(sql, tenant, `test ${i + 1}`, k.hash, k.prefix);
+    const test = (key: string, n: number) =>
+      app.request(`/v1/admin/sources/${n % 2 ? "test-feed" : "test-api"}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify(n % 2 ? { url: `${base}/busy`, feed: {} } : { url: `${base}/busy`, config: { itemsPath: "data", fields: { title: "title", body: "text" } } }),
+      });
+    // Two admin keys of the tenant, half of the tests each, of both kinds.
+    for (let n = 0; n < SOURCE_TESTS_PER_MINUTE; n++) expect((await test(keys[n % 2]!.key, n >> 1)).status, `test ${n + 1}`).toBe(400);
+    expect(hits.get("/busy")).toBe(SOURCE_TESTS_PER_MINUTE);
+    for (const [i, n] of [[0, 0], [1, 1]] as const) {
+      const refused = await test(keys[i]!.key, n);
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(((await refused.json()) as { error: { code: string; details: unknown } }).error).toMatchObject({ code: "rate_limited", details: { limit: SOURCE_TESTS_PER_MINUTE, windowSeconds: 60 } });
+    }
+    expect(hits.get("/busy")).toBe(SOURCE_TESTS_PER_MINUTE);
+    // Another organization's tests are not counted.
+    expect((await test(adminKey, 0)).status).toBe(400);
   });
 });
