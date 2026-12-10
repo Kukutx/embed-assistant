@@ -324,12 +324,18 @@ describe("page reader", () => {
       `${site}/regolamento`,
     ).text;
     expect(notes).toContain("D.Lgs. 14 marzo 2013");
-    // Every word of the link must be in its section's heading.
-    const partly = extractPage(
-      `<main><h1>Piscina</h1><p><a href="#a">Orari e tariffe estive</a></p><p><a href="#b">Corsi per adulti</a></p><p><a href="#c">Iscrizioni online</a></p><h2 id="a">Orari</h2><p>Dalle 9.</p><h2 id="b">Corsi per adulti</h2><p>Nuoto.</p><h2 id="c">Iscrizioni online</h2><p>Sul portale.</p></main>`,
-      `${site}/piscina`,
-    ).text;
-    expect(partly).toContain("Orari e tariffe estive");
+    // Most links, and at least three, must lead to a section whose heading has every word of the link.
+    const pool = (links: string[], headings: string[]) =>
+      extractPage(
+        `<main><h1>Piscina</h1>${links.map((l, i) => `<p><a href="#s${i}">${l}</a></p>`).join("")}${headings.map((h, i) => `<h2 id="s${i}">${h}</h2><p>Testo ${i}.</p>`).join("")}</main>`,
+        `${site}/piscina`,
+      ).text;
+    expect(pool(["Orari e tariffe estive", "Corsi per adulti", "Iscrizioni online"], ["Orari", "Corsi per adulti", "Iscrizioni online"])).toContain("Orari e tariffe estive");
+    const most = pool(["Corsi per adulti", "Iscrizioni online", "Fa parte di", "Contatti"], ["Corsi per adulti", "Iscrizioni online", "Responsabile di", "Contatti"]);
+    expect(most).not.toContain("Fa parte di");
+    expect(most.match(/Corsi per adulti/g)).toHaveLength(1);
+    const half = ["Corsi per adulti", "Iscrizioni online", "Contatti", "Domanda uno?", "Domanda due?", "Domanda tre?"];
+    expect(pool(half, ["Corsi per adulti", "Iscrizioni online", "Contatti", "Risposta", "Risposta", "Risposta"])).toContain("Domanda due?");
     const missing = extractPage(`<main><h1>Bandi</h1><p><a href="#b1">Bando contributi affitto</a></p><p><a href="#b2">Bando borse di studio</a></p><p><a href="#b3">Bando mense scolastiche</a></p></main>`, `${site}/bandi`).text;
     expect(missing).toContain("Bando borse di studio");
     // Paragraphs only, as the templates write them: other elements with one link each stay as they are.
