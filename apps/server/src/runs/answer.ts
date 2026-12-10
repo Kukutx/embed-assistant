@@ -16,7 +16,7 @@ import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -245,5 +245,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   // The widget shows the handoff confirmation on its own; here the answer is all there is.
   else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
-  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, cited ?? sources), sources, handoff, refused, deploymentId, model });
+  // As a widget answer is stored: loose numbers as markers, without markers that name no citation.
+  const { text: answer, citations } = citedAnswer(text, cited ?? sources, !refused);
+  return result({ answer: answer.trim(), citations, sources, handoff, refused, deploymentId, model });
 }
