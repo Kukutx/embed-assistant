@@ -71,7 +71,7 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
 
   const dates = pageDates(html, meta);
   const ctx = linkContext(root, baseUrl);
-  const main = contentRoot(root);
+  const main = contentRoot(root, html);
   for (const el of main.querySelectorAll(DROP)) el.remove();
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
@@ -249,14 +249,26 @@ const ARTICLE_SHARE_MIN = 0.25;
  * declares; else its `<article>` when it has only one (of several, the first is one card or one section) and that
  * holds a fair share of the page's text; else the body.
  */
-function contentRoot(root: HTMLElement): HTMLElement {
+function contentRoot(root: HTMLElement, html: string): HTMLElement {
   const body = root.querySelector("body") ?? root;
   const landmark = root.querySelector("main") ?? root.querySelector("[role=main]");
-  if (landmark) return landmark;
+  if (landmark) return closedEarly(landmark, html) ? body : landmark;
   const articles = root.querySelectorAll("article");
   if (articles.length !== 1) return body;
   const skip = new Set(root.querySelectorAll(DROP));
   return readableLength(articles[0]!, skip) < ARTICLE_SHARE_MIN * readableLength(body, skip) ? body : articles[0]!;
+}
+
+/**
+ * Whether the end tag of an element around `<main>` (a stray `</div>`) closed it before its own `</main>`, as a
+ * browser does too: what follows is then outside `<main>`, though the page shows it as content, so the body is read.
+ */
+function closedEarly(landmark: HTMLElement, html: string): boolean {
+  if (landmark.tagName !== "MAIN") return false;
+  const end = /<\/main[\s>]/gi;
+  end.lastIndex = landmark.range[0];
+  const found = end.exec(html);
+  return found !== null && found.index >= landmark.range[1];
 }
 
 /** Characters of text (without spaces) outside the elements in `skip`. */

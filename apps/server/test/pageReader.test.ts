@@ -77,6 +77,22 @@ describe("page reader", () => {
     expect(text).not.toContain("fuori");
   });
 
+  it("reads the body when a stray end tag closed <main> before its own </main>", () => {
+    // A browser closes <main> there too, yet the page shows what follows as its content.
+    const page = (inner: string, wrap = "div") => `<header>Testata</header><${wrap} class="wrap"><main>${inner}</main></${wrap}>`;
+    for (const html of [
+      page(`<h1>Titolo</h1></div><p>Testo dopo il titolo</p>`),
+      page(`<section><h2>Uno</h2><p>Primo</p></section></div><section><h2>Due</h2><p>Testo dopo la sezione</p></section>`),
+      page(`<h1>Titolo</h1><section><p>Primo</p></section></section><section><h2>Orari</h2><p>Testo dopo la sezione</p></section>`, "section"),
+    ]) {
+      const { text } = extractPage(html, `${site}/p`);
+      expect(text).toMatch(/Testo dopo (il titolo|la sezione)/);
+      expect(text).not.toContain("Testata");
+    }
+    // A <main> closed by its own end tag is read alone.
+    expect(extractPage(`${page("<h1>Titolo</h1><p>Testo</p>")}<p>Fuori</p>`, `${site}/p`).text).not.toContain("Fuori");
+  });
+
   it("reads a page whose thousands of unclosed elements nest too deep, as the parser lays it out flat", () => {
     const lines = Array.from({ length: 5000 }, (_, i) => `<font face="Arial">riga ${i}<br>`).join("");
     const { text } = extractPage(`<html><body><main><h1>Albo</h1>${lines}</main></body></html>`, `${site}/albo`);
