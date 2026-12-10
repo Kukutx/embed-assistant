@@ -107,7 +107,8 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     const conv = (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
     for (const content of questions) {
       const r = await json(req("POST", `/v1/conversations/${conv}/runs`, { token, body: { content } }), 202);
-      for (let i = 0; i < 400; i++) {
+      // Up to a minute each: a loaded machine can be slow.
+      for (const end = Date.now() + 60_000; Date.now() < end; ) {
         const run = await json(req("GET", `/v1/runs/${r.run.id}`, { token }));
         if (run.status !== "queued" && run.status !== "running") break;
         await new Promise((ok) => setTimeout(ok, 20));
@@ -197,7 +198,7 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     const [row] = await sql`SELECT * FROM topic_reports WHERE id = ${report.id}`;
     const { questions } = await collectQuestions(sql, row as never, s.models);
     expect(questions.filter((x) => x.unanswered).map((x) => x.text).sort()).toEqual(["When do the registry results come out, lacking?", "zqxj wvut?"]);
-  });
+  }, 300_000);
 
   it("counts runs of earlier versions, and runs that did not complete, as before", async () => {
     // A run stored before 1.0.46 has no decision: nothing found counts, passages found do not.
@@ -206,5 +207,5 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     expect(o.current).toMatchObject({ questions: 10, unanswered: 1, resolved: 8 });
     const ins = await admin("GET", "/insights?days=7", undefined, 200);
     expect(ins).toMatchObject({ unanswered: 1, resolution: { resolved: 8, noKnowledge: 1 } });
-  });
+  }, 60_000);
 });

@@ -137,8 +137,9 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
   };
   const ask = async (v: { token: string; conv: string }, content: string) =>
     (await json(req("POST", `/v1/conversations/${v.conv}/runs`, { token: v.token, body: { content } }), 202)).run.id as string;
+  /** Up to a minute: a loaded machine can be slow. */
   const ended = async (run: string) => {
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
       const [r] = await sql<{ finished: boolean }[]>`SELECT finished_at IS NOT NULL AS finished FROM runs WHERE id = ${run}`;
       if (r?.finished) return;
     }
@@ -198,7 +199,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       SELECT payload->>'body' AS body FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'message.completed'
         AND payload->>'body' LIKE ${`%${run}%`}`;
     expect(JSON.parse(hook!.body).data.answer.content).toBe(KNOWN_ONLY);
-  });
+  }, 90_000);
 
   it("returns a preview's answer without markers that name no citation", async () => {
     const r = await admin("POST", "/assistants/preview", { assistantId: inventingAssistant, question: "When does the office open on Tuesday?" }, 200);
@@ -209,7 +210,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
   it("stores a stopped answer without its markers, as it keeps no citation", async () => {
     const v = await visitor(stallingWidget);
     const run = await ask(v, "When does the office open on Tuesday?");
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
       const [d] = await sql`SELECT 1 FROM run_events WHERE run_id = ${run} AND type = 'message.delta'`;
       if (d) break;
     }
@@ -218,5 +219,5 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const [stored] = await sql<{ content: string; status: string; citations: unknown[] }[]>`
       SELECT content, status, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
     expect(stored).toMatchObject({ content: "The registry office opens on Tuesday", status: "cancelled", citations: [] });
-  });
+  }, 150_000);
 });
