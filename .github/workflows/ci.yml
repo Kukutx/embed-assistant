@@ -74,6 +74,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
+      # Some ubuntu-26.04 runner images (20261207.23) come with no Ubuntu archive in their apt sources, only
+      # packages.microsoft.com, so the browser's system packages cannot be found. Add the archive when it is missing.
+      - name: Ubuntu archive in the apt sources
+        run: |
+          if ! grep -rqsE 'archive\.ubuntu\.com|ports\.ubuntu\.com|apt-mirrors\.txt' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+            . /etc/os-release
+            echo "No Ubuntu archive in the apt sources: adding it for $VERSION_CODENAME"
+            printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: %s %s-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\nTypes: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: %s-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources >/dev/null
+          fi
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
       - uses: actions/upload-artifact@v7
