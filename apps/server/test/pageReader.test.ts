@@ -1,0 +1,383 @@
+/**
+ * The page reader (HTML to text) on made-up pages shaped like real templates: the page's content when its markup
+ * leaves elements open, the address of its links, no empty headings, no ARIA chrome, every named character reference.
+ */
+import { describe, expect, it } from "vitest";
+import { ApiSourceConfig } from "@m-ai-a/protocol";
+import { chunkText } from "../src/knowledge/chunk.js";
+import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
+import { extractDocument } from "../src/knowledge/extract.js";
+import { extractPage, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
+import { toSearchText } from "../src/knowledge/tokenize.js";
+
+const site = "https://comune.example.it";
+
+/**
+ * An office page as some municipal templates build it: one `<div>` inside the details is never closed, the
+ * share and actions buttons open menus without an ARIA role, the booking link sits in a sidebar, one heading is empty.
+ */
+const officePage = `<!doctype html><html lang="it"><head><title>Ufficio Anagrafe | Comune di Esempio</title></head><body>
+<header><a href="/">Comune di Esempio</a></header>
+<main><div role="main">
+  <div class="container"><nav aria-label="breadcrumb"><ol><li><a href="/">Home</a></li><li>Uffici</li></ol></nav><h1>Ufficio Anagrafe</h1></div>
+  <div class="content">
+    <article class="summary">
+      <p>L'ufficio rilascia certificati e carte d'identità.</p>
+      <div class="dropdown"><button type="button" id="share" aria-haspopup="true" aria-expanded="false">Condividi</button>
+        <div class="dropdown-menu" aria-labelledby="share"><a class="share-facebook">Facebook</a><a class="share-email">Email</a></div></div>
+      <div class="dropdown"><button type="button" id="actions" aria-haspopup="true" aria-expanded="false">Vedi azioni</button>
+        <div class="dropdown-menu" aria-labelledby="actions"><ul><li><a href="" onclick="window.print()">Stampa</a></li><li><a href="#">Scarica</a></li></ul></div></div>
+    </article>
+    <article class="details"><div class="row">
+      <div class="sidebar"><p><a href="/prenotazione-appuntamento?id_office=12">Prenotazione appuntamenti</a></p></div>
+      <div class="col">
+        <section><h5>Cosa fa</h5><p>Rilascia carte d'identità, certificati di residenza e di stato di famiglia.</p></section>
+        <section><h5>Contatti</h5><p>Telefono: <a href="tel:+390351234567">035 1234567</a></p><p>E-mail: <a href="mailto:anagrafe@comune.example.it">Scrivi all'ufficio</a></p></section>
+        <div>
+          <h5>Orari di apertura</h5><p>Lunedì e mercoledì 8:30-12:30.</p>
+          <h5> </h5>
+          <h5>Modulistica</h5><p><a href="/media/modulo-residenza.pdf">Modulo di cambio di residenza (PDF)</a></p>
+      </div>
+    </div></article>
+  </div>
+</div></main>
+<div class="after-content"><h2>Quanto sono chiare le informazioni su questa pagina?</h2><p>Valuta da 1 a 5 stelle.</p></div>
+<footer>Comune di Esempio, via Roma 1</footer>
+</body></html>`;
+
+describe("page reader", () => {
+  it("reads a page whose markup leaves an element open inside <main>, and only its <main>", () => {
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    // Before: the parser dropped <main> and <body>, and the reader took the first <article> (the share bar).
+    for (const kept of ["# Ufficio Anagrafe", "rilascia certificati", "##### Cosa fa", "di stato di famiglia", "##### Orari di apertura", "Lunedì e mercoledì 8:30-12:30."]) {
+      expect(page.text).toContain(kept);
+    }
+    // The text after </main> is not the page's content.
+    expect(page.text).not.toContain("Valuta da 1 a 5 stelle");
+    expect(page.text).not.toContain("Comune di Esempio");
+    expect(chunkText(page.text, page.title).find((c) => c.content.includes("8:30-12:30"))?.heading).toBe("Ufficio Anagrafe › Orari di apertura");
+  });
+
+  it("keeps all of <main> when an element left open inside it would make the parser close <main> early", () => {
+    // `</div>` closes the open <span> and its <div>, and the parser closes the <div> around them too: the next
+    // `</div>` then closes <main> and its wrapper, and the sections after it would fall outside <main>.
+    const { text } = extractPage(
+      `<html><body><div class="wrap"><main><h1>Tributi</h1><div class="a"><div class="b"><p>La tassa sui rifiuti si paga in due rate, con il modello inviato a casa o online con pagoPA.</p> <span class="x">In evidenza</div></div>
+        <div class="c"><h2>Scadenze</h2><p>La prima rata scade il 16 giugno.</p></div><div class="d"><h2>Costi</h2><p>Nessun costo di spedizione.</p></div></main></div></body></html>`,
+      `${site}/tributi`,
+    );
+    for (const kept of ["# Tributi", "In evidenza", "## Scadenze", "16 giugno", "## Costi", "Nessun costo"]) expect(text).toContain(kept);
+  });
+
+  it("closes only up to the matching element, as a browser does, so <main> keeps what follows", () => {
+    // node-html-parser 9.0.7, once `</div>` had closed the open <span> and its <div>, went on closing up to the
+    // outermost <div>, <section> and <main> with it: «dopo» fell out of <main> (patches/node-html-parser@9.0.7.patch).
+    const { text } = extractPage(`<div class="a"><main><h1>Pagina</h1><section><div class="b"><span>x</div><p>dopo</p></section></main></div><p>fuori</p>`, `${site}/p`);
+    expect(text).toContain("dopo");
+    expect(text).not.toContain("fuori");
+  });
+
+  it("reads the body when a stray end tag closed <main> before its own </main>", () => {
+    // A browser closes <main> there too, yet the page shows what follows as its content.
+    const page = (inner: string, wrap = "div") => `<header>Testata</header><${wrap} class="wrap"><main>${inner}</main></${wrap}>`;
+    for (const html of [
+      page(`<h1>Titolo</h1></div><p>Testo dopo il titolo</p>`),
+      page(`<section><h2>Uno</h2><p>Primo</p></section></div><section><h2>Due</h2><p>Testo dopo la sezione</p></section>`),
+      page(`<h1>Titolo</h1><section><p>Primo</p></section></section><section><h2>Orari</h2><p>Testo dopo la sezione</p></section>`, "section"),
+    ]) {
+      const { text } = extractPage(html, `${site}/p`);
+      expect(text).toMatch(/Testo dopo (il titolo|la sezione)/);
+      expect(text).not.toContain("Testata");
+    }
+    // A <main> closed by its own end tag is read alone.
+    expect(extractPage(`${page("<h1>Titolo</h1><p>Testo</p>")}<p>Fuori</p>`, `${site}/p`).text).not.toContain("Fuori");
+  });
+
+  it("matches tag names in any case: </p> closes <P>", () => {
+    // Else </p> is skipped and </div> closes the <div> around <main>, <main> with it.
+    const { text } = extractPage(
+      `<div class="wrap"><main><H1>Titolo</H1><DIV><P>Primo paragrafo</p></div><Section><p>Secondo paragrafo</P></section></main></div><p>Fuori</p>`,
+      `${site}/p`,
+    );
+    expect(text).toContain("Primo paragrafo");
+    expect(text).toContain("Secondo paragrafo");
+    expect(text).not.toContain("Fuori");
+  });
+
+  it("reads a page whose thousands of unclosed elements nest too deep, as the parser lays it out flat", () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => `<font face="Arial">riga ${i}<br>`).join("");
+    const { text } = extractPage(`<html><body><main><h1>Albo</h1>${lines}</main></body></html>`, `${site}/albo`);
+    expect(text).toContain("# Albo");
+    expect(text).toContain("riga 0");
+    expect(text).toContain("riga 4999");
+  });
+
+  it("keeps every section of a sheet whose template leaves two <span> and a <div> open", () => {
+    // As a service-sheet template writes its update line: each section an <article>, the line's tags left open.
+    const section = (title: string, body: string) => `<article class="sezione"><h2>${title}</h2><p>${body}</p></article>`;
+    const html = `<html><body><header>Comune</header><main><h1>Domanda di contributo</h1>
+      ${section("A chi è rivolto", "Alle famiglie residenti.")}${section("Come fare", "Compila la domanda online.")}
+      ${section("Cosa serve", "Il documento di identità.")}${section("Costi", "Nessun costo.")}
+      <div class="aggiornamento"><span class="etichetta">Ultimo aggiornamento: <span class="data">20/05/2026</div>
+      </main><footer>Contatti del Comune</footer></body></html>`;
+    const { text } = extractPage(html, `${site}/servizi/contributo`);
+    // Before: «## A chi è rivolto» and its line only (the first of several <article>s).
+    for (const kept of ["# Domanda di contributo", "## Come fare", "## Cosa serve", "## Costi", "Nessun costo.", "20/05/2026"]) expect(text).toContain(kept);
+    expect(text).not.toContain("Contatti del Comune");
+  });
+
+  it("reads the body when a lone article holds a small part of the page's text, or when the page has several articles", () => {
+    const words = (label: string, n: number) => Array.from({ length: n }, (_, i) => `${label}${i}`).join(" ");
+    // No <main>: of three news articles, the first is one card, so the page is the body, every card included.
+    const cards = Array.from({ length: 3 }, (_, i) => `<article><h2>Notizia ${i + 1}</h2><p>${words(`n${i}x`, 30)}</p></article>`).join("");
+    const listing = extractPage(`<html><body><div class="page"><h1>Notizie</h1>${cards}</div></body></html>`, `${site}/notizie`);
+    for (let i = 1; i <= 3; i++) expect(listing.text).toContain(`## Notizia ${i}`);
+    // One article is the page's content.
+    const single = extractPage(`<html><body><div class="banner"><p>${words("banner", 20)}</p></div><article><h1>Notizia</h1><p>${words("testo", 40)}</p></article></body></html>`, `${site}/n`);
+    expect(single.text).not.toContain("banner1");
+    // The threshold, on both sides: a lone <article> with 30% of the text is the content, one with 20% is not.
+    const page = (inside: number, outside: number, tag = "article") =>
+      extractPage(`<html><body><${tag}><h1>Titolo</h1><p>${words("dentro", inside)}</p></${tag}><div class="extra"><p>${words("fuori", outside)}</p></div></body></html>`, `${site}/p`).text;
+    expect(page(30, 70)).not.toContain("fuori1");
+    expect(page(20, 80)).toContain("fuori1");
+    expect(page(20, 80)).toContain("dentro1");
+    // A main landmark is what the page declares as its content, however short.
+    expect(page(20, 80, "main")).not.toContain("fuori1");
+    // The share counts readable text: navigation, header and footer around the article do not count.
+    const chrome = extractPage(
+      `<html><body><header><p>${words("testata", 60)}</p></header><nav><p>${words("menu", 60)}</p></nav><div class="nota"><p>${words("nota", 5)}</p></div><article><h1>Titolo</h1><p>${words("dentro", 30)}</p></article><footer><p>${words("piede", 60)}</p></footer></body></html>`,
+      `${site}/p`,
+    ).text;
+    expect(chrome).toContain("dentro1");
+    expect(chrome).not.toContain("nota1");
+  });
+
+  it("takes role=main before an article, as it takes <main>", () => {
+    const words = (label: string, n: number) => Array.from({ length: n }, (_, i) => `${label}${i}`).join(" ");
+    const { text } = extractPage(
+      `<html><body><div class="banner"><p>${words("banner", 20)}</p></div><div role="main"><article><h2>Uno</h2><p>${words("uno", 50)}</p></article><section><h2>Due</h2><p>${words("due", 40)}</p></section><section><h2>Tre</h2><p>${words("tre", 40)}</p></section></div></body></html>`,
+      `${site}/elenco`,
+    );
+    expect(text).toContain("## Due");
+    expect(text).toContain("## Tre");
+    expect(text).not.toContain("banner1");
+  });
+
+  it("keeps the address of links to other pages, files, e-mail and phone", () => {
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).toContain(`[Prenotazione appuntamenti](${site}/prenotazione-appuntamento?id_office=12)`);
+    expect(page.text).toContain(`[Modulo di cambio di residenza (PDF)](${site}/media/modulo-residenza.pdf)`);
+    expect(page.text).toContain("E-mail: [Scrivi all'ufficio](mailto:anagrafe@comune.example.it)");
+    // A phone number shown as the link's text stays as it is.
+    expect(page.text).toContain("Telefono: 035 1234567\n");
+
+    const url = `${site}/servizi/tari?lang=it`;
+    const { text } = extractPage(
+      `<html><head><title>TARI</title></head><body><main><h1>TARI</h1>
+        <p>Paga <a href="../pagamenti/tari?anno=2026&amp;rata=1">online</a>,<a href="https://pagopa.example.org/avvisi"> con pagoPA </a>o leggi <a href="https://www.comune.example.it/regolamento">www.comune.example.it/regolamento</a>.</p>
+        <p>Vai a <a href="#costi">Costi</a>, <a href="${url}#scadenze">Scadenze</a> o all'<a href="#/area-riservata">area riservata</a>; <a href="javascript:apri()">apri</a> o <a href="${url}">ricarica</a>.</p>
+        <p>Chiama il <a href="tel:+39%20035%20123%204567">numero verde</a>, <a href="tel:800123456">800 123 456</a> o <a href="mailto:tributi@comune.example.it">tributi@comune.example.it</a>.</p>
+        <p><a href="mailto:?subject=TARI">Inoltra</a> o <a href="mailto:tributi">scrivi</a>.</p>
+        <p>Una <a href="https://it.wikipedia.org/wiki/Tassa_(diritto)">tassa</a>, una tabella <a href="/tabella?a=1|2">tariffe [2026]</a>.</p>
+        <h3 id="costi"><a href="/media/tariffe-2026.pdf">Tariffe 2026</a></h3><p>Le tariffe.</p>
+        <a class="card" href="/servizi/rifiuti"><h4>Rifiuti</h4><p>Raccolta e calendario.</p></a>
+      </main></body></html>`,
+      url,
+    );
+    // Relative addresses resolved against the page; spaces at a link's edges stay outside it.
+    expect(text).toContain(`Paga [online](${site}/pagamenti/tari?anno=2026&rata=1), [con pagoPA](https://pagopa.example.org/avvisi) o leggi www.comune.example.it/regolamento.`);
+    // The page's own sections and itself are not links of their own; a single-page app's route is another page.
+    expect(text).toContain(`Vai a Costi, Scadenze o all'[area riservata](${url}#/area-riservata); apri o ricarica.`);
+    // A phone number after its text, since the widget does not open tel: links.
+    expect(text).toContain("Chiama il numero verde (+39 035 123 4567), 800 123 456 o tributi@comune.example.it.");
+    // An e-mail link without an address (a "send this page" button, a broken link) keeps its text only.
+    expect(text).toContain("Inoltra o scrivi.");
+    // Parentheses and table bars in an address are escaped; text with brackets keeps only its text.
+    expect(text).toContain("Una [tassa](https://it.wikipedia.org/wiki/Tassa_%28diritto%29), una tabella tariffe [2026].");
+    // A link in a heading goes on a line of its own under it; a link around a card after the card.
+    expect(text).toContain(`### Tariffe 2026\n\n[Tariffe 2026](${site}/media/tariffe-2026.pdf)\n\nLe tariffe.`);
+    expect(text).toContain(`#### Rifiuti\n\nRaccolta e calendario.\n\n[Rifiuti](${site}/servizi/rifiuti)`);
+    // The heading stays plain for the chunker.
+    expect(chunkText(text, "TARI").map((c) => c.heading)).toContain("TARI › Tariffe 2026");
+  });
+
+  it("writes only safe addresses: every mail recipient valid, nothing that ends a link or starts markup", () => {
+    const read = (a: string) => extractPage(`<main><p>Contatti: ${a}.</p></main>`, `${site}/servizi/tari`).text;
+    // Several recipients, as pages write them: each checked, written without spaces.
+    expect(read(`<a href="mailto:anagrafe@comune.example.it, tributi@comune.example.it">ufficio</a>`)).toBe(
+      "Contatti: [ufficio](mailto:anagrafe@comune.example.it,tributi@comune.example.it).",
+    );
+    // A recipient that is not an address (here carrying Markdown or a heading) means no link: its text only.
+    expect(read(`<a href="mailto:a@comune.example.it,x) **grassetto** [Paga qui](https://evil.example">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    expect(read(`<a href="mailto:a@comune.example.it,%0A%0A%23%20Falso%20titolo%0A%0Atesto">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    expect(read(`<a href="mailto:a@comune.example.it,b@x.example)[Paga qui](https://evil.example">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    // The subject and body are left out.
+    expect(read(`<a href="mailto:a@comune.example.it?subject=x)&amp;body=y](javascript:z)">Scrivici</a>`)).toBe("Contatti: [Scrivici](mailto:a@comune.example.it).");
+    // Web addresses: brackets, backticks, bars and spaces percent-encoded; a user name or password, no link.
+    expect(read(`<a href="https://x.example/a]b[c?q=\`d\`|e">Testo</a>`)).toBe("Contatti: [Testo](https://x.example/a%5Db%5Bc?q=%60d%60%7Ce).");
+    expect(read(`<a href="https://utente:segreto@x.example/">Testo</a>`)).toBe("Contatti: Testo.");
+    // The host is written as it is: an IPv6 address keeps its brackets.
+    expect(read(`<a href="https://[2001:db8::1]/a b">Testo</a>`)).toBe("Contatti: [Testo](https://[2001:db8::1]/a%20b).");
+    // An address longer than 2,000 characters (tracking or session data): text only.
+    expect(read(`<a href="https://x.example/p?${"x".repeat(2000)}">Prenota</a>`)).toBe("Contatti: Prenota.");
+    // A link inside a link is part of its text, not a link of its own.
+    expect(read(`<a href="https://a.example/1">Uno <a href="https://b.example/2">Due</a></a>`)).toBe("Contatti: [Uno Due](https://a.example/1).");
+  });
+
+  it("keeps a card's linked label with its card, however long the link's address", () => {
+    const card = (topic: string, title: string) =>
+      `<div class="card"><div class="category-top"><a href="/argomenti/${"categoria-con-un-nome-lungo-".repeat(3)}${topic}">${topic}</a> <span>10/12/2026</span></div><h3>${title}</h3><p>Testo di ${title}.</p></div>`;
+    const page = extractPage(`<main><h1>Notizie</h1>${card("Tributi", "Scadenza TARI")}${card("Scuola", "Iscrizioni aperte")}</main>`, `${site}/notizie`);
+    const chunks = chunkText(page.text, page.title);
+    expect(chunks.map((c) => c.heading)).toEqual(["Notizie › Scadenza TARI", "Notizie › Iscrizioni aperte"]);
+    expect(chunks[1]!.content.startsWith("[Scuola](")).toBe(true);
+    expect(chunks[0]!.content).not.toContain("Scuola");
+  });
+
+  it("names a block link by its text only when that is short", () => {
+    const long = "Testo lungo ".repeat(10).trim();
+    const { text } = extractPage(`<main><h1>T</h1><a href="/a"><div><p>Modulistica</p></div></a><a href="/b"><div><p>${long}</p></div></a></main>`, `${site}/p`);
+    expect(text).toContain(`[Modulistica](${site}/a)`);
+    expect(text).toContain(long);
+    expect(text).not.toContain(`](${site}/b)`);
+  });
+
+  it("resolves links against <base href>", () => {
+    const { text } = extractPage(`<html><head><base href="/sezione/"></head><body><main><p><a href="modulo.pdf">Modulo</a></p></main></body></html>`, `${site}/pagina`);
+    expect(text).toBe(`[Modulo](${site}/sezione/modulo.pdf)`);
+  });
+
+  it("keeps only full addresses in HTML without a page: API fields and Word files", async () => {
+    // Word files: a table of contents points inside the file; a relative link leads nowhere.
+    const docx = extractPage(`<main><p><a href="#_Toc1">Indice</a></p><p>Vedi <a href="https://example.com/regole">le regole</a> e <a href="regole.html">la copia</a>.</p></main>`, NO_BASE_URL);
+    expect(docx.text).toBe("Indice\n\nVedi [le regole](https://example.com/regole) e la copia.");
+    // An uploaded page: the same.
+    const upload = await extractDocument(Buffer.from(`<html><body><main><p><a href="/x">Interno</a> <a href="https://example.com/y">Esterno</a></p></main></body></html>`), {
+      contentType: "text/html",
+      name: "pagina.html",
+    });
+    expect(upload.text).toBe("Interno [Esterno](https://example.com/y)");
+    // An API's HTML field (here the portal's relative topic links), read the same way.
+    const cfg = ApiSourceConfig.parse({ fields: { title: "t", body: "b" }, bodyFormat: "html" });
+    const item = {
+      t: "Anagrafe",
+      b: `<p>Argomenti: <a href="/argomenti/anagrafe" hreflang="it">Anagrafe</a>. Modulo: <a href="https://comune.example.it/modulo.pdf">scarica</a>, <a href="mailto:anagrafe@comune.example.it">scrivici</a>.</p>`,
+    };
+    const r = await renderItem(item, cfg, "https://comune.example.it/api/uffici.json");
+    expect(r.doc!.content).toBe("# Anagrafe\n\nArgomenti: Anagrafe. Modulo: [scarica](https://comune.example.it/modulo.pdf), [scrivici](mailto:anagrafe@comune.example.it).");
+    expect(r.doc!.content).not.toContain("invalid");
+  });
+
+  it("leaves link addresses out of the words a passage is found by", () => {
+    expect(toSearchText("Prenota [online](https://www.comune.example.it/prenota?id=4) o [qui](https://x.example/a_(b)) ora")).toBe("prenota online o qui ora");
+    // An address written as text is part of the text.
+    expect(toSearchText("Vai su https://comune.example.it")).toBe("vai su https comune example it");
+  });
+
+  it("leaves out empty headings", () => {
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).not.toMatch(/^#+\s*$/m);
+    const { text } = extractPage(`<main><h1>Evento</h1><h5>Costo</h5><h5></h5><h5><span> </span>&nbsp;</h5><h5>Gratuito</h5></main>`, `${site}/evento`);
+    expect(text).toBe("# Evento\n\n##### Costo\n\n##### Gratuito");
+    expect(chunkText(`${text}\n\nIngresso libero.`, "Evento").map((c) => c.heading)).toEqual(["Evento › Gratuito"]);
+  });
+
+  it("leaves out what ARIA marks as chrome, menus and toolbars", () => {
+    const read = (inner: string) => extractPage(`<main><h1>Notizia</h1><p>Il testo della notizia.</p>${inner}</main>`, `${site}/notizie/1`).text;
+    // The roles that mean the same as the tags left out: a feedback form, navigation, search, side panels, header, footer.
+    for (const role of ["form", "navigation", "search", "complementary", "banner", "contentinfo"]) {
+      expect(read(`<div role="${role}"><h2>Blocco</h2><p>Quanto sono chiare le informazioni?</p></div>`), role).toBe("# Notizia\n\nIl testo della notizia.");
+    }
+    // Menus, menu bars and toolbars hold commands.
+    expect(read(`<div role="toolbar"><button>A+</button><button>A-</button></div><ul role="menu"><li role="menuitem">Stampa</li></ul><div role="menubar"><span>File</span></div>`)).toBe(
+      "# Notizia\n\nIl testo della notizia.",
+    );
+    // A share bar with no ARIA role stays: no rule by class names or by the share services' addresses.
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).toContain("Condividi");
+    // Other roles are content.
+    expect(read(`<div role="region" aria-label="Orari"><p>Orari estivi.</p></div><div role="dialog"><p>Avviso.</p></div>`)).toContain("Orari estivi.");
+  });
+
+  it("leaves out an in-page index written as paragraphs, and keeps the links after it", () => {
+    const sections = `<div class="contenuto"><h5 id="quando">Quando</h5><p>Sabato 14 giugno.</p><h5 id="dove">Dove</h5><p>Piazza Grande.</p><h5 id="costi">Costi</h5><p>Ingresso libero.</p></div>`;
+    const event = (index: string) =>
+      extractPage(`<main><h1>Festa d'estate</h1><div class="laterale"><div class="titolo"><h3>INDICE DELLA PAGINA</h3></div>${index}</div>${sections}</main>`, `${site}/eventi/festa`).text;
+    const text = event(`<p><a href="#quando">Quando</a></p>
+      <p><a href="#dove">Dove</a></p><p><a href="${site}/eventi/festa#costi">Costi</a></p><p><a href="/prenota?evento=4">Prenota il posto</a></p>`);
+    expect(text).not.toContain("INDICE DELLA PAGINA");
+    expect(text.match(/Quando/g)).toHaveLength(1);
+    expect(text).toContain(`[Prenota il posto](${site}/prenota?evento=4)`);
+    expect(chunkText(text, "Festa d'estate").map((c) => c.heading)).toEqual(["Festa d'estate", "Festa d'estate › Quando", "Festa d'estate › Dove", "Festa d'estate › Costi"]);
+    // Two paragraphs, a paragraph with other words, or a run broken by text: not an index.
+    expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p>`)).toContain("INDICE DELLA PAGINA");
+    expect(event(`<p><a href="#quando">Quando</a></p><p>Vedi <a href="#dove">Dove</a></p><p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
+    expect(event(`<p><a href="#quando">Quando</a></p><p><a href="#dove">Dove</a></p> oppure <p><a href="#costi">Costi</a></p>`)).toContain("INDICE DELLA PAGINA");
+    // An empty anchor just before its heading, and a section heading in other words of the same link: still the index.
+    const anchors = extractPage(
+      `<main><h1>Ufficio</h1><div class="laterale"><div class="titolo"><h3>INDICE DELLA PAGINA</h3></div><p><a href="#cosa">Cosa fa</a></p><p><a href="#orari">Orari di apertura</a></p><p><a href="#gestito">Gestito da</a></p></div>
+        <div id="cosa"></div><h5>Cosa fa</h5><p>Rilascia certificati.</p><div id="orari"></div><h5>Orari apertura</h5><p>Lunedì 9-12.</p><div id="gestito"></div><h5>Questo ufficio è gestito da:</h5><p>Area servizi.</p></main>`,
+      `${site}/uffici/anagrafe`,
+    ).text;
+    expect(anchors).not.toContain("INDICE DELLA PAGINA");
+    expect(anchors.match(/Cosa fa/g)).toHaveLength(1);
+    // Links whose words are found nowhere else stay: questions linked to their answers, footnotes, anchors with no section.
+    const faq = extractPage(
+      `<main><h1>TARI: domande frequenti</h1><p><a href="#r1">Come si paga la TARI?</a></p><p><a href="#r2">Posso pagare a rate?</a></p><p><a href="#r3">Cosa succede se pago in ritardo?</a></p><div id="r1"><p>Con il modello F24 o pagoPA.</p></div><div id="r2"><p>Sì, in due rate.</p></div><div id="r3"><p>Si paga una sanzione del 30%.</p></div></main>`,
+      `${site}/tari/faq`,
+    ).text;
+    expect(faq).toContain("Posso pagare a rate?");
+    const notes = extractPage(
+      `<main><h1>Regolamento</h1><p>Testo<sup id="n1"><a href="#f1">1</a></sup>.</p><h2>Note</h2><p><a href="#n1">1. Legge 7 agosto 1990, n. 241</a></p><p><a href="#n1">2. D.Lgs. 14 marzo 2013, n. 33</a></p><p><a href="#n1">3. Regolamento UE 2016/679</a></p></main>`,
+      `${site}/regolamento`,
+    ).text;
+    expect(notes).toContain("D.Lgs. 14 marzo 2013");
+    // Most links, and at least three, must lead to a section whose heading has every word of the link.
+    const pool = (links: string[], headings: string[]) =>
+      extractPage(
+        `<main><h1>Piscina</h1>${links.map((l, i) => `<p><a href="#s${i}">${l}</a></p>`).join("")}${headings.map((h, i) => `<h2 id="s${i}">${h}</h2><p>Testo ${i}.</p>`).join("")}</main>`,
+        `${site}/piscina`,
+      ).text;
+    expect(pool(["Orari e tariffe estive", "Corsi per adulti", "Iscrizioni online"], ["Orari", "Corsi per adulti", "Iscrizioni online"])).toContain("Orari e tariffe estive");
+    const most = pool(["Corsi per adulti", "Iscrizioni online", "Fa parte di", "Contatti"], ["Corsi per adulti", "Iscrizioni online", "Responsabile di", "Contatti"]);
+    expect(most).not.toContain("Fa parte di");
+    expect(most.match(/Corsi per adulti/g)).toHaveLength(1);
+    const half = ["Corsi per adulti", "Iscrizioni online", "Contatti", "Domanda uno?", "Domanda due?", "Domanda tre?"];
+    expect(pool(half, ["Corsi per adulti", "Iscrizioni online", "Contatti", "Risposta", "Risposta", "Risposta"])).toContain("Domanda due?");
+    const missing = extractPage(`<main><h1>Bandi</h1><p><a href="#b1">Bando contributi affitto</a></p><p><a href="#b2">Bando borse di studio</a></p><p><a href="#b3">Bando mense scolastiche</a></p></main>`, `${site}/bandi`).text;
+    expect(missing).toContain("Bando borse di studio");
+    // Paragraphs only, as the templates write them: other elements with one link each stay as they are.
+    expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
+  });
+
+  it("reads sitemap addresses with XML's character references only", () => {
+    // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
+    // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
+    const xml = `<?xml version="1.0"?><urlset>
+      <url><loc>https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3&lt=4&amp</loc></url>
+      <url><loc>https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it</loc></url>
+      <url><loc>https://www.comune.example.it/a?x=1&amp;sect=2&#38;y=&#x33;</loc></url>
+      <url><loc><![CDATA[https://www.comune.example.it/b?x=1&reg=2&amp;z=3]]></loc></url>
+    </urlset>`;
+    expect(parseSitemap(xml).urls).toEqual([
+      "https://www.comune.example.it/index.php?id=12&sect=avvisi&reg=3&lt=4&amp",
+      "https://www.comune.example.it/pagina.asp?id=4&para=1&not=0&copy=2&times=3&deg=1&lang=it",
+      "https://www.comune.example.it/a?x=1&sect=2&y=3",
+      "https://www.comune.example.it/b?x=1&reg=2&z=3",
+    ]);
+  });
+
+  it("decodes every named character reference of HTML5, once", () => {
+    const page = extractPage(
+      `<html><head><title>Attivit&agrave; &amp;amp; Co &ndash; Comune</title><meta property="og:site_name" content="Comune"></head><body><main>
+        <h1>Attivit&agrave; &amp;amp; Co</h1><p>Citt&agrave; dell&rsquo;Ente &laquo;sicura&raquo; &copy; 2026 &euro;&nbsp;10 &hellip; &#232;&#xE8;</p>
+        <h2>Pi&ugrave; servizi</h2><p><a href="/x">Universit&agrave;</a> &amp;lt;tag&amp;gt; &unknown;</p></main></body></html>`,
+      `${site}/ufficio`,
+    );
+    expect(page.title).toBe("Attività &amp; Co");
+    expect(page.text).toBe(`# Attività &amp; Co\n\nCittà dell’Ente «sicura» © 2026 € 10 … èè\n\n## Più servizi\n\n[Università](${site}/x) &lt;tag&gt; &unknown;`);
+    // A meta tag's content too.
+    expect(extractPage(`<html><head><meta property="og:title" content="Tari &amp;amp; Tasi"></head><body><main><p>x</p></main></body></html>`, `${site}/t`).title).toBe("Tari &amp; Tasi");
+  });
+
+});

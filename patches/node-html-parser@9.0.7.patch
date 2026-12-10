@@ -1,0 +1,39 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..cdc1668349afd17d40d88511a6c427e319ad402b 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -5149,7 +5149,7 @@ function base_parse(data, options = {}) {
+ 							stack.pop();
+ 							currentParent = arr_back(stack);
+ 						}
+-						continue;
++						break;
+ 					}
+ 				}
+ 				break;
+diff --git a/dist/index.mjs b/dist/index.mjs
+index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..e032c1310312cc3aad98f8573962c32643fa93d6 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -5145,7 +5145,7 @@ function base_parse(data, options = {}) {
+ 							stack.pop();
+ 							currentParent = arr_back(stack);
+ 						}
+-						continue;
++						break;
+ 					}
+ 				}
+ 				break;
+diff --git a/dist/index.umd.js b/dist/index.umd.js
+index 25171caa0cc1e7229942f9a7c484f2be913ad403..5cfb2a9dea8d431a7273ac962f45699faeb386a9 100644
+--- a/dist/index.umd.js
++++ b/dist/index.umd.js
+@@ -5152,7 +5152,7 @@
+ 								stack.pop();
+ 								currentParent = arr_back(stack);
+ 							}
+-							continue;
++							break;
+ 						}
+ 					}
+ 					break;
