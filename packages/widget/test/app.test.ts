@@ -1616,6 +1616,19 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
+  it("paused, on a touch screen: a person taking over moves focus from the paused view to the conversation, not the input (1.0.46)", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: /pointer: coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, pausedTo(route));
+    w.handle.open();
+    await until(() => w.$("#ga-paused-text") && follows.length === 1);
+    w.$<HTMLElement>("#ga-paused-text")!.focus();
+    follows[0]!.push(takeover(8));
+    await until(() => !w.$("#ga-paused-text"));
+    // No keyboard opens: the conversation has the focus.
+    expect(w.root.activeElement).toBe(w.$(".ga-body"));
+  });
+
   it("paused, a person closes the request they handled: the paused view again at once, the notice invites no questions (1.0.46)", async () => {
     const { follows, route } = unasked();
     let reads = 0;
@@ -1704,12 +1717,15 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(said.filter((s) => s.includes(IT.handoffReleasedPaused))).toEqual([told]);
     expect(said.some((s) => s.includes(IT.paused))).toBe(false);
     expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
-    // Taken over again: the conversation with the person, and the input, come back.
+    // Taken over again: the conversation with the person, and the input, come back; focus that was in the paused view
+    // moves to the input (not to the page).
+    w.$<HTMLElement>("#ga-paused-text")!.focus();
     follows[0]!.push(
       frame(11, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Luca" } }),
     );
     await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.agentJoined.replace("{name}", "Luca")));
   });
 
@@ -1776,11 +1792,14 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => w.$("#ga-paused-text") && follows.length === 1);
     expect(w.$(".ga-footer")!.hidden).toBe(true);
     // Resumed meanwhile; the request is handed back without anyone having taken it: the settings read again say so.
+    w.$<HTMLElement>("#ga-paused-text")!.focus();
     follows[0]!.push(handBack(10));
     await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleased));
     expect(reads).toBe(2);
     await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    // Focus that was in the paused view: in the input.
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
     expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
   });
 

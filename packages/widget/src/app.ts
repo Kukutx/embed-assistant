@@ -1141,7 +1141,14 @@ class App {
   /** After the settings were read again, or a person joined or left: the paused view while nothing can be asked of the assistant, else the chat. */
   private syncPaused() {
     if (!this.built) return;
-    if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
+    if (this.nav.view === "paused" && !this.pausedNow()) {
+      // Focus in the paused view moves to the input, where a refused question waits; on touch screens to the
+      // conversation, so no keyboard opens.
+      const a = this.ctx.root.activeElement;
+      const had = !!a && a !== this.body && this.body.contains(a);
+      this.renderChat();
+      if (had) (this.mediaCoarse?.matches ? this.body : this.composer.input).focus({ preventScroll: true });
+    }
     // Read out with the notice of what changed (a person left or closed the request, see readPaused).
     else if (this.nav.view === "chat" && this.pausedNow()) this.showPaused(true);
   }
