@@ -262,6 +262,29 @@ describe("chunkText long paragraphs", () => {
     linksWhole(sentences, many);
   });
 
+  it("never cuts a word with dots, a bare address, or the address of any link", () => {
+    // Wherever the length would cut, at 300 offsets: amounts, law references, e-mail and web addresses stay whole.
+    for (const w of ["1.250,00", "D.Lgs.", "ufficio.tributi@comune.example.it", "www.comune.example.it/servizi", "art.5"]) {
+      for (let n = 0; n < 300; n++) {
+        const text = `${"x".repeat(n)} ${"Frase con testo. ".repeat(60)}Il valore è ${w} come indicato ${"Altra frase. ".repeat(60)}`;
+        expect(chunkText(text, "T").some((c) => c.content.includes(w))).toBe(true);
+      }
+    }
+    // An address, bare or in a link whose text has brackets or a line break, at 200 offsets.
+    const url = "https://x.it/a.b.c/d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.u.v.w.x.y.z/index.html";
+    for (const shape of [`[doc](${url})`, `[a [b] c](${url})`, `[riga\nriga](${url})`, `vedi ${url}`]) {
+      for (let n = 0; n < 200; n++) {
+        const text = `${"x".repeat(n)} ${"Frase con testo. ".repeat(60)}${shape} ${"Altra frase. ".repeat(60)}`;
+        expect(chunkText(text, "T").some((c) => c.content.includes(url))).toBe(true);
+      }
+    }
+    // Marks with nothing before them are kept: no text is lost.
+    const words = (k: number) => Array.from({ length: k }, (_, i) => `parola${i % 10}`).join(" ");
+    for (const text of [`... ${words(300)}`, `Testo. !!! ${words(300)}`, `${"Frase. ".repeat(150)}？${words(100)}`]) {
+      expect(chunkText(text, "T").map((c) => c.content).join(" ").replace(/\s+/g, "")).toBe(text.replace(/\s+/g, ""));
+    }
+  });
+
   it("keeps a link longer than a passage whole, and still cuts a run without spaces", () => {
     const long = `[Modulo](https://comune.example.it/${"a".repeat(1300)}.pdf)`;
     const text = `${"testo ".repeat(200)}${long} ${"altro ".repeat(200)}`;

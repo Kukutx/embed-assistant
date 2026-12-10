@@ -152,10 +152,10 @@ function placeSections(heads: Heading[], parent: number[], intro: string[], path
 const LINK = /\[[^[\]\n]*\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
 
 /**
- * A paragraph longer than MAX in pieces of about TARGET: between sentences, else at spaces, and never inside a link
- * (a cut there would show half an address and give search its pieces). A link counts as one word: one longer than
- * TARGET is a piece of its own. Only a run without any space (a long code, CJK text without punctuation) is cut
- * anywhere, as before.
+ * A paragraph longer than MAX in pieces of about TARGET: between sentences, else at spaces, so never inside a word, an
+ * address or a link (a cut there would show half an address and give search its pieces). A link counts as one word:
+ * one longer than TARGET is a piece of its own. Only a run without any space longer than TARGET (a long code, CJK text
+ * without punctuation) is cut anywhere, as before.
  */
 function splitLong(p: string): string[] {
   // Each link stands in as a token without spaces or sentence marks, put back at the end; so does each character the
@@ -170,7 +170,9 @@ function splitLong(p: string): string[] {
     if (buf.trim()) out.push(restore(buf.trim()));
     buf = "";
   };
-  for (const s of masked.match(/[^.!?。！？]+[.!?。！？]*\s*/g) ?? [masked]) {
+  // A sentence ends at . ! ? followed by a space or the end (not inside 1.250,00, art.5, an e-mail or an address), or at
+  // a CJK mark; marks with nothing before them are a piece of their own, so no text is lost.
+  for (const s of masked.match(/(?:[^.!?。！？]|[.!?](?!\s|$))+(?:[.!?]+(?=\s|$)|[。！？]+)?\s*|[.!?。！？]+\s*/g) ?? [masked]) {
     if (buf && size(buf) + size(s) > TARGET) flush();
     if (size(s) <= MAX) {
       buf += s;
