@@ -279,6 +279,16 @@ test("the pause dialog promises what every visitor reads, names the languages th
     );
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
     await expectAccessible(page, { include: "dialog" });
+    // On a phone (360 px with text at 130 %: 277 px), the options and the button stay inside the dialog.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 277, height: 700 });
+    expect(
+      await addNotice(dialog).evaluate((button) => {
+        const body = button.closest(".dlg-body");
+        return { body: body.scrollWidth - body.clientWidth, button: button.getBoundingClientRect().right <= button.closest(".choice-box").getBoundingClientRect().right - 12 };
+      }),
+    ).toEqual({ body: 0, button: true });
+    await page.setViewportSize(size);
     // Pause and add a notice: paused at once with the notice, then the form on its Notice field.
     await addNotice(dialog).click();
     const italianForm = page.getByRole("dialog", { name: `Edit ${italian}` });

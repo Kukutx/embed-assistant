@@ -250,11 +250,11 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   }
   const playbookChecks = playbookList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.playbookIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("code", { text: x.name }), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: x.title }), h("code", { text: x.name }), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   const actionChecks = actionList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.actionIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("code", { text: x.name }), x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: x.title }), h("code", { text: x.name }), x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   const mcpChecks = mcpList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.mcpServerIds?.includes(x.id) });
@@ -265,9 +265,9 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       : plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length)));
     return h(
       "label",
-      { class: "check" },
+      { class: "check parts" },
       c,
-      `${x.title} `,
+      h("span", { class: "check-name", text: x.title }),
       h("span", { class: "muted small", text: count }),
       x.pendingTools ? h("span", { class: "badge warn", text: plural(x.pendingTools, tx("1 tool to approve"), tx("{0} tools to approve", fmtNumber(x.pendingTools))) }) : null,
       x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null,
@@ -278,7 +278,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   // A feed of suggested questions holds no knowledge: it is chosen under "Also show".
   const sourceChecks = sources.filter((s) => s.type !== "suggestions").map((s) => {
     const c = h("input", { type: "checkbox", value: s.id, checked: a?.sourceIds.includes(s.id) });
-    return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
+    return h("label", { class: "check parts" }, c, h("span", { class: "check-name", text: s.name }), h("span", { class: "badge", text: s.access.join(", ") }));
   });
   /** The ids ticked, and the assigned ones the form has no box for (attached since its lists were read): kept. */
   const picked = (checks, assigned = []) => {

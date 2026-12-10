@@ -148,8 +148,11 @@ input[type=checkbox]:focus,input[type=radio]:focus{box-shadow:none}
 /* input:focus drops the outline: tick boxes and radios get it back for the keyboard. */
 input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400}
-/* A choice with its counts and badges in a form: what does not fit goes to the next line, not past a phone's edge. */
-fieldset label.check{flex-wrap:wrap;row-gap:2px}
+/* A list's tick box with more than a name (its code, a count, badges): on a phone those go to the next line, not
+   past the edge, and the name stays beside its box. */
+label.check.parts{flex-wrap:wrap;row-gap:2px}
+label.check.parts > .check-name{max-width:calc(100% - 32px)}
+label.check.parts > code{overflow-wrap:anywhere}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 /* Under a status: a line that says what it means, and its action (a refused list, a read in part). A variable with a default, for the tokens to come. */
 .status-line{margin-top:var(--space-xs,.375rem)}
@@ -468,7 +471,7 @@ fieldset.aliases legend{font-size:13px;font-weight:600;padding:0 4px}
 /* Quick setup */
 fieldset.qs{border:0;padding:0;margin:0 0 16px}
 fieldset.qs legend{font-weight:600;margin-bottom:8px;padding:0}
-.choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:8px}
 label.choice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:10px 12px;cursor:pointer;font-weight:400}
 label.choice:has(input:checked){border-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
 label.choice input{margin-top:3px}
@@ -478,6 +481,7 @@ label.choice > span{display:flex;flex-direction:column;gap:2px}
 .choice-box:has(input:checked){border-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
 .choice-box > label.choice,.choice-box > label.choice:has(input:checked){border:0;padding:0;background:none}
 .choice-more{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding-left:23px}
+.choice-more .btn{white-space:normal;text-align:start}
 .choice-more[hidden]{display:none}
 .qs-done h3{margin:16px 0 4px}
 .qs-done ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:6px}

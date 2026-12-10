@@ -313,8 +313,10 @@ test("the assistant form counts the tools in use and those waiting for approval"
     server = await form();
     await expect(server).toContainText("1 of 4 tools in use");
     await expect(server.locator(".badge.warn")).toHaveText("1 tool to approve");
-    // On a phone (390 px with text at 130 %: 300 px), the count and the badges go to the next line, not past the edge.
+    // On a phone (390 px with text at 130 %: 300 px), the count and the badges go to the next line, not past the edge,
+    // and a long name stays beside its box, as the text of a tick box without more does.
     await page.keyboard.press("Escape");
+    expect((await request.patch(`/v1/admin/mcp-servers/${desk.id}`, { headers: headers(), data: { title: "Help desk of the registry office for residents" } })).status()).toBe(200);
     await page.setViewportSize({ width: 300, height: 700 });
     server = await form(false);
     await expect(server.locator(".badge.warn")).toBeVisible();
@@ -323,6 +325,22 @@ test("the assistant form counts the tools in use and those waiting for approval"
       return { label: label.scrollWidth - label.clientWidth, body: body.scrollWidth - body.clientWidth };
     });
     expect(overflow).toEqual({ label: 0, body: 0 });
+    /** Whether the first line of the text starting with `start` is level with the label's tick box. */
+    const besideBox = (label, start) =>
+      label.evaluate((el, s) => {
+        const box = el.querySelector("input").getBoundingClientRect();
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node = walk.nextNode();
+        while (node && !node.textContent.startsWith(s)) node = walk.nextNode();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const line = range.getClientRects()[0];
+        return line.top < box.bottom && line.bottom > box.top;
+      }, start);
+    expect(await besideBox(server, "Help desk")).toBe(true);
+    const pageTools = page.locator("dialog[open] label.check", { hasText: "Accept tools registered by the host page" });
+    expect(await pageTools.evaluate((el) => el.getBoundingClientRect().height > 30)).toBe(true);
+    expect(await besideBox(pageTools, "Accept tools")).toBe(true);
   } finally {
     await desk.remove();
   }
