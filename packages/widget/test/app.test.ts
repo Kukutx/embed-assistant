@@ -1609,11 +1609,15 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     w.handle.open();
     await until(() => w.$("#ga-paused-text") && follows.length === 1);
     expect(w.$(".ga-footer")!.hidden).toBe(true);
+    // Focus elsewhere than in the paused view (here the header's last button) stays where it is.
+    const header = w.$$(".ga-header button").at(-1)!;
+    header.focus();
     // The team still answers in the Inbox while the widget is paused: their conversation goes on.
     follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
     await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
     expect(w.$("#ga-paused-text")).toBeNull();
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(w.root.activeElement).toBe(header);
   });
 
   it("paused, on a touch screen: a person taking over moves focus from the paused view to the conversation, not the input (1.0.46)", async () => {
