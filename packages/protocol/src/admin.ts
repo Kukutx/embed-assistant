@@ -1960,7 +1960,8 @@ export const McpRemoteTool = z.object({
   confirm: z.boolean().optional(),
   /**
    * What the refresh noticed in the server's listing (1.0.45), left out when nothing: `hidden_characters`, invisible
-   * format characters (Unicode category Cf) were removed from its texts; `duplicate_name`, the server listed other
+   * characters (Unicode category Cf, and since 1.0.46 the other default-ignorable code points such as variation
+   * selectors) were removed from its texts; `duplicate_name`, the server listed other
    * tools with this name and only the first is kept; `schema_unchecked`, its input schema uses JSON Schema features
    * this server cannot check, so arguments reach the server unchecked.
    */

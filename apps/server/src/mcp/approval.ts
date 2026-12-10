@@ -28,12 +28,15 @@ export function cut(s: string, max: number): string {
 }
 
 /**
- * Invisible format characters (Unicode category Cf: zero-width characters, direction marks, the tag block
- * U+E0000–E007F…). They can carry text a person reviewing a tool does not see; migration 047 removes the same.
+ * Characters a person does not see: format characters (Unicode category Cf: zero-width characters, direction marks,
+ * the tag block U+E0000–E007F…) and the other default-ignorable code points of the Unicode standard, which are drawn
+ * as nothing (variation selectors U+FE00–FE0F and U+E0100–E01EF, the combining grapheme joiner, Hangul fillers…).
+ * They can carry text a person reviewing a tool does not see. Marks that show, such as accents, are kept (migration
+ * 047 removed the format characters from stored tools).
  */
-const HIDDEN = /\p{Cf}/gu;
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** The value with invisible format characters removed from every string and object key. */
+/** The value with invisible characters removed from every string and object key. */
 export function withoutHidden<T>(v: T): T {
   if (typeof v === "string") return v.replace(HIDDEN, "") as T;
   if (Array.isArray(v)) return v.map(withoutHidden) as T;

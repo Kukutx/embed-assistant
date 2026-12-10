@@ -7,6 +7,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **`pnpm rotate-secrets` reads the checkout's `.env`**, as `pnpm migrate`, `pnpm seed` and `pnpm console-access` do. In a source checkout it stopped with "Invalid configuration" unless `DATABASE_URL` and `SECRET_KEY` were set in the shell. Installed servers run `node dist/cli/rotateSecrets.js` and are not affected.
+- **Security: MCP tools keep no text hidden in variation selectors.** Since 1.0.45 a refresh removes invisible format characters from the names, descriptions and schemas of remote MCP tools, so that the person who approves a tool reads everything the AI model reads. Variation selectors (U+FE00–FE0F, U+E0100–E01EF) and the other characters the Unicode standard draws as nothing (its default-ignorable code points, such as the combining grapheme joiner and the Hangul fillers) were kept, and they too can carry text nobody sees. A refresh now removes them as well, and the tool's **Tools** entry says that invisible characters were removed (`hidden_characters`). Accents and other marks that show are kept; an emoji loses its presentation selector (U+FE0F), so it may show as a plain symbol. A tool whose texts had such characters gets a new digest at its next refresh ([MCP](docs/mcp.md#approving-tools)).
 
 ## 1.0.45
 
