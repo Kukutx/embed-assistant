@@ -29,12 +29,12 @@ export function chunkText(text: string, title: string): Chunk[] {
   }
   const parent = outline(heads);
   const path = (i: number): string => (parent[i]! >= 0 ? `${path(parent[i]!)} › ${heads[i]!.text}` : heads[i]!.text);
-  const sections = [{ heading: null as string | null, body: intro }, ...heads.map((h, i) => ({ heading: path(i), body: h.body }))].filter((s) => hasText(s.body));
+  const sections = placeSections(heads, parent, intro, path, title);
 
   const chunks: Chunk[] = [];
   for (const s of sections) {
-    const paragraphs = s.body
-      .join("\n")
+    const paragraphs = s.parts
+      .join("\n\n")
       .split(/\n{2,}/)
       .map((p) => p.trim())
       .filter(Boolean)
@@ -105,6 +105,28 @@ function outline(heads: Heading[]): number[] {
     stack.push(i);
   }
   return parent;
+}
+
+/**
+ * The sections with text, in order, each with its heading path and its text. A heading with no text under it and no
+ * heading below it (a card whose title is the content: a cost, a place, an address, a file, a step) is read as a line
+ * of text of the section it sits in, as a paragraph there would be: «Costi › GRATUITO» is the costs section saying
+ * «GRATUITO». So its words are kept under the heading they belong to, and no passage is its own heading alone (the
+ * document's title as its only heading, with nothing under it, makes no passage).
+ */
+function placeSections(heads: Heading[], parent: number[], intro: string[], path: (i: number) => string, title: string): { heading: string | null; parts: string[] }[] {
+  const lines = heads.map((): string[] => []);
+  const introLines: string[] = [];
+  const parentOf = new Set(parent);
+  heads.forEach((h, i) => {
+    if (hasText(h.body) || parentOf.has(i)) return;
+    const p = parent[i]!;
+    if (p < 0 && h.text.toLowerCase() === title.trim().toLowerCase()) return;
+    (p >= 0 ? lines[p]! : introLines).push(h.text);
+  });
+  return [{ heading: null as string | null, parts: [intro.join("\n"), ...introLines] }, ...heads.map((h, i) => ({ heading: path(i), parts: [h.body.join("\n"), ...lines[i]!] }))].filter(
+    (s) => s.parts.some((x) => x.trim()),
+  );
 }
 
 function splitLong(p: string): string[] {

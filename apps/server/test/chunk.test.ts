@@ -63,6 +63,7 @@ describe("chunkText heading paths", () => {
       "Contributo affitto",
       "Contributo affitto › A chi è rivolto",
       "Contributo affitto › Come fare",
+      "Contributo affitto › Tempi e scadenze › Entro 10 giorni",
       "Contributo affitto › Tempi e scadenze › Entro 30 giorni › Esito della domanda",
       "Contributo affitto › Costi",
       "Contributo affitto › Ufficio Servizi Sociali",
@@ -83,5 +84,70 @@ describe("chunkText heading paths", () => {
     // Two timelines in two sections.
     const two = md(["# S", "##### Tempi", "### Entro 5 giorni", "#### Passo", "uno.", "##### Scadenze", "### 31 marzo", "#### Domande", "due.", "##### Costi", "Gratis."]);
     expect(headings(two, "S")).toEqual(["S › Tempi › Entro 5 giorni › Passo", "S › Scadenze › 31 marzo › Domande", "S › Costi"]);
+  });
+});
+
+describe("chunkText headings without text", () => {
+  const passages = (text: string, title = "Doc") => chunkText(text, title).map((c) => [c.heading, c.content]);
+  /** No passage is its own heading alone. */
+  const noLoneHeading = (text: string, title = "Doc") => {
+    for (const c of chunkText(text, title)) expect(c.content.trim().toLowerCase()).not.toBe((c.heading ?? title).split(" › ").at(-1)!.toLowerCase());
+  };
+
+  it("reads a heading with nothing under it as a line of text of the section it sits in", () => {
+    // Costs and a terms file written as headings below their section's heading.
+    const service = md(["# Bonus energia", "Un aiuto per le bollette.", "## Costi", "### GRATUITO", "## Condizioni di servizio", "##### Condizioni di servizio (File pdf 28 kB)", "## Contatti", "Tel. 050 000 000."]);
+    expect(passages(service, "Bonus energia")).toEqual([
+      ["Bonus energia", "Un aiuto per le bollette."],
+      ["Bonus energia › Costi", "GRATUITO"],
+      ["Bonus energia › Condizioni di servizio", "Condizioni di servizio (File pdf 28 kB)"],
+      ["Bonus energia › Contatti", "Tel. 050 000 000."],
+    ]);
+    // An event's place and cost as card titles at the level of the page's sections: lines of the page's own text.
+    const event = md(["# Concerto di Natale", "Musiche della tradizione.", "##### Quando", "19 dicembre, ore 21.", "##### Luogo", "##### Piazza Vecchia – Bergamo", "##### Costi", "##### Ingresso gratuito", "##### Contatti", "eventi@comune.example.it"]);
+    expect(passages(event, "Concerto di Natale")).toEqual([
+      ["Concerto di Natale", "Musiche della tradizione.\n\nLuogo\n\nPiazza Vecchia – Bergamo\n\nCosti\n\nIngresso gratuito"],
+      ["Concerto di Natale › Quando", "19 dicembre, ore 21."],
+      ["Concerto di Natale › Contatti", "eventi@comune.example.it"],
+    ]);
+    // A section with text of its own and an address card below it: the address follows its text.
+    expect(passages(md(["# Ufficio", "## Sede", "Aperta al pubblico.", "##### Via Roma 1, Bergamo", "## Orari", "Lun-Ven 9-12."]), "Ufficio")).toEqual([
+      ["Ufficio › Sede", "Aperta al pubblico.\n\nVia Roma 1, Bergamo"],
+      ["Ufficio › Orari", "Lun-Ven 9-12."],
+    ]);
+    // An office card whose page title has no text of its own.
+    const office = md(["# Ufficio Anagrafe", "##### Indirizzo", "##### Via Roma 1, Bergamo", "##### Orari", "Lun-Ven 9-12.", "##### Responsabile", "##### Mario Rossi"]);
+    expect(passages(office, "Ufficio Anagrafe")).toEqual([
+      ["Ufficio Anagrafe", "Indirizzo\n\nVia Roma 1, Bergamo\n\nResponsabile\n\nMario Rossi"],
+      ["Ufficio Anagrafe › Orari", "Lun-Ven 9-12."],
+    ]);
+    for (const [text, title] of [[service, "Bonus energia"], [event, "Concerto di Natale"], [office, "Ufficio Anagrafe"]] as const) noLoneHeading(text, title);
+  });
+
+  it("keeps a timeline's steps under their dates, and a card heading of the section's own level in the page's text", () => {
+    const page = extractPage(servicePage, "https://comune.example.it/servizi/contributo-affitto");
+    const chunks = chunkText(page.text, page.title);
+    expect(chunks.find((c) => c.heading === "Contributo affitto › Tempi e scadenze › Entro 10 giorni")?.content).toBe("Presa in carico");
+    expect(chunks.find((c) => c.heading?.endsWith("Esito della domanda"))?.content).toBe("Ricevi l'esito via e-mail.");
+    // «Contatti» heads a card with a heading of its own level: it is a line of the page's own text.
+    expect(chunks[0]).toEqual({ heading: "Contributo affitto", content: "Un contributo per pagare l'affitto della casa in cui vivi.\n\nContatti" });
+    expect(chunks.find((c) => c.content.includes("Via Roma 1"))?.heading).toBe("Contributo affitto › Ufficio Servizi Sociali");
+  });
+
+  it("keeps the words of a document of headings only, without a passage of its title alone", () => {
+    expect(passages(md(["# Ufficio Tributi", "## Via Roma 1, Bergamo"]), "Ufficio Tributi")).toEqual([["Ufficio Tributi", "Via Roma 1, Bergamo"]]);
+    expect(chunkText("# Ufficio Tributi", "Ufficio Tributi")).toEqual([]);
+    // A heading at the top other than the title is a line of the text before the first heading.
+    expect(passages(md(["Premessa.", "### Nota a margine", "# Allegati", "## Modulo A"]))).toEqual([
+      ["Doc", "Premessa.\n\nNota a margine"],
+      ["Allegati", "Modulo A"],
+    ]);
+  });
+
+  it("keeps a later level-1 heading as a new top section (chapters of a Word document)", () => {
+    // Word and Markdown files take their title from their first level-1 heading, and each chapter is one: a later h1
+    // cannot be told from a box title inside a section by its level, so it stays a section of its own.
+    const doc = md(["# Capitolo 1", "Testo uno.", "## 1.1 Requisiti", "Testo.", "# Capitolo 2", "Testo due.", "## 2.1 Domanda", "Testo."]);
+    expect(chunkText(doc, "Capitolo 1").map((c) => c.heading)).toEqual(["Capitolo 1", "Capitolo 1 › 1.1 Requisiti", "Capitolo 2", "Capitolo 2 › 2.1 Domanda"]);
   });
 });
