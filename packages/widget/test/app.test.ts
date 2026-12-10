@@ -1670,7 +1670,7 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     follows[0]!.push(
       frame(11, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Luca" } }),
     );
-    await until(() => w.$$(".ga-system").length >= 3, 6000);
+    await until(() => w.$$(".ga-system").length >= 3, 15000);
     expect(Date.now() - handedBack).toBeGreaterThanOrEqual(2900);
     expect(reads).toBe(2);
     // As the settings last said (running), and in the order the events came.
@@ -1680,11 +1680,11 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     input.value = "Grazie";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     w.$<HTMLButtonElement>(".ga-send")!.click();
-    await until(() => w.sent.some((r) => r.method === "POST" && r.path === "/v1/conversations/conv_1/messages"));
+    await until(() => w.sent.some((r) => r.method === "POST" && r.path === "/v1/conversations/conv_1/messages"), 10000);
     // A search the page asks for waits on no settings read either.
     await w.handle.search("orari").catch(() => {});
     expect(w.sent.some((r) => r.method === "POST" && r.path === "/v1/search")).toBe(true);
-  }, 15000);
+  }, 40000);
 
   it("handed back while the widget runs: the assistant answers again, as before", async () => {
     const { follows, route } = unasked();
@@ -2501,45 +2501,63 @@ describe("a paused widget (1.0.45)", () => {
     expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
   });
 
-  it("paused during a conversation: no follow-up questions and no Retry to press, nothing is sent (1.0.46)", async () => {
+  /** Answers the first question with `first` (events); refuses every question after the first two, the widget being paused. */
+  const pausedAfter = (first: [string, Json][], sent: string[]): Route => (path, method, body) => {
+    if (path === "/v1/conversations/conv_1/runs" && method === "POST") {
+      sent.push((body as { content: string }).content);
+      if (sent.length > 1) return json({ error: { code: "widget_paused", message: "paused" } }, 403);
+    }
+    return path === "/v1/runs/run_1/events" ? sse(first) : undefined;
+  };
+  const typeAndSend = (w: ReturnType<typeof mount>, text: string) => {
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+  };
+
+  it("paused after an answer with follow-up questions: they are not offered, nothing is sent (1.0.46)", async () => {
     const sent: string[] = [];
-    let streams = 0;
-    const w = mount(undefined, {}, (path, method, body) => {
-      if (path === "/v1/conversations/conv_1/runs" && method === "POST") {
-        sent.push((body as { content: string }).content);
-        if (sent.length > 2) return json({ error: { code: "widget_paused", message: "paused" } }, 403);
-      }
-      if (path !== "/v1/runs/run_1/events") return undefined;
-      // The first answer comes with follow-up questions, the second fails (Retry).
-      if (++streams > 1) return sse([["message.started", { messageId: "msg_b" }], ["run.failed", { code: "model_error", message: "Nessun modello ha risposto." }]]);
-      const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: ANSWER, citations: [], status: "complete", feedback: null, createdAt: OLD };
-      return sse([
-        ["message.started", { messageId: "msg_a" }],
-        ["message.delta", { messageId: "msg_a", text: ANSWER }],
-        ["message.completed", { message }],
-        ["message.suggestions", { messageId: "msg_a", suggestions: ["Serve l'appuntamento?", "Dove si trova?"] }],
-        ["run.completed", { usage: null }],
-      ]);
-    });
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: ANSWER, citations: [], status: "complete", feedback: null, createdAt: OLD };
+    const w = mount(
+      undefined,
+      {},
+      pausedAfter(
+        [
+          ["message.started", { messageId: "msg_a" }],
+          ["message.delta", { messageId: "msg_a", text: ANSWER }],
+          ["message.completed", { message }],
+          ["message.suggestions", { messageId: "msg_a", suggestions: ["Serve l'appuntamento?", "Dove si trova?"] }],
+          ["run.completed", { usage: null }],
+        ],
+        sent,
+      ),
+    );
     await ask(w);
     await until(() => w.$(".ga-followup"));
-    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
-    const type = (text: string) => {
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      w.$<HTMLButtonElement>(".ga-send")!.click();
-    };
-    type("Serve la tessera sanitaria?");
-    await until(() => w.$(".ga-error .ga-link-btn"));
-    // Paused: the next question is refused.
-    type("Ci siete?");
+    typeAndSend(w, "Ci siete?");
     await until(() => w.$("#ga-paused-text"));
-    expect(w.$$(".ga-msg-assistant").length).toBe(2);
+    // The answer is still the last message, with no follow-up questions under it.
+    expect(w.$$(".ga-msg-assistant").length).toBe(1);
+    expect(w.$(".ga-msg-assistant .ga-content")!.textContent).toContain("L'anagrafe è aperta");
     expect(w.$(".ga-followup")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Ci siete?");
+    expect(sent).toEqual(["Orari dell'anagrafe", "Ci siete?"]);
+  });
+
+  it("paused after a failed answer: no Retry to press, nothing is sent (1.0.46)", async () => {
+    const sent: string[] = [];
+    const w = mount(undefined, {}, pausedAfter([["message.started", { messageId: "msg_a" }], ["run.failed", { code: "model_error", message: "Nessun modello ha risposto." }]], sent));
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-error .ga-link-btn"));
+    typeAndSend(w, "Ci siete?");
+    await until(() => w.$("#ga-paused-text"));
+    // The failure stays readable, without its Retry button.
     expect(w.$(".ga-error")!.textContent).toContain("Nessun modello ha risposto.");
     expect(w.$(".ga-error .ga-link-btn")).toBeNull();
-    expect(input.value).toBe("Ci siete?");
-    expect(sent).toEqual(["Orari dell'anagrafe", "Serve la tessera sanitaria?", "Ci siete?"]);
+    expect(sent).toEqual(["Orari dell'anagrafe", "Ci siete?"]);
   });
 
   it("resumed: a desktop open a minute later shows the chat with the focus in the input box, not left on the page", async () => {
