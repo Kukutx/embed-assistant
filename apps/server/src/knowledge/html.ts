@@ -306,18 +306,21 @@ function linkTarget(a: HTMLElement, ctx: LinkContext): LinkTarget | null {
     return null;
   }
   if (u.protocol === "http:" || u.protocol === "https:") {
+    // An address with a user name or password is not given out.
+    if (u.username || u.password) return null;
     const p = ctx.page;
     // The page itself or one of its sections; `#/…` and `#!…` are routes of a single-page app.
     if (p && u.origin === p.origin && u.pathname === p.pathname && u.search === p.search && !/^#[/!]/.test(u.hash)) return null;
-    // Characters that would end a Markdown link or a table cell early, percent-encoded.
-    const out = u.href.replace(/[()|<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
-    return { kind: "web", href: out, shown: u.href };
+    // The host stays as it is (an IPv6 address has brackets); the rest is made safe for Markdown.
+    return { kind: "web", href: u.origin + markdownSafe(u.href.slice(u.origin.length)), shown: u.href };
   }
   if (u.protocol === "mailto:") {
-    const address = safeDecode(u.pathname);
-    // Without an address it is a share button ("send this page by e-mail").
-    if (!address || !/^[^\s@()[\]<>]+@[^\s@()[\]<>]+$/.test(address.split(",")[0]!)) return null;
-    return { kind: "mail", href: `mailto:${address}`, shown: address };
+    // Every recipient a plain address, or no link: without one it is a share button ("send this page by e-mail").
+    // The query (subject, body) is left out.
+    const recipients = (safeDecode(u.pathname) ?? "").split(",").map((r) => r.trim());
+    if (!recipients.every((r) => MAIL_ADDRESS.test(r))) return null;
+    const address = recipients.join(",");
+    return { kind: "mail", href: `mailto:${markdownSafe(address)}`, shown: address };
   }
   if (u.protocol === "tel:") {
     const number = (safeDecode(u.pathname) ?? "").replace(/\s+/g, " ").trim();
@@ -326,6 +329,12 @@ function linkTarget(a: HTMLElement, ctx: LinkContext): LinkTarget | null {
   }
   return null;
 }
+
+/** One e-mail address, with nothing that could end a link, start markup or hide text. */
+const MAIL_ADDRESS = /^[^\s\p{Cc}@()[\]<>|`"',;:\\]+@[^\s\p{Cc}@()[\]<>|`"',;:\\]+\.[^\s\p{Cc}@()[\]<>|`"',;:\\.]+$/u;
+
+/** Characters that would end a Markdown link or a table cell early, or hide in it, percent-encoded. */
+const markdownSafe = (s: string) => s.replace(/[()[\]<>|`\s\p{Cc}]/gu, (c) => encodeURIComponent(c).replace(/[()]/g, (p) => `%${p.charCodeAt(0).toString(16).toUpperCase()}`));
 
 function safeDecode(s: string): string | null {
   try {

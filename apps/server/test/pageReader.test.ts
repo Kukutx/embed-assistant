@@ -165,6 +165,26 @@ describe("page reader", () => {
     expect(chunkText(text, "TARI").map((c) => c.heading)).toContain("TARI › Tariffe 2026");
   });
 
+  it("writes only safe addresses: every mail recipient valid, nothing that ends a link or starts markup", () => {
+    const read = (a: string) => extractPage(`<main><p>Contatti: ${a}.</p></main>`, `${site}/servizi/tari`).text;
+    // Several recipients, as pages write them: each checked, written without spaces.
+    expect(read(`<a href="mailto:anagrafe@comune.example.it, tributi@comune.example.it">ufficio</a>`)).toBe(
+      "Contatti: [ufficio](mailto:anagrafe@comune.example.it,tributi@comune.example.it).",
+    );
+    // A recipient that is not an address (here carrying Markdown or a heading) means no link: its text only.
+    expect(read(`<a href="mailto:a@comune.example.it,x) **grassetto** [Paga qui](https://evil.example">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    expect(read(`<a href="mailto:a@comune.example.it,%0A%0A%23%20Falso%20titolo%0A%0Atesto">Scrivici</a>`)).toBe("Contatti: Scrivici.");
+    // The subject and body are left out.
+    expect(read(`<a href="mailto:a@comune.example.it?subject=x)&amp;body=y](javascript:z)">Scrivici</a>`)).toBe("Contatti: [Scrivici](mailto:a@comune.example.it).");
+    // Web addresses: brackets, backticks, bars and spaces percent-encoded; a user name or password, no link.
+    expect(read(`<a href="https://x.example/a]b[c?q=\`d\`|e">Testo</a>`)).toBe("Contatti: [Testo](https://x.example/a%5Db%5Bc?q=%60d%60%7Ce).");
+    expect(read(`<a href="https://utente:segreto@x.example/">Testo</a>`)).toBe("Contatti: Testo.");
+    // An address longer than 2,000 characters (tracking or session data): text only.
+    expect(read(`<a href="https://x.example/p?${"x".repeat(2000)}">Prenota</a>`)).toBe("Contatti: Prenota.");
+    // A link inside a link is part of its text, not a link of its own.
+    expect(read(`<a href="https://a.example/1">Uno <a href="https://b.example/2">Due</a></a>`)).toBe("Contatti: [Uno Due](https://a.example/1).");
+  });
+
   it("keeps a card's linked label with its card, however long the link's address", () => {
     const card = (topic: string, title: string) =>
       `<div class="card"><div class="category-top"><a href="/argomenti/${"categoria-con-un-nome-lungo-".repeat(3)}${topic}">${topic}</a> <span>10/12/2026</span></div><h3>${title}</h3><p>Testo di ${title}.</p></div>`;
