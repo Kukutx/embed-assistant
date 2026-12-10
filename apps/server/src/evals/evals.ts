@@ -345,11 +345,11 @@ function sourceMatches(entry: string, c: { documentId: string; title: string; ur
   return norm(c.title).includes(e);
 }
 
-/** Share of the reference answer's key terms found in the answer (used without a judge model). */
+/** Share of the reference answer's key terms found in the answer (used without a judge model). Both fold alike (no language's endings). */
 export function lexicalRecall(answer: string, reference: string): number {
-  const want = [...new Set(queryTokens(reference))];
+  const want = [...new Set(queryTokens(reference, null))];
   if (!want.length) return 1;
-  const have = new Set(queryTokens(answer));
+  const have = new Set(queryTokens(answer, null));
   return want.filter((t) => have.has(t)).length / want.length;
 }
 

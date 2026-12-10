@@ -187,11 +187,11 @@ export function analysisPlan(
   return { ...best, leftOut: others.length, others };
 }
 
-/** Group by shared words when no language model is available: greedy, most frequent question first. */
+/** Group by shared words when no language model is available: greedy, most frequent question first. Every question folds alike (no language's endings). */
 export function groupByKeywords(questions: QuestionStat[]): { name: string; members: QuestionStat[] }[] {
   const groups: { name: string; tokens: Set<string>; members: QuestionStat[] }[] = [];
   for (const q of questions) {
-    const t = new Set(queryTokens(q.text));
+    const t = new Set(queryTokens(q.text, null));
     let best: (typeof groups)[number] | null = null;
     let bestScore = 0;
     for (const g of groups) {

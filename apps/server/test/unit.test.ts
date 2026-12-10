@@ -535,9 +535,10 @@ describe("page titles and query words", () => {
   });
 
   it("ignores question words and modal verbs in queries", () => {
-    expect(queryTokens("Come posso cambiare la password?")).toEqual(["cambiare", "password"]);
-    expect(queryTokens("Wann kann ich den Vertrag kündigen?")).toEqual(["vertrag", "kündigen"]);
-    expect(queryTokens("¿Dónde puedo pagar la factura?")).toEqual(["pagar", "factura"]);
+    // Without the endings of the question's language (see wordForms.test.ts), to show the words themselves.
+    expect(queryTokens("Come posso cambiare la password?", null)).toEqual(["cambiare", "password"]);
+    expect(queryTokens("Wann kann ich den Vertrag kündigen?", null)).toEqual(["vertrag", "kündigen"]);
+    expect(queryTokens("¿Dónde puedo pagar la factura?", null)).toEqual(["pagar", "factura"]);
   });
 
 });

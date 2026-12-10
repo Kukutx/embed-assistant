@@ -6,6 +6,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### Fixes
 
+- **A question in Italian, Spanish, Portuguese, French or German finds the other forms of its words.** Without an embeddings model, or while it is down, «Che documenti mi servono per la SAD?» found no passage and the assistant answered that its sources did not say, while «Che documentazione serve per la SAD?» found the page's «Cosa serve» section: the keyword search matched «documenti» only to words that start with it. A question clearly written in one of these languages now searches its words without their endings of number and gender («document…», «pratic…», «popolar…»), so both questions find that section, and answers that only quote passages judge them by the same words. English questions, short questions whose language is not clear, and words that would keep fewer than 6 letters («domani» as «doman…» would find «domanda») are searched as before ([knowledge](docs/knowledge.md#search)). Only the search changed: after the upgrade no page is read again and nothing is indexed again.
 - **`pnpm rotate-secrets` reads the checkout's `.env`**, as `pnpm migrate`, `pnpm seed` and `pnpm console-access` do. In a source checkout it stopped with "Invalid configuration" unless `DATABASE_URL` and `SECRET_KEY` were set in the shell. Installed servers run `node dist/cli/rotateSecrets.js` and are not affected.
 
 ## 1.0.45

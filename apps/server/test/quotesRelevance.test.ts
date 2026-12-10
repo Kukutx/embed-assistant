@@ -161,8 +161,9 @@ describe("quotes-only relevance", () => {
     expect(passageMatch("come segnalo una buca in strada?", va, null).topic).toBe(1);
     const p = passage(va.title, va.heading, va.content, { verified: true });
     expect(quotablePassages([p], { query: "come segnalo una buca in strada?", floor: 0.5 })).toEqual([p]);
-    // The question lines count as its heading only for a verified answer: a page that starts the same way is judged by its title.
-    expect(passageMatch("come segnalo una buca in strada?", { ...va, verified: false }, null).topic).toBe(0);
+    // The question lines count as its heading only for a verified answer: a page that starts the same way is judged by its title,
+    // where only "segnalazione" is a form of the question's words ("segnalo"); "buca" and "strada" count as its text: (1 + 0.5 + 0.5) / 3.
+    expect(passageMatch("come segnalo una buca in strada?", { ...va, verified: false }, null).topic).toBe(0.6667);
   });
 
   it("counts every content word of the question, so Strict means all of them", () => {
@@ -183,7 +184,8 @@ describe("quotes-only relevance", () => {
       ["wie kann ich die Müllgebühr bezahlen?", ["müllgebühr", "bezahlen"]],
       ["como posso pagar a taxa do lixo?", ["pagar", "taxa", "lixo"]],
     ];
-    for (const [q, words] of questions) expect(queryParts(q), q).toEqual({ words, cjk: [] });
+    // Without the endings of the question's language (see wordForms.test.ts), to show the words themselves.
+    for (const [q, words] of questions) expect(queryParts(q, null), q).toEqual({ words, cjk: [] });
     expect(queryParts("我想给孩子报名学校食堂，怎么办？")).toEqual({ words: [], cjk: ["给孩子报名学校食堂"] });
     expect(queryParts("住民票はどこで取れますか")).toEqual({ words: [], cjk: ["住民票", "取れ"] });
     // The keyword search keeps its own, shorter list: "tempo" is not a stop word there.
@@ -206,7 +208,7 @@ describe("quotes-only relevance", () => {
       ["Ich bin umgezogen", ["umgezogen"]],
       ["carta d'identità scaduta, cosa devo fare?", ["carta", "identità", "scaduta"]],
     ];
-    for (const [q, words] of short) expect(queryParts(q).words, q).toEqual(words);
+    for (const [q, words] of short) expect(queryParts(q, null).words, q).toEqual(words);
     const canteen = { title: "Mensa", heading: null, content: "Il pranzo è servito dalle 12 alle 14." };
     expect(quotable(passageMatch("Devo fare domanda a scuola o in comune per la mensa?", canteen, null), 0.25)).toBe(true);
     expect(quotable(passageMatch("fare domanda a scuola", { title: "Domanda di iscrizione", heading: null, content: "Si presenta online." }, null), 0.5)).toBe(true);
