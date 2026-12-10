@@ -4,7 +4,7 @@ Three kinds of callers use the admin API and console:
 
 - **API keys** (`ga_admin_…`) for automation, CI and break-glass access. They hold every permission and act as an owner, except approving the tools of MCP servers, which only a person does ([mcp.md](mcp.md#approving-tools)). Create them in *Settings*. On the sign-in page the key is under **Other ways to sign in**; on a new installation, where no account has a password and no single sign-on is set up, the key form comes first.
 - **People who sign in with single sign-on**: your identity provider, through OpenID Connect.
-- **People who sign in with a password of the console's own**, where their organization allows it, with a second factor for owners and admins.
+- **People who sign in with a password of the console's own**, where their organization allows it, with two-step verification (an authenticator app or a passkey) for owners and admins.
 
 Each person has one role, whichever way they sign in.
 
@@ -89,7 +89,9 @@ Per client address there are also limits on sign-ins (30 per 15 minutes), forgot
 
 **Forgot password?** Shown on the sign-in page only when the server can send e-mail. It e-mails a 30-minute reset link to each account with that e-mail that has a password, is enabled and whose organization allows passwords, at most 3 an hour per account. The page answers the same, at once, whether or not an account exists.
 
-## Second factor
+<a name="second-factor"></a>
+
+## Two-step verification
 
 **Who must use one.** Owners and admins who sign in with a password. A new owner or admin sets it up at their first sign-in. Someone promoted to owner or admin without one may choose **Later** for 7 days, then must. Other roles may add one in **My account**, and are then asked for it at every password sign-in. Single sign-on asks for none (see above).
 
@@ -101,7 +103,7 @@ Per client address there are also limits on sign-ins (30 per 15 minutes), forgot
 
 **At sign-in** the person has 5 minutes and 5 wrong codes per attempt; after that they start again. Wrong codes also count like wrong passwords, and after 20 wrong codes for one account from any addresses since its last completed sign-in, the code step waits for the whole account (counted per account: an account with the same e-mail in another organization neither adds to the count nor clears it) (15 minutes, doubling each time up to 24 hours). The person is told by e-mail, at most once a day.
 
-**Reset second factor** in *Team and sign-in* (`DELETE /v1/admin/users/{id}/second-factors`) removes a person's authenticator app, passkeys and recovery codes and signs them out; owners and admins set up a new one at their next sign-in. For an owner or admin, only an owner may do it. The person is told by e-mail.
+**Reset verification** in *Team and sign-in* (`DELETE /v1/admin/users/{id}/second-factors`) removes a person's two-step verification (authenticator app, passkeys and recovery codes) and signs them out; owners and admins set it up again at their next sign-in. For an owner or admin, only an owner may do it. The person is told by e-mail.
 
 ## My account
 
@@ -125,7 +127,7 @@ Each organization has its own switch: **Allow passwords in this organization** (
 ## When someone is locked out
 
 - **A person forgot their password**: **Forgot password?**, or an admin sends a new link (an owner, for an owner or admin).
-- **A person lost their second factor**: a recovery code, or **Reset second factor** by an admin (an owner, for an owner or admin).
+- **A person lost their authenticator app or passkey**: a recovery code, or **Reset verification** by an admin (an owner, for an owner or admin).
 - **Attempts are held**: wait, or **Unlock**.
 - **Nobody can sign in to the console** (the only owner lost their factor, or single sign-on stopped working while passwords are off): an admin API key still works and acts as owner (on the sign-in page, **Other ways to sign in** → **Admin key**). On the server, the [`console-access` command](operations.md#console-access) lists the people of an organization, prints a set-password link, resets a second factor, unlocks an e-mail or turns passwords back on. With a platform token, the operator can also issue a recovery admin key ([tenants](operations.md#tenants)).
 

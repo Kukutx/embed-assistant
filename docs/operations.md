@@ -431,12 +431,12 @@ missing until someone enters it again; nothing else is lost:
 | API source headers | The source is not updated | Knowledge: Edit, enter the headers |
 | Webhook signing secret | Nothing is delivered (deliveries are retried for about 4 hours) | Webhooks: Rotate secret, then give the new one to the receiving side |
 | Single sign-on client secret | Single sign-on stops; admin API keys still sign in | Team and sign-in: enter the client secret |
-| A person's authenticator app | Their codes cannot be checked; the sign-in page asks for a recovery code | Team and sign-in: Reset second factor (or [`console-access`](#console-access)) |
+| A person's authenticator app | Their codes cannot be checked; the sign-in page asks for a recovery code | Team and sign-in: Reset verification (or [`console-access`](#console-access)) |
 
 Console recovery codes are not encrypted but checked with a key derived
 from `SECRET_KEY`: under another key they stop working too. People who have
-neither a readable authenticator app nor a working code need a reset of their
-second factor; a person who also used passkeys signs in with one.
+neither a readable authenticator app nor a working code need **Reset
+verification**; a person who also used passkeys signs in with one.
 
 The server says which ones: at start the log has one warning per secret
 (`a saved secret cannot be read`, with its kind in `secret`, its `id` and
