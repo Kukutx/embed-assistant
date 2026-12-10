@@ -184,6 +184,36 @@ test("the console switches it on, with a text per language", async ({ page, requ
   }
 });
 
+test("a search in the Help tab waits for the acknowledgement, says why, and runs once given with the focus in the search box", async ({ page, request }) => {
+  const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE, privacyAck: { enabled: true, alsoBefore: ["search"] } });
+  try {
+    expect((await request.patch(`/v1/admin/widgets/${widget.id}`, { headers, data: { features: { helpCenter: true } } })).status()).toBe(200);
+    await page.goto(`/demo?widget=${widget.id}`);
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
+    await page.locator(".ga-tabs").getByRole("button", { name: "Help" }).click();
+    const box = page.locator(".ga-help").getByRole("searchbox", { name: "Search for help" });
+    await box.fill("website");
+    // The browser logs the refused search; the Help tab handles it.
+    allowConsoleError(page, /status of 428 .*\/v1\/help\/articles/);
+    await box.press("Enter");
+    const block = page.getByRole("group", { name: "Privacy notice", exact: true });
+    await expect(block).toBeVisible();
+    await expect(page.locator(".ga-help").getByText("Your search runs once you confirm that you have read the privacy notice.", { exact: true })).toBeVisible();
+    await expect(page.locator(".ga-sr[aria-live]")).toHaveText("Your search runs once you confirm that you have read the privacy notice.");
+    await expect(block.getByRole("button", { name: "I have read" })).toBeFocused();
+    await expect(page.locator(".ga-help-row")).toHaveCount(0);
+    await expectAccessible(page);
+
+    await page.keyboard.press("Enter");
+    await expect(block).toBeHidden();
+    await expect(page.locator(".ga-help-row").first()).toContainText(/website/i);
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("website");
+  } finally {
+    await remove();
+  }
+});
+
 test("a file sent before the acknowledgement waits in the tray while the notice is asked for", async ({ page, request }) => {
   const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE });
   try {

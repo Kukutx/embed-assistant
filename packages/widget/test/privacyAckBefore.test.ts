@@ -258,6 +258,48 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     expect(w.$(".ga-help > .ga-status")).toBeNull();
   });
 
+  it("given with the keyboard: the search box takes the focus, not lost with the button", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+    expect(w.$<HTMLInputElement>(".ga-help .ga-search-input")!.value).toBe("carta d'identità");
+  });
+
+  it("given with a finger or the mouse: the focus goes to the Help tab's view, so no on-screen keyboard opens over the results", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.root.activeElement).toBe(w.$(".ga-body"));
+  });
+
+  it("the chat's own acknowledgement is unchanged: said for the first question, no line about a search, the input box takes the focus", async () => {
+    server({ config: ACK });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = "Orari dell'anagrafe?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    const button = w.$<HTMLButtonElement>(".ga-ack-btn")!;
+    await until(() => w.root.activeElement === button);
+    await until(() => live(w).textContent === IT.privacyAckRequired);
+    expect(w.$(".ga-panel")!.textContent).not.toContain(IT.privacyAckSearch);
+    expect(w.$(".ga-panel .ga-status")).toBeNull();
+    // Also with a pointer, as before 1.0.46.
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    button.click();
+    expect(w.root.activeElement).toBe(input);
+    expect(input.value).toBe("Orari dell'anagrafe?");
+  });
+
   it("a notice changed after the settings were read: given in the Help tab, the search goes on with the new version", async () => {
     // The settings read at load hold v1; the administrator has since changed the notice, so the server asks for v2.
     const s = server({ config: ACK, search: true, searchVersion: "v2" });

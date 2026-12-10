@@ -726,9 +726,13 @@ class App {
     this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
       if (this.nav.view === "chat") this.composer.input.focus();
     });
-    // Given in the Help tab: the search it held back goes on.
+    // Given in the Help tab: the search it held back goes on. Its button goes with the notice: the focus moves to the
+    // search box, or after a tap or a click to the view, so no on-screen keyboard opens over the results.
     this.searchAck = new PrivacyAck(env, client, () => this.asked(), () => {
-      if (this.nav.view === "help") void this.help.show();
+      if (this.nav.view !== "help") return;
+      void this.help.show();
+      if (this.pointerInput) this.body.focus();
+      else this.focusView();
     });
     const composer = (this.composer = new Composer({
       env,
