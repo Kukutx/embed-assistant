@@ -3,6 +3,7 @@
  * by the Overview, Insights, topics and the resolved rule (against Postgres, TEST_DATABASE_URL; the schema is dropped
  * and recreated), next to how 1.0.45 counted them.
  */
+import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -15,6 +16,7 @@ import { overview } from "../src/insights/overview.js";
 import { analyzeTopicsJob, collectQuestions } from "../src/insights/topics.js";
 import { unansweredAnswer, type AnswerFacts } from "../src/insights/unanswered.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
+import { addMemory } from "../src/memory/memories.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -50,7 +52,8 @@ describe("questions without an answer (unit)", () => {
 
 /**
  * A model that answers by the question's code word: it cites, says it does not know (after searching again or not),
- * cites while saying the sources lack it, follows a playbook, or thanks.
+ * cites while saying the sources lack it, follows a playbook, hands over to a person, writes its numbers loosely, or
+ * thanks.
  */
 class Scripted implements ChatModel {
   readonly id = "scripted";
@@ -65,9 +68,12 @@ class Scripted implements ChatModel {
     const can = (n: string) => req.tools?.some((t) => t.name === n);
     const call = (name: string, input: Record<string, unknown>) => ({ type: "tool_call" as const, call: { id: `tu_${name}_${tools}`, name, input } });
     if (/searchless/.test(q)) yield { type: "text", text: "The sources do not say when the results come out." };
-    else if (/(lacking|playbook)/.test(q) && !tools && can("search_knowledge")) yield call("search_knowledge", { query: "results registry" });
+    else if (/(lacking|playbook|handed|searchcite|commalist)/.test(q) && !tools && can("search_knowledge")) yield call("search_knowledge", { query: "results registry" });
     else if (/playbook/.test(q) && tools === 1 && can("open_playbook")) yield call("open_playbook", { name: "results_request" });
-    else if (/(lacking|playbook)/.test(q)) yield { type: "text", text: "The sources do not say when the results come out. Ask the office." };
+    else if (/handed/.test(q) && tools === 1 && can("handoff_to_human")) yield call("handoff_to_human", { reason: "results" });
+    else if (/searchcite/.test(q)) yield { type: "text", text: "The registry office opens on Tuesday at 8 [1]." };
+    else if (/commalist/.test(q)) yield { type: "text", text: "The registry office opens on Tuesday at 8 [1, 2]." };
+    else if (/(lacking|playbook|handed)/.test(q)) yield { type: "text", text: "The sources do not say when the results come out. Ask the office." };
     else if (/thanks/.test(q)) yield { type: "text", text: "You are welcome!" };
     else if (/admits/.test(q)) yield { type: "text", text: "The registry page does not describe the steps [1]." };
     else yield { type: "text", text: "The registry office opens on Tuesday at 8 [1]." };
@@ -82,17 +88,20 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
   let worker: JobWorker;
   let tenantId: string;
   let adminKey: string;
-  const widgets: Record<"grounded" | "general", string> = { grounded: "", general: "" };
+  const widgets: Record<"grounded" | "general" | "extras", string> = { grounded: "", general: "", extras: "" };
+  /** The identity secret of the extras widget, to sign visitors in. */
+  let secret: string;
 
-  const req = (method: string, path: string, o: { token?: string; body?: unknown } = {}) =>
+  const req = (method: string, path: string, o: { token?: string; body?: unknown; raw?: Uint8Array; type?: string } = {}) =>
     app.request(path, {
       method,
       headers: {
         origin: ORIGIN,
         ...(o.token ? { authorization: `Bearer ${o.token}` } : {}),
         ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(o.raw ? { "content-type": o.type ?? "application/octet-stream" } : {}),
       },
-      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      body: o.raw ? o.raw : o.body !== undefined ? JSON.stringify(o.body) : undefined,
     });
   const json = async (res: Response | Promise<Response>, status?: number) => {
     const r = await res;
@@ -101,19 +110,24 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     return text ? JSON.parse(text) : null;
   };
   const admin = (method: string, path: string, body?: unknown, status?: number) => json(req(method, `/v1/admin${path}`, { token: adminKey, body }), status);
+  const anonymous = async (widget: string) =>
+    (await json(req("POST", "/v1/sessions", { body: { widgetId: widget, anonymousId: `unanswered-${Math.random().toString(36).slice(2)}-abcdefghijklmnop` } }), 201)).token as string;
+  const conversation = async (token: string) => (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
+  /** One question in a conversation, its answer awaited. */
+  const ask = async (token: string, conv: string, body: { content: string; attachmentIds?: string[] }) => {
+    const r = await json(req("POST", `/v1/conversations/${conv}/runs`, { token, body }), 202);
+    // Up to a minute: a loaded machine can be slow.
+    for (const end = Date.now() + 60_000; Date.now() < end; ) {
+      const run = await json(req("GET", `/v1/runs/${r.run.id}`, { token }));
+      if (run.status !== "queued" && run.status !== "running") break;
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+  };
   /** One conversation: each question in turn, each answer awaited. */
   const converse = async (widget: string, ...questions: string[]) => {
-    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId: widget, anonymousId: `unanswered-${Math.random().toString(36).slice(2)}-abcdefghijklmnop` } }), 201)).token;
-    const conv = (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
-    for (const content of questions) {
-      const r = await json(req("POST", `/v1/conversations/${conv}/runs`, { token, body: { content } }), 202);
-      // Up to a minute each: a loaded machine can be slow.
-      for (const end = Date.now() + 60_000; Date.now() < end; ) {
-        const run = await json(req("GET", `/v1/runs/${r.run.id}`, { token }));
-        if (run.status !== "queued" && run.status !== "running") break;
-        await new Promise((ok) => setTimeout(ok, 20));
-      }
-    }
+    const token = await anonymous(widget);
+    const conv = await conversation(token);
+    for (const content of questions) await ask(token, conv, { content });
     return conv;
   };
 
@@ -139,6 +153,11 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
       const a = await admin("POST", "/assistants", { name: kind, groundedOnly, ...own }, 201);
       widgets[kind] = (await admin("POST", "/widgets", { assistantId: a.id, name: kind, allowedOrigins: [ORIGIN] }, 201)).widget.id;
     }
+    // Answers only from its sources, with files, remembered facts and handoff to a person.
+    const extras = await admin("POST", "/assistants", { name: "extras", groundedOnly: true, memory: true, handoff: { enabled: true, message: "A person will write to you.", url: null, label: null }, ...own }, 201);
+    const w = await admin("POST", "/widgets", { assistantId: extras.id, name: "extras", allowedOrigins: [ORIGIN], features: { attachments: true } }, 201);
+    widgets.extras = w.widget.id;
+    secret = w.identitySecret;
   });
 
   afterAll(async () => {
@@ -208,4 +227,41 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     const ins = await admin("GET", "/insights?days=7", undefined, 200);
     expect(ins).toMatchObject({ unanswered: 1, resolution: { resolved: 8, noKnowledge: 1 } });
   }, 60_000);
+
+  it("does not count an answer that may come from a file or a remembered fact, counts one handed to a person, and reads loose numbers", async () => {
+    const w = widgets.extras;
+    // A file shared in the conversation.
+    const visitor = await anonymous(w);
+    const filed = await conversation(visitor);
+    const csv = Uint8Array.from(Buffer.from("request,status\nR-17,waiting\n"));
+    const file = await json(req("POST", `/v1/conversations/${filed}/attachments?name=requests.csv`, { token: visitor, raw: csv, type: "text/csv" }), 201);
+    await ask(visitor, filed, { content: "When do the registry results come out, lacking, filed?", attachmentIds: [file.id] });
+    // A signed-in visitor with a remembered fact.
+    const userToken = await new SignJWT({ name: "ana" }).setProtectedHeader({ alg: "HS256" }).setSubject("ana").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(secret));
+    const ana = (await json(req("POST", "/v1/sessions", { body: { widgetId: w, userToken } }), 201)).token as string;
+    const remembered = await conversation(ana);
+    const [cv] = await sql<{ subject_id: string }[]>`SELECT subject_id FROM conversations WHERE id = ${remembered}`;
+    await addMemory(sql, { tenantId, subjectId: cv!.subject_id, content: "Waits for the results of request R-17", conversationId: null });
+    await ask(ana, remembered, { content: "When do the registry results come out, lacking, remembered?" });
+    // Searched again, then handed to a person, citing nothing: counted, as the knowledge lacked it.
+    await converse(w, "When do the registry results come out, handed?");
+    // Searched again, then cited a passage; wrote its numbers loosely ("[1, 2]", only 1 a source): not counted.
+    await converse(w, "When does the registry office open, searchcite?");
+    const loose = await converse(w, "When does the registry office open, commalist?");
+
+    const runs = await sql<{ question: string; status: string; source_count: number; unanswered: boolean | null }[]>`
+      SELECT m.content AS question, r.status, r.source_count, r.unanswered
+      FROM runs r JOIN messages m ON m.id = r.user_message_id JOIN conversations cv ON cv.id = r.conversation_id
+      WHERE cv.widget_id = ${w} ORDER BY r.created_at`;
+    expect(runs.map((r) => [r.question, r.status, r.source_count > 0, r.unanswered])).toEqual([
+      ["When do the registry results come out, lacking, filed?", "completed", true, false],
+      ["When do the registry results come out, lacking, remembered?", "completed", true, false],
+      ["When do the registry results come out, handed?", "completed", true, true],
+      ["When does the registry office open, searchcite?", "completed", true, false],
+      ["When does the registry office open, commalist?", "completed", true, false],
+    ]);
+    const [answer] = await sql<{ content: string; citations: { index: number }[] }[]>`
+      SELECT content, citations FROM messages WHERE conversation_id = ${loose} AND role = 'assistant'`;
+    expect(answer).toMatchObject({ content: "The registry office opens on Tuesday at 8 [1].", citations: [{ index: 1 }] });
+  }, 300_000);
 });
