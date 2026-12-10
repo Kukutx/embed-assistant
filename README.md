@@ -160,7 +160,7 @@ Each widget also decides **who can use the assistant**: everyone (the default) o
 - **Page tools**: functions registered by the host page that run in the visitor's browser.
 - **Agentic search**: the model can search the knowledge base again with better queries before answering.
 - **Human handoff**: a "talk to a person" button and a model tool. The conversation waits in the console inbox for a person to take over; a webhook can send the transcript and a summary to your help desk, and the widget can show a link to your own support page.
-- **MCP servers**: connect remote MCP servers and pick which tools an assistant may use.
+- **MCP servers**: connect remote MCP servers and pick which tools an assistant may use. An assistant uses a tool only once an owner or admin, signed in to the console, approves it under *MCP servers → Tools* (**Approve** on each tool, or **Approve all … waiting**), and again whenever the server changes it; an admin API key can see the tools, not approve them.
 
 Full guide with verification code: [docs/tools.md](docs/tools.md). MCP: [docs/mcp.md](docs/mcp.md).
 

@@ -14,7 +14,7 @@ Each run is a short agent loop (at most 6 model steps). On every step the model 
 | `handoff_to_human` | Server (records the request, sends the webhook) | Assistant setting *handoff* |
 | `open_playbook` | Server (returns a playbook's steps) | Attaching playbooks to the assistant (`playbookIds`), see [Playbooks](#playbooks) |
 | `remember`, `forget` | Server (the signed-in user's memory) | Assistant setting *memory*, see [identity.md](identity.md#long-term-memory) |
-| Remote MCP tools (`<server>__<tool>`) | A remote MCP server | Attaching MCP servers to the assistant (`mcpServerIds`), see [mcp.md](mcp.md) |
+| Remote MCP tools (`<server>__<tool>`) | A remote MCP server | Attaching MCP servers to the assistant (`mcpServerIds`); each tool only once an owner or admin, signed in to the console, approved it as the server lists it (*MCP servers → Tools*), see [mcp.md](mcp.md#approving-tools) |
 
 Tool arguments are validated against the tool's JSON Schema before anything runs; invalid calls go back to the model as errors. Tool calls appear in the event stream (`tool.started`, `tool.completed`) so any UI can show progress. Tool calling works with Claude and with any OpenAI-compatible model that supports function calling. The offline extractive mode never calls tools.
 

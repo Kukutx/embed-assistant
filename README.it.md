@@ -160,7 +160,7 @@ Ogni widget stabilisce anche **chi può usare l'assistente**: tutti (impostazion
 - **Strumenti della pagina**: funzioni registrate dalla pagina che ospita il widget ed eseguite nel browser del visitatore.
 - **Ricerca in più passaggi**: prima di rispondere, il modello può cercare di nuovo nella base di conoscenza con query migliori.
 - **Inoltro a un operatore**: un pulsante «Parla con un operatore» e uno strumento a disposizione del modello. La conversazione attende nella console, in **Richieste all'operatore**, che una persona la prenda in carico; un webhook può inviare la trascrizione e un riepilogo al tuo helpdesk, e il widget può mostrare un link alla tua pagina di assistenza.
-- **Server MCP**: collega server MCP remoti e scegli quali strumenti può usare ciascun assistente.
+- **Server MCP**: collega server MCP remoti e scegli quali strumenti può usare ciascun assistente. Un assistente usa uno strumento solo dopo che un proprietario o un amministratore, con il suo accesso alla console, lo ha approvato in *Server MCP → Strumenti* (**Approva** su ogni strumento, oppure **Approva tutti i … in attesa**), e di nuovo ogni volta che il server lo modifica; una chiave di amministrazione vede gli strumenti ma non può approvarli.
 
 Guida completa, con il codice di verifica: [docs/tools.md](docs/tools.md). MCP: [docs/mcp.md](docs/mcp.md).
 
