@@ -304,7 +304,7 @@ A sync that could not read all of a source deletes nothing either, except the pa
 - **A page could not be read, so the pages linked only from it were not reached** (a website source): a page answered an error or did not answer, or a page read before now asks for a sign-in (often a firewall), so the pages below it are kept (a page asking for a sign-in is deleted itself). Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.
 - **The start page could not be read** (a website source; its address is shown below the line): nothing is deleted. Check the address with **Edit**; if the site moved the page, enter its new address.
 
-A website source also reads the site's `robots.txt` first, the file where a site says what may be read. While that file answers an error, the site's rules are unknown, so the sync reads no page, fails and changes nothing; it tries again on its own.
+A website source also reads the site's `robots.txt` first, the file where a site says what may be read. While that file answers an error, the site's rules are unknown, so the sync reads no page, fails and changes nothing; it tries again on its own. When the site does not answer at all, the sync fails the same way and its error says **the site does not answer at …**, with the cause: check the address.
 
 An API source that lists more items than **Max items** says so the same way: **The last sync stopped at the item limit (200) with more items listed**. Raise **Max items**.
 

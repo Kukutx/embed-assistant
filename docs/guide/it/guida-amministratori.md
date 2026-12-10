@@ -304,7 +304,7 @@ Anche un aggiornamento che non è riuscito a leggere tutta la fonte non elimina 
 - **Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte** (una fonte sito web): una pagina ha risposto con un errore o non ha risposto, oppure una pagina letta in passato ora chiede l'accesso (spesso un firewall), quindi le pagine sotto di lei restano (la pagina che chiede l'accesso viene eliminata). Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.
 - **Non è stato possibile leggere la pagina di partenza** (una fonte sito web; il suo indirizzo è sotto la riga): non viene eliminato nulla. Controlla l'indirizzo con **Modifica**; se il sito ha spostato la pagina, inserisci il nuovo indirizzo.
 
-Una fonte sito web legge prima il file `robots.txt` del sito, dove il sito dice cosa si può leggere. Finché quel file risponde con un errore, le regole del sito non sono note: l'aggiornamento non legge nessuna pagina, non riesce e non cambia nulla; riprova da solo.
+Una fonte sito web legge prima il file `robots.txt` del sito, dove il sito dice cosa si può leggere. Finché quel file risponde con un errore, le regole del sito non sono note: l'aggiornamento non legge nessuna pagina, non riesce e non cambia nulla; riprova da solo. Quando il sito non risponde affatto, l'aggiornamento non riesce allo stesso modo e il suo errore dice **the site does not answer at …**, con la causa: controlla l'indirizzo.
 
 Una fonte API che elenca più elementi del **Numero massimo di elementi** lo dice allo stesso modo: **L'ultimo aggiornamento si è fermato al numero massimo di elementi (200) e l'API ne elenca altri**. Aumenta il **Numero massimo di elementi**.
 

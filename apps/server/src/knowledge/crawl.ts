@@ -4,6 +4,7 @@
  * (https://x.example/help/ crawls /help/...), honours robots.txt for `*` and
  * our own agent, and skips assets that cannot hold an answer.
  */
+import { outboundProblem } from "../lib/outbound.js";
 import { blockedBy, DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
 export const CRAWLER_AGENT = "m-ai-a";
@@ -106,13 +107,30 @@ export function inScope(url: string, scope: { origin: string; prefix: string }):
   return u.origin === scope.origin && u.pathname.startsWith(scope.prefix) && !ASSET.test(u.pathname);
 }
 
-/** robots.txt could not be read (a server error, 429, a timeout, no connection): the site's rules are unknown. */
+/** robots.txt answered a server error or 429: the site's rules are unknown. */
 export class RobotsUnreachable extends Error {}
+
+/** The site did not answer at all (no connection, no answer in time, a certificate not verified): nothing may be read. */
+export class SiteUnreachable extends Error {}
+
+/** Why a request got no answer, in a few words: never a server's own text (lib/outbound.ts). */
+function noAnswer(err: unknown, allowPrivate: boolean): string {
+  const p = outboundProblem(err, allowPrivate, "INGEST_ALLOW_PRIVATE_NETWORKS");
+  if (p.code === "timeout") return "no answer in time";
+  if (p.code === "tls") return "its TLS certificate could not be verified";
+  // The network error's code (ECONNREFUSED, ENOTFOUND…), which fetch keeps in a cause.
+  for (let e = err, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && /^E[A-Z_]+$/.test(code)) return code;
+  }
+  return "no connection";
+}
 
 /**
  * The site's robots.txt rules. One the site does not have (a 4xx) sets none (RFC 9309, "unavailable"), as one the
- * guard refuses (the start page is refused the same, with the guard's words). One that cannot be read throws
- * RobotsUnreachable (RFC 9309, "unreachable": nothing may be crawled).
+ * guard refuses (the start page is refused the same, with the guard's words). One that answers a server error or
+ * 429 throws RobotsUnreachable (RFC 9309, "unreachable": nothing may be crawled); a site that does not answer at all
+ * throws SiteUnreachable, with its cause.
  */
 export async function fetchRobots(origin: string, opts: { allowPrivate: boolean }): Promise<Robots> {
   let res: Awaited<ReturnType<typeof safeFetch>>;
@@ -120,7 +138,8 @@ export async function fetchRobots(origin: string, opts: { allowPrivate: boolean 
     res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
   } catch (err) {
     if (blockedBy(err)) return { allow: [], disallow: [], sitemaps: [] };
-    throw new RobotsUnreachable(`robots.txt could not be read (${(err as Error).message})`);
+    // Nothing answered: the address or the site is the problem, not its robots.txt.
+    throw new SiteUnreachable(`the site does not answer at ${origin} (${noAnswer(err, opts.allowPrivate)}), so no page was read and nothing changed`);
   }
   // 429 asks to come back later, as a server error does.
   if (res.status >= 500 || res.status === 429) throw new RobotsUnreachable(`robots.txt answered HTTP ${res.status}`);
