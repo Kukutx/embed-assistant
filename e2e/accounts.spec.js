@@ -5,13 +5,16 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, test, title, withTestDatabase } from "./helpers.js";
+import { allowConsoleError, clearSignInLimits, expect, expectAccessible, openPage, seed, signIn, test, title, withTestDatabase } from "./helpers.js";
 
 const PW = "a quiet bookshelf in the corner";
 const NEW_PW = "seven green bottles on the wall";
 const server = join(import.meta.dirname, "..", "apps", "server");
 const otp = await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("otpauth")).href);
 const { Secret, TOTP } = otp.TOTP ? otp : otp.default;
+
+// All sign-ins come from one address: each test starts with its per-address limits unused (helpers.js).
+test.beforeEach(() => clearSignInLimits());
 /** The code an authenticator app shows for this key now (or `steps` periods later). */
 const codeOf = (key, steps = 0) => new TOTP({ algorithm: "SHA1", digits: 6, period: 30, secret: Secret.fromBase32(key.replace(/\s/g, "")) }).generate({ timestamp: Date.now() + steps * 30_000 });
 const unique = (who) => `${who}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;

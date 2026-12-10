@@ -90,8 +90,10 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "Answers `next: done` with a session (as POST /auth/session), `second-factor` (send the code or passkey with `pending`) or `setup` " +
         "(owners and admins set up a second factor first). Every failure is the same `401` (`reason: sign_in_failed`): unknown e-mail, wrong " +
-        "password, disabled account, attempts held off. `409 tenant_required`: the password is right for accounts in several organizations, " +
-        "send `tenant`. `429`: too many attempts from this address. `503 busy`: the server is at capacity, retry after Retry-After.",
+        "password (also of a disabled account), organization suspended or without passwords, attempts held off. `403 account_disabled`: the " +
+        "password is right, but only for disabled accounts (before the second factor). `409 tenant_required`: the password is right for " +
+        "accounts in several organizations, send `tenant`. `429`: too many attempts from this address. `503 busy`: the server is at capacity, " +
+        "retry after Retry-After.",
       auth: "none", body: PasswordSignIn, response: { status: 200, schema: SignInStep },
     },
     async (c, { body }) => c.json(await accounts.signIn(body, requestMeta(c))));
