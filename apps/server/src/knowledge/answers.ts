@@ -201,7 +201,10 @@ export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: stri
  * pushed it). In an `answers` source each document is an answer's, and deleting it deletes the answer:
  * the delete holds the source's answers lock shared, as deleteAnswer does, so it waits for a write of
  * many (writeAnswers). That write locks the answers it reads, then writes their documents: a delete
- * that locked a document first and then waited for its answer would deadlock with it.
+ * that locked a document first and then waited for its answer would deadlock with it. It also takes
+ * the answer's own lock, as deleteAnswer does, before it deletes anything: deleteAnswer deletes the
+ * answer row and then its document, this the document and then (by cascade) the answer row, so two
+ * deletes of one answer at once would otherwise each hold the row the other needs.
  */
 export async function deleteSourceDocument(
   deps: Pick<IngestDeps, "sql">,
@@ -215,6 +218,11 @@ export async function deleteSourceDocument(
   if (source.type !== "answers") return del(deps.sql);
   return deps.sql.begin(async (tx) => {
     await lockSourceAnswers(tx, source.id, "shared");
+    const [answer] = await tx<{ id: string }[]>`
+      SELECT a.id FROM verified_answers a JOIN documents d ON d.id = a.document_id
+      WHERE d.tenant_id = ${source.tenant_id} AND d.source_id = ${source.id}
+        AND ${"id" in doc ? tx`d.id = ${doc.id}` : tx`d.external_id = ${doc.externalId}`}`;
+    if (answer) await lockAnswer(tx, answer.id);
     return del(tx);
   });
 }

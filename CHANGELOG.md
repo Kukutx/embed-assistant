@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Fixes
+
+- **Two deletes of one verified answer at the same moment no longer fail with a database error.** Deleting a verified answer from its list while the same answer was deleted from the source's documents list (or through the API by its document) could stop one of the two with a database error (a deadlock), and that person saw the delete fail. The delete from the documents list now waits for the other, then finds the answer already gone.
+
 ## 1.0.45
 
 ### Before you upgrade
