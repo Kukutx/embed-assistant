@@ -35,9 +35,18 @@ export const pausedExtras = (w) => {
   };
 };
 
+/** A language named inside a sentence, in the console's language ("in italiano", "使用英语"); tabs keep each language's own name. */
+const inSentence = (code) => {
+  try {
+    return new Intl.DisplayNames([LANG], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
 /** The languages whose visitors alone see a notice or links (see pausedExtras), one sentence each. */
 export const onlyIn = (s) => {
-  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(languageName));
+  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
   return [
     s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", list(s.noticeIn)) : "",
     s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", list(s.linksIn)) : "",

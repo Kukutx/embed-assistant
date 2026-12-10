@@ -242,7 +242,7 @@ test("after Pause or Resume the keyboard stays on the widget's toggle, in the li
   }
 });
 
-test("the pause dialog promises what every visitor reads, names the languages that alone see a notice, and pauses before leading to the notice", async ({ page, request, baseURL }) => {
+test("the pause dialog promises what every visitor reads, names the languages that alone see a notice, and pauses before leading to the notice", async ({ page, request, baseURL, browser }) => {
   const own = await ownWidgets(request, baseURL);
   // Named for this run: widgets an earlier run could not remove do not get in the way.
   const stamp = Date.now() % 100000;
@@ -275,7 +275,7 @@ test("the pause dialog promises what every visitor reads, names the languages th
     await widgetRow(page, italian).getByRole("button", { name: "Pause" }).click();
     dialog = page.getByRole("dialog", { name: `Pause ${italian}` });
     await expect(noticeChoice(dialog)).toContainText(
-      "The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help. Only visitors who use the chat in Italiano see a notice.",
+      "The chat says it is paused and to try again later: the main texts have no notice or links telling visitors where else to get help. Only visitors who use the chat in Italian see a notice.",
     );
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
     await expectAccessible(page, { include: "dialog" });
@@ -297,7 +297,7 @@ test("the pause dialog promises what every visitor reads, names the languages th
     expect((await own.paused(italianId))?.mode).toBe("notice");
     await italianForm.getByRole("button", { name: "Close" }).click();
     await expect(widgetRow(page, italian).locator(".badge.warn + .muted")).toHaveText(
-      /^since .+\. Visitors see that the chat is paused: the main texts have no notice or links\. Only visitors who use the chat in Italiano see a notice\.$/,
+      /^since .+\. Visitors see that the chat is paused: the main texts have no notice or links\. Only visitors who use the chat in Italian see a notice\.$/,
     );
 
     // Neither, from the form's own Pause: the same, in that form.
@@ -326,6 +326,22 @@ test("the pause dialog promises what every visitor reads, names the languages th
     await expect(form.locator('input[name="theme.notice"]')).toBeFocused();
     await expect(box).toContainText("Visitors see only that the chat is paused: the widget has no notice or links.");
     expect((await own.paused(bareId))?.mode).toBe("notice");
+
+    // In Italian and Chinese the language is named in the console's language, as a word of the sentence.
+    for (const [lang, line] of [
+      ["it", "I visitatori vedono che la chat è sospesa: i testi principali non hanno un avviso né link. Solo chi usa la chat in italiano vede un avviso."],
+      ["zh", "只有使用意大利语聊天的访客会看到公告。"],
+    ]) {
+      const context = await browser.newContext();
+      try {
+        const other = await context.newPage();
+        await signIn(other, { lang });
+        await openPage(other, "widgets");
+        await expect(widgetRow(other, italian).locator(".badge.warn + .muted")).toContainText(line);
+      } finally {
+        await context.close();
+      }
+    }
   } finally {
     await own.remove();
   }
