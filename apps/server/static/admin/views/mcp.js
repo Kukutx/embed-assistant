@@ -269,6 +269,9 @@ const toolValue = (def, key) => {
 async function mcpTools(x) {
   let shown = await api("GET", `/mcp-servers/${x.id}/tools`);
   const body = h("div", { class: "readiness" });
+  // What visitors read of a tool, in the chat and when asked to confirm a call: its title, else the name the server
+  // makes of its own label and the tool's name (mcp/servers.ts mcpRunTools).
+  const visitorTitle = (t, def) => def?.title ?? `${x.title}: ${t.name.replace(/[_-]+/g, " ")}`;
   // As many requests as the server's limit per approval needs (maxPerApproval), one after the other.
   const approve = async (items, done) => {
     const size = shown.maxPerApproval || items.length;
@@ -295,7 +298,9 @@ async function mcpTools(x) {
   const item = (t, can) => {
     const [cls, label, meaning] = TOOL_STATE()[t.state];
     const def = t.state === "new" ? t.current : t.approved;
-    const hints = (t.current ?? t.approved)?.annotations ?? {};
+    // As offered now (what an approval approves), or as approved once the server no longer offers it.
+    const shownDef = t.current ?? t.approved;
+    const hints = shownDef?.annotations ?? {};
     // A changed tool starts ticked: what ran without asking may now do more.
     const ask = h("input", { type: "checkbox", checked: t.state === "changed" || (t.approved?.confirm ?? true) });
     const a = t.approved;
@@ -321,8 +326,15 @@ async function mcpTools(x) {
       h(
         "div",
         { class: "rd-body" },
-        h("strong", {}, h("code", { text: t.name })),
-        t.allowed ? null : h("span", { class: "muted small rd-who", text: `· ${tx("hidden (not in Allowed tools)")}` }),
+        // The title is the heading, said to be what visitors read; the tool's name under it.
+        h("strong", { class: "tool-title", dir: "auto", text: visitorTitle(t, shownDef) || "—" }),
+        h(
+          "div",
+          { class: "small muted" },
+          h("code", { text: t.name }),
+          ` · ${(shownDef?.title ?? null) === null ? tx("No title from the server: visitors read this one when asked to confirm") : tx("Title visitors read when asked to confirm")}`,
+          t.allowed ? null : ` · ${tx("hidden (not in Allowed tools)")}`,
+        ),
         h("p", { class: "small", text: meaning }),
         (t.current?.warnings ?? []).map((w) => h("p", { class: "small rd-outdated", text: TOOL_WARNINGS()[w] ?? w })),
         t.state === "changed"

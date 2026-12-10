@@ -123,6 +123,34 @@ test("a person approves each tool as shown, and a changed tool is off, with both
   }
 });
 
+/** Three tools, one without a title; `openText`: the third one's description. */
+const threeTools = (openText = "Opens a case.") =>
+  cachedTools([
+    { name: "find_case", title: "Find a case", description: "Finds a case by its number.", inputSchema: schema },
+    { name: "close_case", description: "Closes a case.", inputSchema: schema },
+    { name: "open_case", title: "Open a case", description: openText, inputSchema: schema },
+  ]);
+
+test("each tool shows the title visitors read when asked to confirm, with its name under it", async ({ page, request }) => {
+  const desk = await helpDesk(request, threeTools());
+  try {
+    await signInAs(page, "admin");
+    await openPage(page, "mcp");
+    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+    const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
+    const item = (name) => dialog.locator(`li[data-tool="${name}"]`);
+    // The title is the heading, said to be what visitors read; the tool's name stays under it.
+    await expect(item("find_case").locator(".tool-title")).toHaveText("Find a case");
+    await expect(item("find_case")).toContainText("find_case · Title visitors read when asked to confirm");
+    // Without a title, visitors read the server's label with the tool's name (mcp/servers.ts).
+    await expect(item("close_case").locator(".tool-title")).toHaveText("Help desk: close case");
+    await expect(item("close_case")).toContainText("close_case · No title from the server: visitors read this one when asked to confirm");
+    await expectAccessible(page, { include: "dialog" });
+  } finally {
+    await desk.remove();
+  }
+});
+
 test("the tools a refresh marks say why, and a tick box shows the keyboard focus", async ({ page, request }) => {
   const tag = (s) => [...s].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
   const desk = await helpDesk(
