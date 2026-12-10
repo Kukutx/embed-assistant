@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -334,6 +334,16 @@ describe("prompt", () => {
     expect(c[1]!.title).toBe("B › Setup");
     // A link whose text is a number is not a citation (the widget shows it as a link).
     expect(extractCitations("See [1](https://example.com/a) and [2].", sources).map((x) => x.index)).toEqual([2]);
+  });
+  it("shows a passage's links as their text in the citation's snippet", () => {
+    const content =
+      'Per fare domanda usa [il modulo online](https://comune.example/servizi/sad?id=4&a[7]=1) oppure [prenota un appuntamento](/prenota "Prenota").\n' +
+      `![Logo del Comune](/logo.png) ${"Testo del servizio. ".repeat(20)}`;
+    const c = toCitation({ index: 1, documentId: "d1", title: "Assistenza domiciliare", url: "https://comune.example/sad", heading: null, content });
+    expect(c.snippet.startsWith("Per fare domanda usa il modulo online oppure prenota un appuntamento. Logo del Comune Testo del servizio.")).toBe(true);
+    // No address in the text, and none counts towards its length.
+    expect(c.snippet).not.toMatch(/https?:|\]\(|\/prenota|logo\.png/);
+    expect(c.snippet).toHaveLength(241);
   });
   it("takes the citation markers out of an earlier answer, not its links", () => {
     expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");

@@ -316,8 +316,9 @@ export function citationTitle(s: Pick<SourcePassage, "title" | "heading">): stri
 }
 
 export function toCitation(s: SourcePassage): Citation {
-  // A verified answer's passage starts with its question, which is already the citation's title.
-  const snippet = (s.verified ? answerPart(s) : s.content).replace(/\s+/g, " ").trim();
+  // A verified answer's passage starts with its question, which is already the citation's title. The snippet is plain
+  // text (a tooltip, a preview): a link in the passage shows as its text, without its address.
+  const snippet = (s.verified ? answerPart(s) : s.content).replace(PASSAGE_LINK, "$1").replace(/\s+/g, " ").trim();
   return {
     index: s.index,
     documentId: s.documentId,
@@ -345,6 +346,8 @@ const SKIP = `${CODE}|${DEFINITION}|\\]${TARGET}|${ADDRESS}`;
  */
 const KEEP = `\\[\\[\\d{1,2}\\]\\]${TARGET}|\\[(?!\\d{1,2}\\])[^\\[\\]\\n]+\\]\\[\\d{1,2}\\]`;
 const SKIPPED = new RegExp(SKIP, "gmu");
+/** A Markdown link or image in a passage ("[the form](https://…)"), its text (with one level of brackets) in group 1. */
+const PASSAGE_LINK = new RegExp(`!?\\[((?:[^\\[\\]\\n]|\\[[^\\[\\]\\n]*\\])*)\\]${TARGET}`, "gu");
 const MARK = /\[\d{1,2}\](?!\()/u.source;
 /** Between markers in a row ("[1], [2]", "[1]、[2]"): spaces and a list comma, never a word. One way to read each run of spaces. */
 const JOIN = /[ \t]*(?:[,;、，；][ \t]*)?/u.source;
