@@ -2584,6 +2584,19 @@ describe("a request for a person, across pages and reloads", () => {
     }
   });
 
+  it("after a long wait while the widget is paused: no line saying the assistant can still help (1.0.46)", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      await s.chat.human.request();
+      s.view.pausedOnScreen.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("after a long wait, a line says the assistant can still help; once per request", async () => {
     vi.useFakeTimers();
     try {

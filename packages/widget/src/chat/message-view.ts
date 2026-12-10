@@ -68,12 +68,15 @@ export class MessageView {
     }
   }
 
-  /** A message added at the end; drawn while the conversation is on screen. */
+  /** A message added at the end; drawn while the conversation is on screen (paused: above what stands in the input's place). */
   add(vm: ViewMessage) {
-    if (this.d.nav.view !== "chat") return;
+    const under = this.d.nav.view === "paused" ? this.body.querySelector(":scope > .ga-paused-under") : null;
+    if (this.d.nav.view !== "chat" && !under) return;
     this.body.querySelector(".ga-welcome")?.remove();
-    this.body.appendChild(this.messageEl(vm));
-    this.scrollToEnd();
+    const el = this.body.insertBefore(this.messageEl(vm), under);
+    // Paused: from the message on, as the paused view shows what replaces the input (the browser stops at the end).
+    if (under) this.body.scrollTop = el.getBoundingClientRect().top - this.body.getBoundingClientRect().top + this.body.scrollTop - 12;
+    else this.scrollToEnd();
   }
 
   remove(vm: ViewMessage) {

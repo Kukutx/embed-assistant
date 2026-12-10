@@ -313,9 +313,12 @@ class App {
       },
       signIn: () => this.showSignIn(),
       paused: (keep) => this.pausedByServer(keep),
-      // Unreadable now: as the settings last said.
+      // Unreadable now: as the settings last said. The view follows what they say.
       readPaused: () =>
-        Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => !!this.raw?.paused),
+        Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => {
+          this.syncPaused();
+          return !!this.raw?.paused;
+        }),
       pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {
         if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
@@ -1090,18 +1093,26 @@ class App {
   }
 
   /**
-   * Paused for this visitor: the settings say so (or the server refused a question), unless the conversation is one
-   * a person handles or was asked for (that goes on).
+   * Paused for this visitor: the settings say so (or the server refused a question), unless a person handles the
+   * conversation (that goes on). A request for a person still in the queue (also after a person handed the conversation
+   * back) is followed meanwhile: nothing can be asked of the assistant, and a person taking it over brings the chat back.
    */
   private pausedNow(): boolean {
-    const { chat } = this;
-    if (!this.raw?.paused || chat.human.mode === "human") return false;
-    return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
+    return !!this.raw?.paused && this.chat.human.mode !== "human";
+  }
+
+  /** After the settings were read again: the paused view while nothing can be asked of the assistant, else the chat. */
+  private syncPaused() {
+    if (!this.built) return;
+    if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
+    // Said by what made the settings be read (the notice of a hand-back): nothing announced on top.
+    else if (this.nav.view === "chat" && this.pausedNow()) this.showPaused(true);
   }
 
   /**
-   * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
-   * person; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view draws it).
+   * The server refused something because the widget is paused: the paused screen, or a banner while a person handles
+   * the conversation; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view
+   * draws it).
    */
   private pausedByServer(keep?: boolean) {
     // The server says so before the settings do (they are cached for a minute): kept until they are read again, or
@@ -1112,16 +1123,17 @@ class App {
     if (keep) {
       if (this.opened) this.announce(this.env.t.paused);
     }
-    // Waiting for a person: the conversation stays, with the reason above the input.
     else if (this.pausedNow()) this.showPaused();
+    // A person handles the conversation: it stays, with the reason above the input.
     else this.showBanner(this.env.t.paused);
   }
 
   /**
-   * Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. A conversation
-   * stays readable: the paused text, notice and links take the input's place, under it.
+   * Instead of the chat while the widget is paused; `quiet`: something else already tells (the opening of the panel, a
+   * hand-back's notice). A conversation stays readable: the paused text, notice and links take the input's place,
+   * under it.
    */
-  private showPaused(atOpen = false) {
+  private showPaused(quiet = false) {
     if (!this.built) return;
     const was = this.nav.view;
     const active = this.ctx.root.activeElement;
@@ -1142,7 +1154,7 @@ class App {
     const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
     if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
       b.querySelector<HTMLElement>("#ga-paused-text")?.focus({ preventScroll: true });
-    if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
+    if (!quiet && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }
 
   private showHome() {

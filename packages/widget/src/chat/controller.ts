@@ -46,11 +46,11 @@ export interface ChatView {
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
   /**
-   * The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person;
-   * `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
+   * The widget is paused (the server refused the question): the paused view, or a banner while a person handles the
+   * conversation; `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
    */
   paused(keep?: boolean): void;
-  /** Whether the widget is paused, by its settings read again from the server now (else as last known). */
+  /** Whether the widget is paused, by its settings read again from the server now (else as last known); the view follows them. */
   readPaused(): Promise<boolean>;
   /** The paused view is on screen: nothing can be asked. */
   pausedOnScreen(): boolean;

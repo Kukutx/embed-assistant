@@ -163,7 +163,8 @@ export class Human {
             ? t.handoffClosed
             : ended === "released"
               ? // Handed back: the assistant answers again, unless the widget was paused meanwhile (which its settings,
-                // read when the chat opened, may not say yet); a person can still reply either way.
+                // read when the chat opened, may not say yet: then the paused view takes the input's place); a person
+                // can still reply either way.
                 this.d.view.readPaused().then((paused) => (paused ? this.d.env.t.handoffReleasedPaused : this.d.env.t.handoffReleased))
               : t.backToAssistant,
         key,
@@ -258,9 +259,9 @@ export class Human {
     }
   }
 
-  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here. */
+  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here (not while paused). */
   private waitedLong() {
-    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown) return;
+    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown || this.d.view.pausedOnScreen()) return;
     this.longShown = true;
     // Shown already for this request, e.g. in another tab.
     if (this.note()?.w) return;

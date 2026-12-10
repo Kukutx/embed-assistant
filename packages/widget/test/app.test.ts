@@ -1645,9 +1645,24 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     // Read again past the browser's copy, which may predate the pause.
     expect(settings.reads).toEqual([undefined, "no-cache"]);
     await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.handoffReleasedPaused);
-    // The request stays in the queue: the conversation goes on, not the paused screen.
-    expect(w.$("#ga-paused-text")).toBeNull();
+    // The request stays in the queue, but nothing can be asked of the assistant: the paused text, notice and links take
+    // the input's place, under the conversation and the hand-back's notice (1.0.46); the notice alone is announced.
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    const under = w.$(".ga-body")!.lastElementChild!;
+    expect(under.className).toBe("ga-paused-under");
+    expect(under.previousElementSibling!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(w.$$(".ga-system").filter((n) => n.textContent === IT.handoffReleasedPaused)).toHaveLength(1);
+    await tick();
+    expect(w.$(".ga-sr[aria-live=polite]")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
+    // Taken over again: the conversation with the person, and the input, come back.
+    follows[0]!.push(
+      frame(11, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Luca" } }),
+    );
+    await until(() => !w.$("#ga-paused-text"));
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.agentJoined.replace("{name}", "Luca")));
   });
 
   it("handed back while the settings read again never answer: the notice after a few seconds, in order, and questions still go (1.0.46)", async () => {
@@ -2871,7 +2886,7 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     expect(w.$(".ga-footer")!.hidden).toBe(true);
   });
 
-  it("waiting for a person: a refused question is a banner, the conversation stays", async () => {
+  it("waiting for a person: the conversation stays readable, the paused text in the input's place; nothing to send (1.0.46)", async () => {
     vi.stubGlobal("localStorage", memoryStorage({ "m-ai-a:wgt_1:conversation": "conv_1", "m-ai-a:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
     const mine = { id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD };
     const w = mount(undefined, {}, (path, method) => {
@@ -2883,16 +2898,18 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
       return undefined;
     });
     w.handle.open();
-    await until(() => w.$(".ga-msg-user"));
-    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
-    input.value = "Ci siete?";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    w.$<HTMLButtonElement>(".ga-send")!.click();
-    await until(() => w.$(".ga-banner"));
-    expect(w.$(".ga-banner-text")!.textContent).toBe(IT.paused);
-    expect(w.$("#ga-paused-text")).toBeNull();
+    await until(() => w.$(".ga-msg-user") && w.$("#ga-paused-text"));
+    // Nothing a visitor writes could reach anyone (the assistant is paused, nobody has taken the request yet): no input
+    // box, a person's reply still shows (the conversation is followed).
     expect(w.$$(".ga-msg-user").map((m) => m.textContent)).toEqual([expect.stringContaining("Orari?")]);
-    expect(input.value).toBe("Ci siete?");
+    expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
+    expect(w.$(".ga-footer")!.hidden).toBe(true);
+    expect(w.$(".ga-banner")).toBeNull();
+    expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
+    expect(w.sent.some((r) => r.path === "/v1/conversations/conv_1/events")).toBe(true);
+    w.handle.ask("Ci siete?");
+    await tick(100);
+    expect(w.sent.some((r) => r.method === "POST" && (r.path.endsWith("/runs") || r.path.endsWith("/messages")))).toBe(false);
   });
 
   it("paused with a failed answer last: no Retry and no other links under it, only the paused view's (1.0.46)", async () => {
