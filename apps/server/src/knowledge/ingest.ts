@@ -10,7 +10,7 @@ import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import type { EmbeddingModel } from "../models/types.js";
-import { chunkText } from "./chunk.js";
+import { CHUNKER_VERSION, chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, RobotsUnreachable, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
@@ -57,26 +57,50 @@ const indexedDims = new Set<number>();
 export type WriteFence = (tx: import("postgres").TransactionSql<{}>) => Promise<void>;
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
-/** What a document's content hash covers (dates are not part of it). */
-export const documentHash = (doc: Pick<DocumentPayload, "title" | "url" | "content">) => sha256Hex(`${doc.title}\n${doc.url ?? ""}\n${doc.content}`);
+/** What a document's content hash covers (dates are not part of it), and the chunker: a new one chunks every document again. */
+export const documentHash = (doc: Pick<DocumentPayload, "title" | "url" | "content">) =>
+  sha256Hex(`${CHUNKER_VERSION}\n${doc.title}\n${doc.url ?? ""}\n${doc.content}`);
 
 /** A document's chunks and their vectors, computed before a transaction that writes many: embedding calls take time. */
 export interface PreparedDocument {
   hash: string;
   model: string | null;
   chunks: ReturnType<typeof chunkText>;
-  vectors: number[][] | null;
+  /** By chunk; a chunk without one is embedded by the backfill. */
+  vectors: (number[] | undefined)[] | null;
 }
 
-async function embedChunks(deps: Pick<IngestDeps, "embeddings" | "log">, doc: Pick<DocumentPayload, "externalId" | "title">, chunks: ReturnType<typeof chunkText>): Promise<number[][] | null> {
+/**
+ * The chunks' vectors. `known` holds vectors already made by the current model, by the text they were made from:
+ * those chunks are not embedded again.
+ */
+async function embedChunks(
+  deps: Pick<IngestDeps, "embeddings" | "log">,
+  doc: Pick<DocumentPayload, "externalId" | "title">,
+  chunks: ReturnType<typeof chunkText>,
+  known: Map<string, number[]> = new Map(),
+): Promise<(number[] | undefined)[] | null> {
   if (!deps.embeddings || !chunks.length) return null;
+  const texts = chunks.map((c) => `${c.heading ?? doc.title}\n${c.content}`);
+  const missing = texts.filter((t) => !known.has(t));
+  const vectors = new Map(known);
   try {
-    return await deps.embeddings.embed(chunks.map((c) => `${c.heading ?? doc.title}\n${c.content}`));
+    const made = missing.length ? await deps.embeddings.embed(missing) : [];
+    missing.forEach((t, i) => made[i] && vectors.set(t, made[i]));
   } catch (err) {
     // Keyword search still works; log and continue rather than failing the document.
-    deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
-    return null;
+    deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without new vectors");
   }
+  return texts.map((t) => vectors.get(t));
+}
+
+/** The vectors of a document's chunks made by `model`, by the text they were made from (see embedChunks). */
+async function storedVectors(sql: Tx, documentId: string, model: string): Promise<Map<string, number[]>> {
+  const rows = await sql<{ text: string; embedding: string }[]>`
+    SELECT coalesce(c.heading, d.title) || E'\n' || c.content AS text, c.embedding::text AS embedding
+    FROM chunks c JOIN documents d ON d.id = c.document_id
+    WHERE c.document_id = ${documentId} AND c.embedding_model = ${model} AND c.embedding IS NOT NULL`;
+  return new Map(rows.map((r) => [r.text, JSON.parse(r.embedding) as number[]]));
 }
 
 /** Chunks and vectors for upsertDocument, outside any transaction. */
@@ -140,11 +164,13 @@ export async function upsertDocument(
 
   const ready = prepared && prepared.hash === hash && prepared.model === model ? prepared : null;
   const chunks = ready?.chunks ?? chunkText(doc.content, doc.title);
-  const vectors = ready ? ready.vectors : await embedChunks(deps, doc, chunks);
+  // Chunks whose text is the same as before (a new chunker, or a change in one section) keep their vectors.
+  const kept = !ready && model && existing[0] ? await storedVectors(sql, existing[0].id, model) : undefined;
+  const vectors = ready ? ready.vectors : await embedChunks(deps, doc, chunks, kept);
   // The vector index is built in the background, on a connection of its own. A caller's transaction
   // already holds one pool connection, so with `within` the caller starts it after commit (vectorDim):
   // taking a second connection here could exhaust the pool.
-  const vectorDim = vectors?.[0]?.length ?? null;
+  const vectorDim = vectors?.find(Boolean)?.length ?? null;
   if (!within) await ensureVectorIndex(deps.sql, vectorDim, { log: deps.log });
 
   return inTx(async (tx) => {
@@ -1245,7 +1271,7 @@ function isPrivateRefusal(err: unknown): boolean {
 }
 
 /**
- * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
+ * Version of the page reader (HTML to text; chunking has CHUNKER_VERSION). Bump it when a change alters what a page
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
 export const PAGE_READER_VERSION = 4;
@@ -1383,9 +1409,9 @@ async function saveRefusal(tx: Tx, sourceId: string, refused: ApiSyncState["refu
     WHERE id = ${sourceId}`;
 }
 
-/** Validators stay valid while the url, settings, item limit, headers and readers are the same. */
+/** Validators stay valid while the url, settings, item limit, headers, readers and chunker are the same. */
 function apiStateKey(source: SourceRow): string {
-  return sha256Hex(JSON.stringify([API_READER_VERSION, PAGE_READER_VERSION, source.url, source.config, source.max_pages, source.secret_headers_enc ?? ""]));
+  return sha256Hex(JSON.stringify([API_READER_VERSION, PAGE_READER_VERSION, CHUNKER_VERSION, source.url, source.config, source.max_pages, source.secret_headers_enc ?? ""]));
 }
 
 async function documentsDigest(sql: Tx, sourceId: string): Promise<string> {
@@ -1458,14 +1484,17 @@ async function removeGone(tx: Tx, sourceId: string, urls: string[], keep: string
   return ids.length ? (await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND external_id = ANY(${ids})`).count : 0;
 }
 
+/** What stored a page's document, the page reader and the chunker, as one number (page_validators.reader). */
+const storedBy = () => PAGE_READER_VERSION * 1000 + CHUNKER_VERSION;
+
 /**
- * The validators of a page stored by the current reader, while its document still holds the content
- * this page stored (another page or a push may have replaced it since).
+ * The validators of a page stored by the current reader and chunker, while its document still holds the
+ * content this page stored (another page or a push may have replaced it since).
  */
 async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
   const [row] = await sql<KnownPage[]>`
     SELECT v.etag, v.last_modified, v.external_id, v.content_hash, v.links FROM page_validators v
-    WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
+    WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${storedBy()}
       AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id
                     AND d.content_hash = v.content_hash)`;
   return row ?? null;
@@ -1495,7 +1524,7 @@ async function rememberPage(
   }
   await sql`
     INSERT INTO page_validators (source_id, url, etag, last_modified, external_id, content_hash, links, reader)
-    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${stored.externalId}, ${stored.hash}, ${sql.json(links)}, ${PAGE_READER_VERSION})
+    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${stored.externalId}, ${stored.hash}, ${sql.json(links)}, ${storedBy()})
     ON CONFLICT (source_id, url) DO UPDATE SET etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified,
       external_id = EXCLUDED.external_id, content_hash = EXCLUDED.content_hash, links = EXCLUDED.links,
       reader = EXCLUDED.reader, updated_at = now()`;

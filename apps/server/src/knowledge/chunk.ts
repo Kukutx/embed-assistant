@@ -3,6 +3,13 @@ export interface Chunk {
   content: string;
 }
 
+/**
+ * How documents are cut into passages and what each passage stores. Raise it with any change to either: it is part
+ * of every document's hash and of what a sync's validators belong to (ingest.ts), so every document is chunked again
+ * once, also those of sources that answer 304 Not Modified. 1: until 1.0.45 (not in the hash); 2: 1.0.46.
+ */
+export const CHUNKER_VERSION = 2;
+
 const TARGET = 1100;
 const MAX = 1600;
 
