@@ -2,7 +2,7 @@ import type { Region } from "@m-ai-a/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
-import { errorText, ResponseTooLarge, responseLimits } from "./limits.js";
+import { errorText, readText, ResponseTooLarge, responseLimits } from "./limits.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { estimateInputTokens, estimateTokens } from "./usageEstimate.js";
@@ -231,6 +231,15 @@ export function toOpenAIMessages(turns: ChatTurn[]): Record<string, unknown>[] {
   return out;
 }
 
+/**
+ * Bytes an embeddings answer may take per text of the batch: a vector of 8,192 dimensions with every number written
+ * in full (`-0.0012345678901234567,`, about 25 bytes) takes about 200 KiB, one of 4,096 in indented JSON about 130 KiB.
+ */
+export const EMBEDDING_BYTES_PER_TEXT = 256 * 1024;
+
+/** The most an embeddings answer for `texts` texts is read: room for each vector, and never less than MODEL_RESPONSE_MAX_BYTES. */
+export const embeddingsAnswerBytes = (texts: number): number => Math.max(responseLimits().bodyBytes, texts * EMBEDDING_BYTES_PER_TEXT);
+
 export class OpenAICompatibleEmbeddings implements EmbeddingModel {
   readonly id: string;
   readonly model: string;
@@ -265,7 +274,7 @@ export class OpenAICompatibleEmbeddings implements EmbeddingModel {
         const text = await errorText(res);
         throw new ModelError(`embeddings ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
       }
-      const json = (await res.json()) as { data: { index: number; embedding: number[] }[] };
+      const json = JSON.parse(await readText(res, embeddingsAnswerBytes(batch.length))) as { data: { index: number; embedding: number[] }[] };
       const sorted = [...json.data].sort((a, b) => a.index - b.index);
       for (const d of sorted) out.push(d.embedding);
     }
