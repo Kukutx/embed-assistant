@@ -8,7 +8,9 @@ import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant } from "../src/db/store.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
-import { retrieve } from "../src/knowledge/retrieve.js";
+import { passageMatch } from "../src/knowledge/relevance.js";
+import { asksFor, nearDuplicate, retrieve, shingles } from "../src/knowledge/retrieve.js";
+import { queryTokens, toSearchText } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import type { ChatRequest } from "../src/models/types.js";
@@ -49,6 +51,29 @@ describe.skipIf(!DB)("link addresses in keyword search (postgres)", () => {
     });
     const found = await retrieve(sql, { embeddings: null }, log, { tenantId, sourceIds: [src.id], access: ["public"], query: "rimborso imposte tributi modulo" });
     expect(found.map((p) => p.title)).toEqual(["Rimborso delle imposte"]);
+  });
+});
+
+describe("words of passages", () => {
+  const passage = (content: string, title = "Ufficio Tributi") => ({ title, heading: `${title} › Contatti`, content, verified: false });
+
+  it("leaves a link's web address out of every rule that compares words", () => {
+    // Relevance (the quotes' floor): the address names the office asked about; the text does not.
+    const link = "Per i certificati rivolgersi allo [sportello](https://www.comune.example.it/amministrazione/uffici/anagrafe/orari-di-apertura).";
+    expect(passageMatch("orari ufficio anagrafe", passage(link), null).topic).toBe(passageMatch("orari ufficio anagrafe", passage("Per i certificati rivolgersi allo [sportello]."), null).topic);
+    // Records told apart by a word of the question: not by a word only in a link's address.
+    const office = (to: string) => ({ title: "Ufficio Anagrafe", heading: "Ufficio Anagrafe › Contatti", content: `Telefono 035 123. Scrivi all'ufficio con il [modulo online](https://www.comune.example.it/modulo?ufficio=${to}).` });
+    expect(asksFor(["tributi"], office("tributi-e-tasse"), office("anagrafe"))).toBe(false);
+    // Copies: a card that only adds a link to the page is still the page's text.
+    const text = "Notizia del giorno: chiusura degli uffici comunali il 24 dicembre per la festività, riapertura il 27 dicembre alle 8:30.";
+    expect(nearDuplicate(shingles(text), shingles(`[Chiusura uffici](https://www.comune.example.it/notizie/2026/12/chiusura-degli-uffici-comunali-il-24-dicembre-per-la-festivita) ${text}`))).toBe(true);
+  });
+
+  it("keeps an e-mail address as words, so a visitor who types it finds its passage", () => {
+    const text = "Per i rimborsi scrivi all'[ufficio](mailto:rimborsi.tari@comune.example.it).";
+    expect(toSearchText(text)).toBe("per i rimborsi scrivi all ufficio rimborsi tari comune example it");
+    const other = { title: "Ufficio Tributi", heading: null, content: "Per i rimborsi scrivi all'[ufficio](mailto:anagrafe@comune.example.it)." };
+    expect(asksFor(queryTokens("rimborsi.tari@comune.example.it"), { title: "Ufficio Tributi", heading: null, content: text }, other)).toBe(true);
   });
 });
 
