@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chunkSearchText, chunkText } from "../src/knowledge/chunk.js";
+import { chunkText } from "../src/knowledge/chunk.js";
 import { extractPage } from "../src/knowledge/html.js";
-import { toSearchText } from "../src/knowledge/tokenize.js";
 
 /** Markdown from heading lines: `["## A", "text", ...]`, one paragraph each. */
 const md = (lines: string[]) => lines.join("\n\n");
@@ -150,30 +149,5 @@ describe("chunkText headings without text", () => {
     // cannot be told from a box title inside a section by its level, so it stays a section of its own.
     const doc = md(["# Capitolo 1", "Testo uno.", "## 1.1 Requisiti", "Testo.", "# Capitolo 2", "Testo due.", "## 2.1 Domanda", "Testo."]);
     expect(chunkText(doc, "Capitolo 1").map((c) => c.heading)).toEqual(["Capitolo 1", "Capitolo 1 › 1.1 Requisiti", "Capitolo 2", "Capitolo 2 › 2.1 Domanda"]);
-  });
-});
-
-describe("chunkSearchText", () => {
-  const count = (text: string, word: string) => text.split(" ").filter((w) => w === word).length;
-
-  it("indexes each word of the title once, also when the heading path starts with it", () => {
-    const title = "Richiesta Servizio Assistenza Domiciliare (SAD)";
-    const text = chunkSearchText(title, `${title} › Costi`, "Il servizio è gratuito.");
-    expect(text).toBe("richiesta servizio assistenza domiciliare sad costi il servizio è gratuito");
-    // A chunk without a heading of its own has the title as its heading.
-    expect(count(chunkSearchText("Orari dell'ufficio", "Orari dell'ufficio", "Lunedì 9-12."), "orari")).toBe(1);
-    // A heading that shares only some words with the title: the others are kept.
-    expect(chunkSearchText("Ufficio Tributi", "Ufficio Anagrafe › Orari", "Lun-Ven.")).toBe("tributi ufficio anagrafe orari lun ven");
-    // The text keeps every word it has, the title's too.
-    expect(count(chunkSearchText("Assegno di maternità", "Assegno di maternità › Come fare", "Chiedi l'assegno all'INPS."), "assegno")).toBe(2);
-    // No heading: the title and the text.
-    expect(chunkSearchText("Guida", null, "Testo.")).toBe("guida testo");
-    // Chinese and Japanese count by character pairs, as everywhere in search.
-    expect(chunkSearchText("密码设置", "密码设置 › 步骤", "重置")).toBe("密码 码设 设置 步骤 重置");
-  });
-
-  it("indexes the text as all search text is indexed", () => {
-    const text = "Prenota su [Prenotazioni](https://comune.example.it/prenota?ufficio=12) o chiama.";
-    expect(chunkSearchText("Ufficio", "Contatti", text)).toBe(toSearchText(`Ufficio Contatti ${text}`));
   });
 });

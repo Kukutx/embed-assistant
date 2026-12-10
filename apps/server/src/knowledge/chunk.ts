@@ -1,5 +1,3 @@
-import { toSearchText } from "./tokenize.js";
-
 export interface Chunk {
   heading: string | null;
   content: string;
@@ -14,19 +12,6 @@ export const CHUNKER_VERSION = 2;
 
 const TARGET = 1100;
 const MAX = 1600;
-
-/**
- * What keyword search indexes for a chunk: the document's title, its heading path and its text, with each word of the
- * title once. A heading path often starts with the title (a page's h1, or the title itself for a chunk without a
- * heading), and title words counted twice made every section of a page match a question naming the page alike.
- */
-export function chunkSearchText(title: string, heading: string | null, content: string): string {
-  // Each part indexed as all search text is (toSearchText), so its rules hold here too.
-  const words = (s: string) => toSearchText(s).split(" ").filter(Boolean);
-  const head = words(heading ?? "");
-  const inHead = new Set(head);
-  return [...words(title).filter((t) => !inHead.has(t)), ...head, ...words(content)].join(" ");
-}
 
 interface Heading {
   level: number;
