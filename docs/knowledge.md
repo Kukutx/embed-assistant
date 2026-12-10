@@ -14,6 +14,8 @@ Where assistants get their answers from. Every source has a type:
 
 Do not put a secret in the address of a `website`, `sitemap` or `url` source (a token in the query, a private path): its page addresses are shown to visitors as citations, and every console role sees it. Keys belong in the headers of an `api` source, which go only to its origin.
 
+Uploaded files and pushed documents are kept as their passages only: the server keeps no copy of them. After an upgrade that changes how documents are split into passages (1.0.46), they keep the passages they had until they are uploaded or pushed again; the first push of an unchanged document then splits it again and answers `changed: true` (an upload: `changed` in its results), once, which also checks the suggested questions of the assistants that search its source.
+
 `website`, `sitemap`, `url` and `api` sources are read in the background when they are created, on demand (`POST /v1/admin/sources/{id}/sync`) and, with `syncIntervalHours`, on a schedule. What is no longer there is removed, but a sync that failed too often to be sure keeps what it had, and so does a sync that read only part of a source ([below](#sitemap-llmstxt-and-website-sources)).
 
 ## Search
