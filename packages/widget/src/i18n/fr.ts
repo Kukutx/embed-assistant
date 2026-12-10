@@ -129,6 +129,7 @@ export default {
   personUnread: "Nouveau message d’un conseiller",
   handoffReleased: "L’assistant vous répond de nouveau. Votre demande reste en file d’attente : un conseiller peut encore vous répondre ici.",
   handoffReleasedPaused: "L’assistant est en pause pour le moment. Votre demande reste en file d’attente : un conseiller peut encore vous répondre ici.",
+  handoffLeft: "Le conseiller a quitté la conversation.",
   handoffWaitLong: "En attendant, vous pouvez continuer à poser vos questions à l’assistant. La réponse d’un conseiller s’affichera ici.",
   aiTag: "IA",
   aiAssistant: "Assistant doté d’intelligence artificielle",

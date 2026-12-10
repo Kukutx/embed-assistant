@@ -129,6 +129,7 @@ export default {
   personUnread: "Nova mensagem de um atendente",
   handoffReleased: "O assistente voltou a responder. Sua solicitação continua na fila: um atendente ainda pode responder aqui.",
   handoffReleasedPaused: "O assistente está em pausa por enquanto. Sua solicitação continua na fila: um atendente ainda pode responder aqui.",
+  handoffLeft: "O atendente saiu da conversa.",
   handoffWaitLong: "Enquanto espera, você pode continuar perguntando ao assistente. A resposta de um atendente aparecerá aqui.",
   aiTag: "IA",
   aiAssistant: "Assistente com inteligência artificial",

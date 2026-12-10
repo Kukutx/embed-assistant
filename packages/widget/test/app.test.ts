@@ -1630,7 +1630,7 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     return { reads, route: routed };
   };
 
-  it("handed back while the widget was paused since the chat opened: the assistant is paused, a person can still reply (1.0.46)", async () => {
+  it("handed back while the widget was paused since the chat opened: the person left, the paused text says the request stays in the queue (1.0.46)", async () => {
     const { follows, route } = unasked();
     const settings = pausedLater(route, 2);
     const w = mount(undefined, {}, settings.route);
@@ -1638,31 +1638,31 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await until(() => w.$(".ga-msg-user") && follows.length === 1);
     follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
     await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
-    // Read out from here on: the hand-back's notice, not the paused text on top of it.
+    // Read out from here on: what happened, then what the paused text says, once.
     const live = w.$(".ga-sr[aria-live=polite]")!;
     const said: string[] = [];
     new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
     // Paused by an administrator meanwhile; the person hands the conversation back.
     follows[0]!.push(handBack(10));
-    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffReleasedPaused));
-    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleased);
+    await until(() => w.$$(".ga-system").some((n) => n.textContent === IT.handoffLeft));
     // Read again past the browser's copy, which may predate the pause.
     expect(settings.reads).toEqual([undefined, "no-cache"]);
-    await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.handoffReleasedPaused);
+    const told = `${IT.handoffLeft} ${IT.handoffReleasedPaused}`;
+    await until(() => live.textContent === told);
     // The request stays in the queue, but nothing can be asked of the assistant: the paused text, notice and links take
-    // the input's place, under the conversation and the hand-back's notice (1.0.46); the notice alone is announced.
-    await until(() => w.$("#ga-paused-text"));
+    // the input's place, under the conversation and the notice that the person left (1.0.46).
     expect(w.$(".ga-footer")!.hidden).toBe(true);
     const under = w.$(".ga-body")!.lastElementChild!;
     expect(under.className).toBe("ga-paused-under");
-    expect(under.previousElementSibling!.textContent).toBe(IT.handoffReleasedPaused);
-    expect(w.$$(".ga-system").filter((n) => n.textContent === IT.handoffReleasedPaused)).toHaveLength(1);
-    // The notice says the request stays in the queue: the paused text under it does not say it again.
-    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
+    expect(under.previousElementSibling!.textContent).toBe(IT.handoffLeft);
+    // Said in one place: the paused text, not the notice (which neither says the assistant answers again).
+    expect(w.$("#ga-paused-text")!.textContent).toBe(IT.handoffReleasedPaused);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleasedPaused);
+    expect(w.$$(".ga-system").map((n) => n.textContent)).not.toContain(IT.handoffReleased);
     await tick();
-    expect(w.$(".ga-sr[aria-live=polite]")!.textContent).toBe(IT.handoffReleasedPaused);
-    expect(said).toContain(IT.handoffReleasedPaused);
-    expect(said).not.toContain(IT.paused);
+    expect(live.textContent).toBe(told);
+    expect(said.filter((s) => s.includes(IT.handoffReleasedPaused))).toEqual([told]);
+    expect(said.some((s) => s.includes(IT.paused))).toBe(false);
     expect(w.$(".ga-subtitle")!.textContent).toBe(IT.handoffWaiting);
     // Taken over again: the conversation with the person, and the input, come back.
     follows[0]!.push(

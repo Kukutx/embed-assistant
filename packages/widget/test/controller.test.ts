@@ -163,7 +163,7 @@ function setup(o: Setup = {}) {
     cleared: vi.fn(),
     signIn: vi.fn(),
     paused: vi.fn(),
-    readPaused: vi.fn(async () => false),
+    readPaused: vi.fn(async (): Promise<string | null> => null),
     pausedOnScreen: vi.fn(() => false),
     taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
@@ -1140,9 +1140,9 @@ describe("a person on the team", () => {
     await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased }));
   });
 
-  it("handed back while the widget is paused: says so, a person can still reply; notices after it keep their order (1.0.46)", async () => {
+  it("handed back while the widget is paused: says the person left, read out with the paused text; notices after it keep their order (1.0.46)", async () => {
     const s = setup();
-    s.view.readPaused.mockResolvedValueOnce(true);
+    s.view.readPaused.mockResolvedValueOnce("Paused text.");
     await s.chat.human.request();
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
@@ -1151,8 +1151,8 @@ describe("a person on the team", () => {
     expect(s.chat.human.pending).toBe(false);
     const notices = () => s.chat.messages.filter((m) => m.role === "notice" && !m.handoff).map((m) => m.content);
     await vi.waitFor(() => expect(notices()).toHaveLength(3));
-    expect(notices()).toEqual([T.agentJoined.replace("{name}", "Maria"), T.handoffReleasedPaused, T.agentJoined.replace("{name}", "Luca")]);
-    expect(s.view.announce).toHaveBeenCalledWith(T.handoffReleasedPaused);
+    expect(notices()).toEqual([T.agentJoined.replace("{name}", "Maria"), T.handoffLeft, T.agentJoined.replace("{name}", "Luca")]);
+    expect(s.view.announce).toHaveBeenCalledWith(`${T.handoffLeft} Paused text.`);
   });
 
   it("a person answers, then closes the request: the visitor is told it is closed", async () => {

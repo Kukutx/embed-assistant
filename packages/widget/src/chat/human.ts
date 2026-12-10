@@ -9,6 +9,9 @@ import { plainText } from "../markdown.js";
 import type { ChatController, ChatDeps } from "./controller.js";
 import { fromMessage, handoffOf, localMessage } from "./model.js";
 
+/** A notice's text, or its text and what is read out after it. */
+type Notice = string | [text: string, more: string];
+
 /** After this long without a person, a line says the visitor can keep asking the assistant meanwhile. */
 const HANDOFF_WAIT_MS = 120_000;
 
@@ -163,22 +166,26 @@ export class Human {
             ? t.handoffClosed
             : ended === "released"
               ? // Handed back: the assistant answers again, unless the widget was paused meanwhile (which its settings,
-                // read when the chat opened, may not say yet: then the paused view takes the input's place); a person
-                // can still reply either way.
-                this.d.view.readPaused().then((paused) => (paused ? this.d.env.t.handoffReleasedPaused : this.d.env.t.handoffReleased))
+                // read when the chat opened, may not say yet). Then the paused view takes the input's place and says that
+                // the request stays in the queue; the notice says only that the person left, read out with it.
+                this.d.view.readPaused().then((said): Notice => (said === null ? t.handoffReleased : [t.handoffLeft, said]))
               : t.backToAssistant,
         key,
       );
     }
   }
 
-  /** A notice in the conversation, read out; after the one still waiting for its text, if any (none once it was left). */
-  private notice(text: string | Promise<string>, key?: string) {
+  /**
+   * A notice in the conversation, read out (with `more` after it, if given); after the one still waiting for its text, if
+   * any (none once it was left).
+   */
+  private notice(text: Notice | Promise<Notice>, key?: string) {
     const id = this.chat.conversationId;
-    const say = (text: string) => {
+    const say = (notice: Notice) => {
       if (id !== this.chat.conversationId || this.chat.destroyed) return;
+      const [text, more] = typeof notice === "string" ? [notice] : notice;
       this.chat.append(localMessage("notice", text), key);
-      this.d.view.announce(text);
+      this.d.view.announce(more ? `${text} ${more}` : text);
     };
     if (typeof text === "string" && !this.waitingNotice) return say(text);
     const next: Promise<void> = (this.waitingNotice ?? Promise.resolve())

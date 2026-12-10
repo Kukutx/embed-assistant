@@ -323,7 +323,7 @@ class App {
       readPaused: () =>
         Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => {
           this.syncPaused();
-          return !!this.raw?.paused;
+          return this.raw?.paused ? (this.nav.view === "paused" ? this.pausedText() : "") : null;
         }),
       pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {
@@ -1141,7 +1141,7 @@ class App {
   private syncPaused() {
     if (!this.built) return;
     if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
-    // Said by what made the settings be read (the notice of a hand-back): nothing announced on top.
+    // Read out with the notice of what made the settings be read (a hand-back's, see readPaused).
     else if (this.nav.view === "chat" && this.pausedNow()) this.showPaused(true);
   }
 
@@ -1165,18 +1165,16 @@ class App {
   }
 
   /**
-   * The paused text in the input's place: while a request for a person waits, that it stays in the queue and a person
-   * can still reply here (the usual text says to try again later), unless the notice just above says so (a hand-back's).
+   * The paused text in the input's place: while a request for a person waits (also once handed back), that it stays in
+   * the queue and a person can still reply here (the usual text says to try again later).
    */
   private pausedText(): string {
     const { t } = this.env;
-    const { human, messages } = this.chat;
-    const last = messages.at(-1);
-    const told = last?.role === "notice" && last.content === t.handoffReleasedPaused;
-    return human.pending && human.mode !== "human" && !told ? t.handoffReleasedPaused : t.paused;
+    const { human } = this.chat;
+    return human.pending && human.mode !== "human" ? t.handoffReleasedPaused : t.paused;
   }
 
-  /** The paused text kept true as messages are added (a notice that the request ended or stays); not read out again. */
+  /** The paused text kept true as messages are added (a notice that the request ended); not read out again. */
   private syncPausedText() {
     if (this.nav.view !== "paused") return;
     const p = this.body.querySelector(":scope > .ga-paused-under #ga-paused-text");

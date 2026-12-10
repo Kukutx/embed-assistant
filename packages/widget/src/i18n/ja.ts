@@ -129,6 +129,7 @@ export default {
   personUnread: "担当者から新しいメッセージがあります",
   handoffReleased: "アシスタントが再び回答します。お問い合わせは引き続き受付中で、担当者がここで返信することもあります。",
   handoffReleasedPaused: "アシスタントは現在一時停止中です。お問い合わせは引き続き受付中で、担当者がここで返信することもあります。",
+  handoffLeft: "担当者が会話から退出しました。",
   handoffWaitLong: "お待ちの間も、アシスタントに質問を続けられます。担当者からの返信はここに表示されます。",
   aiTag: "AI",
   aiAssistant: "人工知能（AI）を使ったアシスタント",

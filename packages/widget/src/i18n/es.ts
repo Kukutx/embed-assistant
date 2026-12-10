@@ -129,6 +129,7 @@ export default {
   personUnread: "Nuevo mensaje de un operador",
   handoffReleased: "Vuelve a responderte el asistente. Tu solicitud sigue en cola: un operador aún puede responderte aquí.",
   handoffReleasedPaused: "El asistente está en pausa por ahora. Tu solicitud sigue en cola: un operador aún puede responderte aquí.",
+  handoffLeft: "El operador ha salido de la conversación.",
   handoffWaitLong: "Mientras esperas, puedes seguir preguntando al asistente. La respuesta de un operador aparecerá aquí.",
   aiTag: "IA",
   aiAssistant: "Asistente con inteligencia artificial",
