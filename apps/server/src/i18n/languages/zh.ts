@@ -16,7 +16,7 @@ export default {
     },
     paused: "助手暂时停用，请稍后再试。",
     handoff: "已将你的请求转给人工客服，我们会尽快回复你。",
-    handoffOriginal: "你的请求已转交给团队。以下是团队的原文消息：",
+    handoffOriginal: "你的请求已转交给工作人员。以下是工作人员的留言（原文）：",
     guardrailRefusal: "抱歉，这个问题我无法协助。还有其他可以帮你的吗？",
     guardrailSupport: "你似乎正在经历一段艰难的时期。你不必独自面对：请联系你信任的人；如果你身处危险，请拨打当地的危机热线或急救电话。",
     draftPlaceholder: "[待核实：交付日期]",

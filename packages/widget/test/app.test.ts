@@ -1953,28 +1953,44 @@ describe("the AI notice", () => {
     expect(answer.querySelector(".ga-actions, .ga-content, .ga-rate")).toBeNull();
   });
 
-  it("a confirmation with a line in the visitor's language before the team's message shows both, each on its own line (1.0.46)", async () => {
-    const confirmation = "你的请求已转交给团队。以下是团队的原文消息：\nCompila il modulo al link qui sotto: non rispondiamo in chat.";
-    const w = mount(undefined, {}, (path) => {
-      if (path === "/v1/runs/run_1/events")
-        return sse([
-          ["message.started", { messageId: "msg_a" }],
-          ["handoff.requested", { message: confirmation, url: "https://www.comune.example.com/modulo" }],
-          ["message.completed", { message: message({ id: "msg_a", role: "assistant", content: "" }) }],
-          ["run.completed", { usage: null }],
-        ]);
-      if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
-      return undefined;
-    });
-    w.handle.open();
-    await until(() => w.$(".ga-suggestion"));
-    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
-    await until(() => w.$(".ga-msg-assistant .ga-handoff") && !w.$(".ga-msg-assistant .ga-dots"));
-    const box = w.$(".ga-msg-assistant .ga-handoff")!;
-    // The text as the server wrote it, its line break kept on screen; the link after it.
-    expect(box.querySelector(":scope > span")!.textContent).toBe(confirmation);
+  it("a confirmation with a line in the visitor's language before the team's message: the line small and apart, each part in its language (1.0.46)", async () => {
+    const lead = "你的请求已转交给工作人员。以下是工作人员的留言（原文）：";
+    const text = "Compila il modulo al link qui sotto.\nNon rispondiamo in chat.";
+    const confirmation = `${lead}\n${text}`;
+    const boxFor = async (data: Json) => {
+      const w = mount(undefined, {}, (path) => {
+        if (path === "/v1/runs/run_1/events")
+          return sse([
+            ["message.started", { messageId: "msg_a" }],
+            ["handoff.requested", data],
+            ["message.completed", { message: message({ id: "msg_a", role: "assistant", content: "" }) }],
+            ["run.completed", { usage: null }],
+          ]);
+        if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
+        return undefined;
+      });
+      w.handle.open();
+      await until(() => w.$(".ga-suggestion"));
+      w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+      await until(() => w.$(".ga-msg-assistant .ga-handoff") && !w.$(".ga-msg-assistant .ga-dots"));
+      const box = w.$(".ga-msg-assistant .ga-handoff")!;
+      return { box, parts: [...box.querySelectorAll(":scope > span")].map((e) => [e.className, e.getAttribute("lang"), e.textContent]) };
+    };
+    const url = "https://www.comune.example.com/modulo";
+    const { box, parts } = await boxFor({ message: confirmation, url, lang: "it", lead: { text: lead, lang: "zh" } });
+    // The line in the visitor's language, then the team's text as written, its own line breaks kept; the link after them.
+    expect(parts).toEqual([
+      ["ga-handoff-lead", "zh", lead],
+      ["", "it", text],
+    ]);
     expect(STYLES).toContain(".ga-handoff>span{white-space:pre-line}");
-    expect(box.querySelector("a")!.getAttribute("href")).toBe("https://www.comune.example.com/modulo");
+    expect(STYLES).toContain(".ga-handoff>.ga-handoff-lead{color:var(--ga-muted);font-size:var(--ga-font-size-xs)");
+    expect(box.querySelector("a")!.getAttribute("href")).toBe(url);
+    // From an older server (no parts), or parts that do not match the message: the message as one text.
+    expect((await boxFor({ message: confirmation, url })).parts).toEqual([["", null, confirmation]]);
+    expect((await boxFor({ message: confirmation, url, lang: "it", lead: { text: "Altro", lang: "zh" } })).parts).toEqual([["", "it", confirmation]]);
+    // A text in one language only: its language on it.
+    expect((await boxFor({ message: text, url, lang: "it" })).parts).toEqual([["", "it", text]]);
   });
 
   it("an answer that repeats the handoff message shows it once, with nothing to rate when that is all it says", async () => {

@@ -590,11 +590,22 @@ export const ConversationEvent = z.discriminatedUnion("type", [
 export type ConversationEvent = z.infer<typeof ConversationEvent>;
 export type ConversationEventType = ConversationEvent["type"];
 
+/**
+ * The parts of a handoff message (1.0.46), for showing them apart: `lang`, the language of the text it ends with, when
+ * known; `lead`, a line in the visitor's language before a text in another one (`message` is then the line, a line
+ * break and that text).
+ */
+const HandoffParts = {
+  lang: z.string().optional(),
+  lead: z.object({ text: z.string(), lang: z.string() }).optional(),
+};
+
 export const HandoffResult = z.object({
   /** Text to show the visitor (configured per assistant). */
   message: z.string(),
   url: z.string().nullable(),
   requestedAt: Timestamp,
+  ...HandoffParts,
 });
 export type HandoffResult = z.infer<typeof HandoffResult>;
 
@@ -707,7 +718,7 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("handoff.requested"),
-    data: z.object({ message: z.string(), url: z.string().nullable() }),
+    data: z.object({ message: z.string(), url: z.string().nullable(), ...HandoffParts }),
   }),
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;

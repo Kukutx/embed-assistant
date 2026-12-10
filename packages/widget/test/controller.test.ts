@@ -987,6 +987,26 @@ describe("a person on the team", () => {
     expect(s.client.followConversation).toHaveBeenCalledOnce();
   });
 
+  it("a confirmation in parts keeps them, from the model or the button and after a reload; the page hears its message and link (1.0.46)", async () => {
+    const lead = { text: "你的请求已转交给工作人员。以下是工作人员的留言（原文）：", lang: "zh" };
+    const parts = { message: `${lead.text}\nUna persona le risponderà qui.`, url: null, lang: "it", lead };
+    const s = setup({ events: [...ANSWER.slice(0, 4), ev("handoff.requested", parts), ANSWER[5]!] });
+    await s.chat.send("I want a person");
+    expect(s.chat.messages[1]!.handoff).toEqual(parts);
+    expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "assistant", message: parts.message, url: null }]);
+    // Asked again with the button: the same parts on the notice.
+    s.client.handoff.mockResolvedValueOnce({ ...parts, requestedAt: NOW });
+    await s.chat.human.request();
+    expect(s.chat.messages.at(-1)!.handoff).toEqual(parts);
+    expect(events(s, "handoff").at(-1)).toEqual({ conversationId: "conv_1", trigger: "visitor", message: parts.message, url: null });
+    // A reload: both kept with their parts.
+    const again = setup({ shared: s.store });
+    again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "I want a person" }), msg({ id: "msg_a", role: "assistant", content: TEXT })], nextCursor: null });
+    again.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: NOW }));
+    await again.chat.load("conv_1");
+    expect(again.chat.messages.filter((m) => m.handoff).map((m) => m.handoff)).toEqual([parts, parts]);
+  });
+
   it("removed while asking for a person: nothing followed afterwards", async () => {
     const s = setup();
     const answer = deferred<{ message: string; url: null; requestedAt: string }>();

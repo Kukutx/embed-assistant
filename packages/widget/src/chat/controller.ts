@@ -9,7 +9,7 @@ import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, quotesOnly, writtenBy, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -141,7 +141,7 @@ interface Note {
   /** The message it follows (null: the start). */
   a: string | null;
   t?: string;
-  h?: { message: string; url: string | null };
+  h?: Handoff;
   /** The handoff belongs to message `a` itself (an assistant's handoff). */
   m?: 1;
   /** The event it comes from: kept once, also when two tabs see it. */
@@ -941,11 +941,11 @@ export class ChatController {
         break;
       case "handoff.requested": {
         const { human } = this;
-        vm.handoff = { message: e.data.message, url: e.data.url };
+        vm.handoff = handoffOf(e.data);
         if (vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         // Already asked before the reload: the loaded conversation says so (wait clock, following).
         if (replay) break;
-        emit("handoff", { conversationId: this.conversationId, trigger: "assistant", ...vm.handoff });
+        emit("handoff", { conversationId: this.conversationId, trigger: "assistant", message: e.data.message, url: e.data.url });
         human.asked();
         view.syncHandoff();
         if (this.conversationId) human.follow(this.conversationId);

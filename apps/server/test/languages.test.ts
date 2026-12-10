@@ -9,6 +9,7 @@ import {
   answerLanguage,
   handoffForeign,
   handoffMessage,
+  handoffShown,
   latestLanguage,
   localizedDefault,
   messages,
@@ -287,6 +288,29 @@ describe("the handoff message in the visitor's language", () => {
     // The line promises nothing: no reply, time or channel, in any language.
     for (const l of LANGUAGES) expect(messages(l).handoffOriginal, l).not.toBe(messages(l).handoff);
     expect(messages("en").handoffOriginal).not.toMatch(/reply|soon|possible|hour|day|e-?mail|phone/i);
+  });
+
+  it("gives the confirmation in parts, each with its language when known, the line apart (1.0.46)", () => {
+    const shown = (main: string, mainLanguage: string | null, own: Record<string, string>, said: string[]) =>
+      handoffShown({ handoff: { message: main, messages: own }, main_language: mainLanguage }, visitorLanguage(said, "it-IT"));
+    const lead = { text: messages("zh").handoffOriginal, lang: "zh" };
+    // An Italian text to a Chinese visitor: the line in Chinese, then the text in Italian; the message is both.
+    expect(shown(own, "it", {}, [zh])).toEqual({ message: kept("zh", own), lang: "it", lead });
+    // Its language from its own words first: an English text on an Italian assistant.
+    expect(shown(versions.en, "it", {}, [zh])).toEqual({ message: kept("zh", versions.en), lang: "en", lead });
+    // As written to an Italian visitor, the admin's version in theirs, the built-in text in theirs: one part.
+    expect(shown(own, "it", {}, ["Vorrei parlare con un operatore"])).toEqual({ message: own, lang: "it" });
+    expect(shown(own, "it", versions, [zh])).toEqual({ message: versions.zh, lang: "zh" });
+    expect(shown(own, "it", versions, [pt])).toEqual({ message: versions.pt, lang: "pt" });
+    expect(shown(DEFAULT_HANDOFF_MESSAGE, "it", {}, [zh])).toEqual({ message: messages("zh").handoff, lang: "zh" });
+    expect(shown("   ", "it", {}, [zh])).toEqual({ message: messages("zh").handoff, lang: "zh" });
+    // A language without server texts: as written, in its own language.
+    expect(shown(own, "it", {}, [ru])).toEqual({ message: own, lang: "it" });
+    // Nothing tells the text's language: none claimed.
+    expect(shown("06 1234567", null, {}, [zh])).toEqual({ message: "06 1234567" });
+    // The same message as handoffMessage gives.
+    for (const said of [[zh], [ru], ["ok"], ["Vorrei parlare con un operatore"]])
+      expect(shown(own, "it", {}, said).message).toBe(message(own, {}, said, "it-IT"));
   });
 
   it("keeps the admin's wording, which may say what to do, and adds the line only for visitors of another language: it, en, zh (1.0.46)", () => {

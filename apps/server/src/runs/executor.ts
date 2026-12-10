@@ -609,7 +609,7 @@ export class RunExecutor {
         );
         if (!handedOff) {
           handedOff = true;
-          await send("handoff.requested", { message: r.message, url: r.url });
+          await send("handoff.requested", { message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
         }
         return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
       };

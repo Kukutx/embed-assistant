@@ -775,6 +775,17 @@ export function ownVersion(a: AssistantTexts, key: ServerChosenText, visitor: Pi
 }
 
 /**
+ * The handoff confirmation a visitor sees, in parts: `message` is all of it (what older clients and the model get);
+ * `lang`, the language of the text it ends with (the admin's or the built-in one), when known; `lead`, the line in the
+ * visitor's language before a text in another one (`message` is then the line, a line break and that text).
+ */
+export interface HandoffShown {
+  message: string;
+  lang?: string;
+  lead?: { text: string; lang: string };
+}
+
+/**
  * The handoff confirmation for a visitor, and whether it is still in another language than the one they write in
  * (`foreign`: then the model, when it handed over, says in theirs that the team was notified).
  * - The version the admin wrote in their language (see ownVersion).
@@ -785,22 +796,31 @@ export function ownVersion(a: AssistantTexts, key: ServerChosenText, visitor: Pi
  *   language that says only that the request went to the team and that its message follows as written. Without
  *   server texts in their language: as written, `foreign`. Otherwise as written.
  */
-function handoffFor(a: AssistantTexts, visitor: VisitorLanguage): { message: string; foreign: boolean } {
-  const own = ownVersion(a, "handoff", visitor);
-  if (own) return { message: own, foreign: false };
-  const stored = a.handoff.message;
+function handoffFor(a: AssistantTexts, visitor: VisitorLanguage): HandoffShown & { foreign: boolean } {
   const theirs = baseLanguage(visitor.found);
+  const own = ownVersion(a, "handoff", visitor);
+  if (own) return { message: own, ...(theirs ? { lang: theirs } : {}), foreign: false };
+  const stored = a.handoff.message;
   const language = isLanguage(theirs) ? theirs : visitor.language;
   // A blank main text (saved before the API trimmed it): the built-in one, never the line before nothing.
-  if (!stored.trim()) return { message: MESSAGES[language].handoff, foreign: !!theirs && theirs !== language };
-  if (translatesItself(stored, "handoff")) return { message: localizedDefault(stored, language, "handoff"), foreign: !!theirs && theirs !== language };
+  if (!stored.trim()) return { message: MESSAGES[language].handoff, lang: language, foreign: !!theirs && theirs !== language };
+  if (translatesItself(stored, "handoff")) return { message: localizedDefault(stored, language, "handoff"), lang: language, foreign: !!theirs && theirs !== language };
   const written = textLanguage(stored) ?? baseLanguage(a.main_language);
-  if (!theirs || !written || written === theirs) return { message: stored, foreign: false };
-  return isLanguage(theirs) ? { message: `${MESSAGES[theirs].handoffOriginal}\n${stored}`, foreign: false } : { message: stored, foreign: true };
+  const as = written ? { lang: written } : {};
+  if (!theirs || !written || written === theirs) return { message: stored, ...as, foreign: false };
+  if (!isLanguage(theirs)) return { message: stored, ...as, foreign: true };
+  const lead = { text: MESSAGES[theirs].handoffOriginal, lang: theirs };
+  return { message: `${lead.text}\n${stored}`, ...as, lead, foreign: false };
 }
 
 /** The handoff message for a visitor (see handoffFor). */
 export const handoffMessage = (a: AssistantTexts, visitor: VisitorLanguage): string => handoffFor(a, visitor).message;
+
+/** The handoff confirmation for a visitor, in parts (see HandoffShown). */
+export function handoffShown(a: AssistantTexts, visitor: VisitorLanguage): HandoffShown {
+  const { message, lang, lead } = handoffFor(a, visitor);
+  return { message, ...(lang ? { lang } : {}), ...(lead ? { lead } : {}) };
+}
 
 /**
  * Whether the handoff message a visitor sees (`message`, from handoffMessage) is still in another language than the one

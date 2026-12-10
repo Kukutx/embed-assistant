@@ -27,7 +27,7 @@ export interface ViewMessage {
   suggestions: string[];
   tools: ToolChip[];
   confirm: { runId: string; callId: string; title: string; input: Record<string, unknown>; busy: boolean } | null;
-  handoff: { message: string; url: string | null } | null;
+  handoff: Handoff | null;
   /** Name of the person on the team who wrote this message (null = the AI assistant). */
   author?: string | null;
   /** Images and files on a user message: local (just sent) or stored attachments loaded on demand. */
@@ -45,6 +45,20 @@ export interface ViewMessage {
   /** A question the server refused because the widget is paused: shown as not sent, its text back in the box, until the next one is sent. */
   unsent?: boolean;
 }
+
+/**
+ * A request for a person, as confirmed to the visitor: its message and contact link; from 1.0.46 servers, the language
+ * of the text the message ends with (`lang`) and the line in the visitor's language before it (`lead`), if any.
+ */
+export interface Handoff {
+  message: string;
+  url: string | null;
+  lang?: string;
+  lead?: { text: string; lang: string };
+}
+
+/** The handoff as the server sent it: only the parts it has. */
+export const handoffOf = (r: Handoff): Handoff => ({ message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
 
 /** An image or file chosen for the next question. */
 export interface PendingFile {

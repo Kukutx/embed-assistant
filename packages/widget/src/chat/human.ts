@@ -7,7 +7,7 @@ import { ApiError, needsSignIn, notTheirs } from "../client.js";
 import { errorText } from "../format.js";
 import { plainText } from "../markdown.js";
 import type { ChatController, ChatDeps } from "./controller.js";
-import { fromMessage, localMessage } from "./model.js";
+import { fromMessage, handoffOf, localMessage } from "./model.js";
 
 /** After this long without a person, a line says the visitor can keep asking the assistant meanwhile. */
 const HANDOFF_WAIT_MS = 120_000;
@@ -320,7 +320,7 @@ export class Human {
     // A person was asked for: the page hears it, also when the visitor opened another chat meanwhile (then nothing shows there).
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
     if (left()) return;
-    chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
+    chat.append(localMessage("notice", "", { handoff: handoffOf(r) }));
     view.announce(r.message);
     this.asked();
     this.follow(conversationId);
