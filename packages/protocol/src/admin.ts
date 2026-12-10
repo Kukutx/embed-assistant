@@ -1974,9 +1974,10 @@ export const McpRemoteTool = z.object({
   confirm: z.boolean().optional(),
   /**
    * What the refresh noticed in the server's listing (1.0.45), left out when nothing: `hidden_characters`, invisible
-   * format characters (Unicode category Cf) were removed from its texts; `duplicate_name`, the server listed other
-   * tools with this name and only the first is kept; `schema_unchecked`, its input schema uses JSON Schema features
-   * this server cannot check, so arguments reach the server unchecked.
+   * characters (Unicode category Cf, and since 1.0.46 the other default-ignorable code points such as variation
+   * selectors) were removed from its texts, or (1.0.46) line and paragraph separators made line feeds; `duplicate_name`,
+   * the server listed other tools with this name and only the first is kept; `schema_unchecked`, its input schema uses
+   * JSON Schema features this server cannot check, so arguments reach the server unchecked.
    */
   warnings: z.array(z.enum(["hidden_characters", "duplicate_name", "schema_unchecked"])).optional(),
 });
@@ -2370,7 +2371,7 @@ export const Insights = z.object({
   to: Timestamp,
   conversations: z.number().int(),
   questions: z.number().int(),
-  /** Questions where retrieval found no relevant knowledge. */
+  /** Questions without an answer: retrieval found nothing, or (from 1.0.46) an answer only from the sources searched again and cites none. */
   unanswered: z.number().int(),
   handoffs: z.number().int(),
   feedbackUp: z.number().int(),
@@ -2378,7 +2379,7 @@ export const Insights = z.object({
   /** Share of rated answers that were rated up (0..1), null without ratings. */
   satisfaction: z.number().nullable(),
   topQuestions: z.array(CountedQuestion),
-  /** Questions without matching knowledge: write or fix these docs first. */
+  /** Questions without an answer (as `unanswered`), most frequent first: write or fix these docs first. */
   knowledgeGaps: z.array(CountedQuestion),
   /** Answers rated down, most recent first. */
   downvoted: z.array(z.object({ conversationId: Id, messageId: Id, question: z.string(), answer: z.string(), comment: z.string().nullable(), createdAt: Timestamp })),
@@ -2387,7 +2388,7 @@ export const Insights = z.object({
   guardrails: z.array(z.object({ kind: GuardrailKind, count: z.number().int() })),
   /**
    * Conversations the assistant resolved on its own: it answered, nobody asked for a person,
-   * no answer was rated down and the last answer found knowledge. Absent before 1.0.12.
+   * no answer was rated down and the last question got an answer (see `unanswered`). Absent before 1.0.12.
    */
   resolution: z
     .object({
@@ -2398,7 +2399,7 @@ export const Insights = z.object({
       rate: z.number().nullable(),
       handedOff: z.number().int(),
       downvoted: z.number().int(),
-      /** The last answer found no knowledge. */
+      /** The last question went without an answer (as `unanswered`). */
       noKnowledge: z.number().int(),
     })
     .optional(),
@@ -2429,7 +2430,7 @@ export const OverviewPeriod = z.object({
   /** Engaged conversations the assistant resolved on its own (same rule as Insights). */
   resolved: z.number().int(),
   questions: z.number().int(),
-  /** Questions where retrieval found no relevant knowledge. */
+  /** Questions without an answer: retrieval found nothing, or (from 1.0.46) an answer only from the sources searched again and cites none. */
   unanswered: z.number().int(),
   handoffs: z.number().int(),
   feedbackUp: z.number().int(),
@@ -2459,7 +2460,7 @@ export const Overview = z.object({
   attention: z.object({
     /** Visitors waiting for a person now (handed off, nobody took over yet). */
     waitingHandoffs: z.number().int(),
-    /** Distinct questions without matching knowledge. */
+    /** Distinct questions without an answer (as Insights' `unanswered`). */
     knowledgeGaps: z.number().int(),
     /** Answers rated not helpful. */
     downvoted: z.number().int(),
@@ -2655,7 +2656,7 @@ export const QuestionTopic = z.object({
   /** Questions asked (repeats included). */
   questions: z.number().int(),
   conversations: z.number().int(),
-  /** Questions that found no knowledge. */
+  /** Questions without an answer (as Insights' `unanswered`). */
   unanswered: z.number().int(),
   /** Answers rated not helpful. */
   downvoted: z.number().int(),

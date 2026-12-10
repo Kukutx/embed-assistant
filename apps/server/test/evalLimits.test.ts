@@ -33,7 +33,8 @@ class SlowModel implements ChatModel {
     this.active++;
     this.peak = Math.max(this.peak, this.active);
     try {
-      yield { type: "text", text: "Il Comune è aperto" };
+      // A case that runs out of time stops after a number that names no source.
+      yield { type: "text", text: req.question.includes("slow") ? "Il Comune è aperto [1]" : "Il Comune è aperto" };
       const ms = req.question.includes("slow") ? 60_000 : 50;
       await new Promise<void>((ok, fail) => {
         const t = setTimeout(ok, ms);
@@ -104,6 +105,8 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     const slow = done.results.find((r: { question: string }) => r.question.startsWith("slow"));
     expect(slow).toMatchObject({ passed: false, score: 0 });
     expect(slow.error).toMatch(/^timed out after 1 s \(EVAL_CASE_TIMEOUT_MS\)/);
+    // The answer so far is kept, without its number.
+    expect(slow.answer).toBe("Il Comune è aperto");
   });
 
   it("ends a run as failed when its job is found stale after its last attempt, so the suite can run again; a run that ended stays as it is", async () => {

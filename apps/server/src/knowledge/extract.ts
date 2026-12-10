@@ -5,7 +5,7 @@
  */
 import { toStorableText } from "@m-ai-a/protocol";
 import { bomEncoding, decodeText } from "./decode.js";
-import { extractPage, normalizeDate } from "./html.js";
+import { extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
 
 export interface ExtractedDocument {
@@ -113,8 +113,8 @@ async function extractAny(
   if (!kind) throw new UnsupportedDocumentError(`unsupported file type (${o.contentType || o.name})`);
   switch (kind) {
     case "html": {
-      const page = extractPage(decodeText(bytes, { contentType: o.contentType, html: true }), o.baseUrl ?? "https://invalid.local/");
-      return { title: page.title === (o.baseUrl ?? "https://invalid.local/") ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
+      const page = extractPage(decodeText(bytes, { contentType: o.contentType, html: true }), o.baseUrl ?? NO_BASE_URL);
+      return { title: page.title === (o.baseUrl ?? NO_BASE_URL) ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
     }
     case "markdown": {
       const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^\uFEFF/, ""));
@@ -160,7 +160,7 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits, sign
 async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits, signal?: AbortSignal): Promise<ExtractedDocument> {
   const r = await parsed(parseInWorker("docx", bytes, limits, signal));
   if (r.kind !== "docx") throw new Error("unexpected parse result");
-  const page = extractPage(`<main>${r.html}</main>`, "https://invalid.local/");
+  const page = extractPage(`<main>${r.html}</main>`, NO_BASE_URL);
   if (!page.text.trim()) throw new DocumentWithoutTextError("the document has no text");
   return { title: titleOf(page.text, name), text: page.text };
 }
