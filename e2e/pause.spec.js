@@ -224,6 +224,16 @@ test("after Pause or Resume the keyboard stays on the widget's toggle, in the li
     await page.keyboard.press("Enter");
     await page.getByRole("dialog", { name: `Pause ${name}` }).getByRole("button", { name: "Pause" }).click();
     await expect(box.getByRole("button", { name: "Resume" })).toBeFocused();
+    // Changing what visitors see redraws the box: the focus stays on that button, not on Resume.
+    const change = box.getByRole("button", { name: "Change what visitors see" });
+    await change.focus();
+    await page.keyboard.press("Enter");
+    const visitorsDialog = page.getByRole("dialog", { name: "Change what visitors see" });
+    await visitorsDialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+    await visitorsDialog.getByRole("button", { name: "Save" }).click();
+    await expect(box).toContainText("Visitors see only that the chat is paused");
+    await expect(change).toBeFocused();
+    await box.getByRole("button", { name: "Resume" }).focus();
     await page.keyboard.press("Enter");
     await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
     await expect(box.getByRole("button", { name: "Pause" })).toBeFocused();

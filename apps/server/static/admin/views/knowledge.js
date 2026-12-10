@@ -170,10 +170,10 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
   };
 }
 
-/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 /** The last sync read the source only in part: a reason other than the pages found gone it removed (as Overview counts). */
 const readInPart = (s) => (s.syncNotes ?? []).some((n) => n.code !== "gone_removed");
 
+/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 function syncNotes(s) {
   const notes = s.syncNotes ?? [];
   const goneRemoved = notes.some((n) => n.code === "gone_removed");

@@ -1371,6 +1371,13 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
     }
 
+    // A sync that failed after refusing a list: red, as failed, not the amber of a list to accept (the list stays to accept).
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'the sitemap answered HTTP 503' WHERE id = ${heldId}`);
+    expect(await read(heldId)).toMatchObject({ status: "failed", shorterList: { items: 2 } });
+    await openPage(page, "knowledge");
+    await expect(page.getByRole("row").filter({ hasText: held }).locator(".badge.bad")).toHaveText("update failed");
+    await expect(page.getByRole("row").filter({ hasText: held }).locator(".badge.warn")).toHaveCount(0);
+
     // Accepted after reading what it removes: the sitemap's own words, then exactly the four pages it no longer lists go.
     await openPage(page, "knowledge");
     await page.getByRole("row").filter({ hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
