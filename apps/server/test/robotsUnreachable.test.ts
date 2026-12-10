@@ -40,9 +40,12 @@ describe("robots.txt of a website source", () => {
   });
 
   it("says a site that takes the connection and never answers gives no answer in time", async () => {
+    const started = Date.now();
     const err = await fetchRobots(silentOrigin, { ...opts, timeoutMs: 300 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SiteUnreachable);
     expect((err as Error).message).toBe(`the site does not answer at ${silentOrigin} (no answer in time), so no page was read and nothing changed`);
+    // Within the time asked for, not the fetch's default.
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it("says a secure connection to a site that does not speak TLS could not be set up", async () => {
