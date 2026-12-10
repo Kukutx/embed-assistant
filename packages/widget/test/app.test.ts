@@ -2894,6 +2894,32 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     expect(w.$$(".ga-msg-user").map((m) => m.textContent)).toEqual([expect.stringContaining("Orari?")]);
     expect(input.value).toBe("Ci siete?");
   });
+
+  it("paused with a failed answer last: no Retry and no other links under it, only the paused view's (1.0.46)", async () => {
+    let creates = 0;
+    const w = mount(undefined, {}, (path, method) =>
+      path.endsWith("/config")
+        ? json({ ...config(), handoff: { enabled: true, url: null, label: null } })
+        : path === "/v1/conversations" && method === "POST"
+          ? ++creates === 1
+            ? Promise.reject(new TypeError("Failed to fetch"))
+            : json({ error: { code: "widget_paused", message: "paused" } }, 403)
+          : undefined,
+    );
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-error .ga-link-btn"));
+    expect(w.$$(".ga-error-alt .ga-link-card b").map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    // Asking for a person finds the widget paused: the failed answer is still the last message.
+    w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.$$(".ga-msg").at(-1)!.querySelector(".ga-error")).not.toBeNull();
+    expect(w.$(".ga-error .ga-link-btn")).toBeNull();
+    expect(w.$(".ga-error-alt")).toBeNull();
+    // The links once, in the paused view.
+    expect(w.$$(".ga-link-card b").map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+  });
 });
 
 describe("answers only as quotes (1.0.43)", () => {

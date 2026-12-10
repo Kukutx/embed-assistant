@@ -240,8 +240,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
       err.appendChild(retry);
     }
     wrap.appendChild(err);
-    // The start-screen links, as another way to find the answer.
-    const alt = last ? d.links() : null;
+    // The start-screen links, as another way to find the answer (while paused, the paused view's own links do that).
+    const alt = last && d.nav.view !== "paused" ? d.links() : null;
     if (alt) wrap.appendChild(h("div", { class: "ga-error-alt" }, h("p", { class: "ga-section-title", text: t.errorAlternatives }), alt));
   }
 
