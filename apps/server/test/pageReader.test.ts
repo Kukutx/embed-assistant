@@ -279,7 +279,11 @@ describe("page reader", () => {
     expect(page.text).not.toMatch(/^#+\s*$/m);
     const { text } = extractPage(`<main><h1>Evento</h1><h5>Costo</h5><h5></h5><h5><span> </span>&nbsp;</h5><h5>Gratuito</h5></main>`, `${site}/evento`);
     expect(text).toBe("# Evento\n\n##### Costo\n\n##### Gratuito");
-    expect(chunkText(`${text}\n\nIngresso libero.`, "Evento").map((c) => c.heading)).toEqual(["Evento › Gratuito"]);
+    // «Costo» has nothing under it before «Gratuito», a heading of its level: its word is a line of the page's text.
+    expect(chunkText(`${text}\n\nIngresso libero.`, "Evento").map((c) => [c.heading, c.content])).toEqual([
+      ["Evento", "Costo"],
+      ["Evento › Gratuito", "Ingresso libero."],
+    ]);
   });
 
   it("leaves out what ARIA marks as chrome, menus and toolbars", () => {

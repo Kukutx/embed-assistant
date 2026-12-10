@@ -788,16 +788,18 @@ export interface Owner {
   subjectId: string;
 }
 
+/** `privacyAckVersion`: the privacy notice the visitor acknowledged, recorded with the server's time (see lib/privacyAck.ts). */
 export async function createConversation(
   sql: Tx,
   owner: Owner & { assistantId: string; subjectKind: "anonymous" | "user" },
   title: string | null,
+  privacyAckVersion: string | null = null,
 ): Promise<ConversationRow> {
   const id = newId("conv");
   const rows = await sql<ConversationRow[]>`
-    INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, title)
+    INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, title, privacy_ack_at, privacy_ack_version)
     VALUES (${id}, ${owner.tenantId}, ${owner.assistantId}, ${owner.widgetId}, ${owner.subjectId},
-            ${owner.subjectKind}, ${title})
+            ${owner.subjectKind}, ${title}, ${privacyAckVersion ? sql`now()` : null}, ${privacyAckVersion})
     RETURNING *`;
   return rows[0]!;
 }

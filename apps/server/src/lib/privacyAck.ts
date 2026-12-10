@@ -4,7 +4,7 @@
  * acknowledgement of the current version; a text-only client gets everything it must show in the refusal.
  */
 import { createHash } from "node:crypto";
-import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@m-ai-a/protocol";
+import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckAlsoBefore, type PrivacyAckNotice, textInLanguage } from "@m-ai-a/protocol";
 import { widgetTextsOf, type ConversationRow, type WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
 import { defaultLanguage } from "../i18n/messages.js";
@@ -18,6 +18,8 @@ export interface PrivacyAck {
   urls: Record<string, string>;
   texts: Record<string, string>;
   reaskDays: number | null;
+  /** Also asked before these (1.0.46; questions, requests for a person, messages to them and uploads always wait for it). */
+  alsoBefore: readonly PrivacyAckAlsoBefore[];
 }
 
 /**
@@ -44,7 +46,7 @@ export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts" | 
     .update(JSON.stringify([url, sorted(texts), sorted(PRIVACY_ACK_TEXTS), ...(Object.keys(urls).length ? [sorted(urls)] : [])]))
     .digest("base64url")
     .slice(0, 16);
-  return { version, url, urls, texts, reaskDays: a.reaskDays ?? null };
+  return { version, url, urls, texts, reaskDays: a.reaskDays ?? null, alsoBefore: a.alsoBefore ?? [] };
 }
 
 /**
@@ -89,3 +91,18 @@ export function ackGiven(conv: Pick<ConversationRow, "privacy_ack_at" | "privacy
 /** 428 `privacy_ack_required`, with what to show. */
 export const privacyAckRequired = (notice: PrivacyAckNotice) =>
   new ApiError(ErrorCode.PrivacyAckRequired, "acknowledge the privacy notice first: POST /v1/conversations/{id}/privacy-ack with details.version", notice);
+
+/**
+ * Where the widget asks for the acknowledgement before `what` too (alsoBefore, 1.0.46), a request without the current
+ * version the visitor acknowledged (sent by the client, as for POST /privacy-ack) gets 428 `privacy_ack_required`. There
+ * is no conversation to hold it, so nothing is recorded; a client asks again after a change, as for questions.
+ */
+export function requireAckBefore(
+  widget: Pick<WidgetRow, "id" | "theme" | "texts" | "default_locale">,
+  what: PrivacyAckAlsoBefore,
+  version: string | undefined,
+  locale: string | null | undefined,
+): void {
+  const ack = privacyAckOf(widget);
+  if (ack?.alsoBefore.includes(what) && version !== ack.version) throw privacyAckRequired(ackNotice(ack, locale, widget.default_locale));
+}
