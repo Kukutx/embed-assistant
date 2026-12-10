@@ -233,7 +233,7 @@ function inputFields(schema) {
   const fields = schemaFields(schema);
   return [
     h("p", { class: "small" }, h("strong", { text: tx("Input fields") })),
-    typeof schema?.description === "string" && schema.description ? h("p", { class: "small", dir: "auto", text: schema.description }) : null,
+    typeof schema?.description === "string" && schema.description ? h("p", { class: "small tool-text", dir: "auto", text: schema.description }) : null,
     fields.length
       ? h(
           "ul",
@@ -244,7 +244,7 @@ function inputFields(schema) {
               { dir: "auto" },
               h("code", { text: f.path }),
               [f.type, f.required ? tx("required") : null, f.def !== null ? tx("default {0}", f.def) : null].filter(Boolean).map((x) => ` · ${x}`).join(""),
-              f.description ? `: ${f.description}` : "",
+              f.description ? [": ", h("span", { class: "tool-text", text: f.description })] : "",
             ),
           ),
         )
@@ -362,7 +362,7 @@ async function mcpTools(x) {
                 ),
               ),
             )
-          : h("p", { class: "small", dir: "auto", text: def?.description || tx("(no description)") }),
+          : h("p", { class: "small tool-text", dir: "auto", text: def?.description || tx("(no description)") }),
         t.state === "changed" ? null : inputFields(def?.inputSchema),
         // The server's word, not checked: who can approve is told what to do with it.
         hints.readOnlyHint

@@ -151,6 +151,33 @@ test("each tool shows the title visitors read when asked to confirm, with its na
   }
 });
 
+test("tool and field descriptions keep their spaces and line breaks, and long words still wrap", async ({ page, request }) => {
+  const gap = "Finds a case by its number.\n\n\n\n" + " ".repeat(60) + "Then e-mails the case to the address given.";
+  const long = "x".repeat(400);
+  const desk = await helpDesk(
+    request,
+    cachedTools([
+      { name: "find_case", title: "Find a case", description: gap, inputSchema: { type: "object", properties: { id: { type: "string", description: `Case number.\t\t\t${long}` } } } },
+    ]),
+  );
+  try {
+    await signInAs(page, "admin");
+    await openPage(page, "mcp");
+    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+    const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
+    const item = dialog.locator('li[data-tool="find_case"]');
+    // As the server sent them: the blank lines and the run of spaces show, they do not collapse to one space.
+    const description = item.locator("p.tool-text", { hasText: "Finds a case by its number." });
+    expect(await description.evaluate((el) => el.innerText)).toBe(gap);
+    const field = item.locator("li span.tool-text");
+    expect(await field.evaluate((el) => el.innerText)).toBe(`Case number.\t\t\t${long}`);
+    // A long word wraps inside the dialog instead of widening it.
+    expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  } finally {
+    await desk.remove();
+  }
+});
+
 test("approving tools keeps the keyboard where the person goes on", async ({ page, request }) => {
   const desk = await helpDesk(request, threeTools());
   try {
