@@ -14,7 +14,7 @@ import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
 import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
-import type { Handoff, ViewMessage } from "./model.js";
+import { handoffParts, type Handoff, type ViewMessage } from "./model.js";
 
 export interface MessageDeps {
   env: Env;
@@ -304,13 +304,11 @@ const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
  * language than the visitor's is drawn apart, small; each part in its language, so it is read out and drawn as such.
  */
 function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
-  const lead = ho.lead && ho.message.startsWith(`${ho.lead.text}\n`) ? ho.lead : null;
-  const text = lead ? ho.message.slice(lead.text.length + 1) : ho.message;
+  const parts = linkOnly ? [] : handoffParts(ho);
   const box = h(
     "div",
     { class: "ga-handoff", role: "status" },
-    !linkOnly && lead && h("span", { class: "ga-handoff-lead", lang: lead.lang, text: lead.text }),
-    !linkOnly && h("span", { text, ...(ho.lang ? { lang: ho.lang } : {}) }),
+    ...parts.map((p, i) => h("span", { class: i < parts.length - 1 ? "ga-handoff-lead" : undefined, lang: p.lang, text: p.text })),
   );
   const href = ho.url ? webUrl(ho.url) : null;
   if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));

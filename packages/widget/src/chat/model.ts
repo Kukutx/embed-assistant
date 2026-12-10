@@ -60,6 +60,22 @@ export interface Handoff {
 /** The handoff as the server sent it: only the parts it has. */
 export const handoffOf = (r: Handoff): Handoff => ({ message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
 
+/** A text shown or read out, with its language when the server gave one. */
+export interface Part {
+  text: string;
+  lang?: string;
+}
+
+/**
+ * The handoff message in its parts: a line in the visitor's language before a text in another one, then that text (the
+ * message as one text when the line is not at its start).
+ */
+export function handoffParts(ho: Handoff): Part[] {
+  const lead = ho.lead && ho.message.startsWith(`${ho.lead.text}\n`) ? ho.lead : null;
+  const text = { text: lead ? ho.message.slice(lead.text.length + 1) : ho.message, lang: ho.lang };
+  return lead ? [lead, text] : [text];
+}
+
 /** An image or file chosen for the next question. */
 export interface PendingFile {
   blob: Blob;

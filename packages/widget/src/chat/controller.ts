@@ -9,7 +9,7 @@ import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type Part, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -33,8 +33,8 @@ export interface ChatView {
   restore(text: string): void;
   /** A message the person on the team did not get: back in the input box. */
   putBack(text: string): void;
-  /** Read out by screen readers. */
-  announce(text: string): void;
+  /** Read out by screen readers; parts each in their language. */
+  announce(text: string | Part[]): void;
   /** An error above the composer. */
   banner(text: string): void;
   /** The handoff button and the header subtitle. */

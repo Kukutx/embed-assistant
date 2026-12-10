@@ -15,6 +15,7 @@ import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
+import type { Part } from "./chat/model.js";
 import { Composer } from "./composer.js";
 import { keptAck, PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
@@ -1279,9 +1280,9 @@ class App {
     if (this.built) this.bannerSlot.replaceChildren();
   }
 
-  private announce(text: string) {
+  private announce(text: string | Part[]) {
     this.live.textContent = "";
-    setTimeout(() => (this.live.textContent = text), 50);
+    setTimeout(() => this.live.replaceChildren(...(typeof text === "string" ? [text] : text.map((p) => h("span", { lang: p.lang, text: `${p.text} ` })))), 50);
   }
 }
 

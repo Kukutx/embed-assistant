@@ -7,7 +7,7 @@ import { ApiError, needsSignIn, notTheirs } from "../client.js";
 import { errorText } from "../format.js";
 import { plainText } from "../markdown.js";
 import type { ChatController, ChatDeps } from "./controller.js";
-import { fromMessage, handoffOf, localMessage } from "./model.js";
+import { fromMessage, handoffOf, handoffParts, localMessage } from "./model.js";
 
 /** A notice's text, or its text and what is read out after it. */
 type Notice = string | [text: string, more: string];
@@ -331,8 +331,10 @@ export class Human {
     // A person was asked for: the page hears it, also when the visitor opened another chat meanwhile (then nothing shows there).
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
     if (left()) return;
-    chat.append(localMessage("notice", "", { handoff: handoffOf(r) }));
-    view.announce(r.message);
+    const handoff = handoffOf(r);
+    chat.append(localMessage("notice", "", { handoff }));
+    // As the box shows it: each part in its language.
+    view.announce(handoffParts(handoff));
     this.asked();
     this.follow(conversationId);
   }

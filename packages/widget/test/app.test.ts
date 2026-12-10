@@ -2135,6 +2135,27 @@ describe("the AI notice", () => {
     expect((await boxFor({ message: text, url, lang: "it" })).parts).toEqual([["", "it", text]]);
   });
 
+  it("a confirmation in parts asked for with the button: read out as the box shows it, each part in its language (1.0.46)", async () => {
+    const lead = "你的请求已转交给工作人员。以下是工作人员的留言（原文）：";
+    const text = "Compila il modulo al link qui sotto.";
+    const w = mount(undefined, {}, (path, method) => {
+      if (path.endsWith("/config")) return json({ ...config(), handoff: { enabled: true, url: null, label: null } });
+      if (path === "/v1/conversations/conv_1/handoff" && method === "POST")
+        return json({ message: `${lead}\n${text}`, url: null, lang: "it", lead: { text: lead, lang: "zh" }, requestedAt: OLD });
+      if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
+    const live = w.$(".ga-sr[aria-live=polite]")!;
+    await until(() => live.querySelector("span"));
+    expect([...live.querySelectorAll("span")].map((s) => [s.getAttribute("lang"), s.textContent])).toEqual([
+      ["zh", `${lead} `],
+      ["it", `${text} `],
+    ]);
+  });
+
   it("an answer that repeats the handoff message shows it once, with nothing to rate when that is all it says", async () => {
     const said = "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.";
     const answerTo = async (content: string, url: string | null) => {

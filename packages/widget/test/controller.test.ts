@@ -1027,6 +1027,8 @@ describe("a person on the team", () => {
     s.client.handoff.mockResolvedValueOnce({ ...parts, requestedAt: NOW });
     await s.chat.human.request();
     expect(s.chat.messages.at(-1)!.handoff).toEqual(parts);
+    // Read out as the box shows it, each part in its language.
+    expect(s.view.announce).toHaveBeenLastCalledWith([lead, { text: "Una persona le risponderà qui.", lang: "it" }]);
     expect(events(s, "handoff").at(-1)).toEqual({ conversationId: "conv_1", trigger: "visitor", message: parts.message, url: null });
     // A reload: both kept with their parts.
     const again = setup({ shared: s.store });
@@ -1055,7 +1057,7 @@ describe("a person on the team", () => {
     expect(s.chat.messages).toMatchObject([{ role: "notice", handoff: { message: "A person will answer here.", url: null } }]);
     expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "visitor", message: "A person will answer here.", url: null }]);
     expect(s.chat.human.pending).toBe(true);
-    expect(s.view.announce).toHaveBeenCalledWith("A person will answer here.");
+    expect(s.view.announce).toHaveBeenCalledWith([{ text: "A person will answer here.", lang: undefined }]);
   });
 
   it("a person asked for and a question sent at once share one new conversation", async () => {
