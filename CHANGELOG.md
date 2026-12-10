@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Fixes
+
+- **`pnpm rotate-secrets` reads the checkout's `.env`**, as `pnpm migrate`, `pnpm seed` and `pnpm console-access` do. In a source checkout it stopped with "Invalid configuration" unless `DATABASE_URL` and `SECRET_KEY` were set in the shell. Installed servers run `node dist/cli/rotateSecrets.js` and are not affected.
+
 ## 1.0.45
 
 ### Before you upgrade
