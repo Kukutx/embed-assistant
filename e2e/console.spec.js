@@ -135,7 +135,18 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.greeting"]') })).toContainText(`Main text: ${first.greeting}`);
     await expect(panel.locator("label", { has: page.locator('[name="texts.it.suggestions"]') })).toContainText("Empty: no suggested questions in this language.");
     // Without its own handoff message, a visitor writing Italian reads the built-in one in Italian, not the main one.
-    await expect(panel.locator("label", { has: page.locator('[name="handoff.messages.it"]') })).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
+    const messageHint = panel.locator("label", { has: page.locator('[name="handoff.messages.it"]') });
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
+    // The team's own main message reaches them as written, after one line in Italian: the hint follows the main field.
+    const mainMessage = dialog.locator('[name="handoff.message"]');
+    const builtInMessage = await mainMessage.inputValue();
+    await mainMessage.fill("Request sent. For urgent matters call 0123 456789 between 9 and 12.");
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read one line in their language, then the main message as written: “Request sent. For urgent matters call 0123 456789 between 9 and 12.”");
+    await mainMessage.fill(`Request sent. ${"Our office hours are Monday to Friday. ".repeat(5)}`);
+    await expect(messageHint).toContainText(`as written: “Request sent. ${"Our office hours are Monday to Friday. ".repeat(5).slice(0, 120 - "Request sent. ".length)}…”`);
+    await mainMessage.fill(builtInMessage);
+    await expect(messageHint).toContainText("Empty: visitors who write in this language read the built-in message, in this language.");
+    await expect(messageHint).not.toContainText("as written");
     // The tab counts the main texts it lacks: name, greeting, suggestions, disclaimer.
     const count = italian.locator(".badge");
     await expect(count).toHaveText("4");

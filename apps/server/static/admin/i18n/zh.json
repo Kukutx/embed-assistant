@@ -2228,5 +2228,7 @@
 "tools to approve on the MCP server {0}": "个工具待批准：MCP 服务器 {0}",
 "The assistant does not use them until an Owner or Admin approves them.": "在所有者或管理员批准之前，助手不会使用它们。",
 "tool to approve on the MCP server {0}": "个工具待批准：MCP 服务器 {0}",
-"The assistant does not use it until an Owner or Admin approves it.": "在所有者或管理员批准之前，助手不会使用它。"
+"The assistant does not use it until an Owner or Admin approves it.": "在所有者或管理员批准之前，助手不会使用它。",
+"Empty: visitors who write in this language read one line in their language, then the main message as written:": "留空：用这种语言书写的访客先看到一行用其语言写的说明，然后是原样的主消息：",
+"“{0}”": "“{0}”"
 }

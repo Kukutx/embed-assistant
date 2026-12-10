@@ -348,9 +348,14 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       control: messageInput,
       path: `handoff.messages.${code}`,
       value: () => messageInput.value.trim() || undefined,
-      main: () => ownText("handoff", f.handoffMessage),
-      // Without one, visitors writing this language get the built-in message in it, not the main one (i18n/messages.ts handoffMessage).
-      empty: tx("Empty: visitors who write in this language read the built-in message, in this language."),
+      // Without one, visitors writing this language read the built-in message in it, or, when the main one is the
+      // team's own, a line in their language before it as written (i18n/messages.ts handoffMessage). It follows the main field.
+      main: () => {
+        const own = ownText("handoff", f.handoffMessage);
+        return own ? tx("“{0}”", own.length > 120 ? `${own.slice(0, 120)}…` : own) : "";
+      },
+      lead: tx("Empty: visitors who write in this language read one line in their language, then the main message as written:"),
+      builtIn: tx("Empty: visitors who write in this language read the built-in message, in this language."),
       counts: () => handoffOn() && !!ownText("handoff", f.handoffMessage),
     });
     const all = [...Object.values(fields), message];
