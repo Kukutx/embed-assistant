@@ -39,6 +39,14 @@ export async function withTestDatabase(fn) {
 }
 
 /**
+ * Clears the per-address limits of password sign-ins and code steps (auth/limits.ts PER_IP: 30 in 15 minutes). Every
+ * sign-in of the run comes from one address, so a spec that signs in with a password starts each test with them unused;
+ * the limits on each account are left as they are.
+ */
+export const clearSignInLimits = () =>
+  withTestDatabase((sql) => sql`DELETE FROM rate_limits WHERE key LIKE 'auth:password:%' OR key LIKE 'auth:codes:%'`);
+
+/**
  * A page that fails the test on any uncaught script error or console error, so a broken module
  * import or a runtime error in a page shows up even when the page still looks fine.
  */

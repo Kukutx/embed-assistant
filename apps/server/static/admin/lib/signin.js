@@ -49,6 +49,9 @@ export function signInErrorText(err) {
   switch (reason(err)) {
     case "sign_in_failed":
       return tx("E-mail or password is wrong, or there were too many attempts. Wait a few minutes and try again.");
+    // Only after the right password (the server says so for no one else).
+    case "account_disabled":
+      return tx("Your access has been deactivated: ask an owner or administrator.");
     case "tenant_required":
       return tx("This e-mail and password work in more than one organization: enter the organization id.");
     case "link_invalid":

@@ -14,6 +14,7 @@ import { metrics } from "../src/lib/metrics.js";
 import { defaultLanguage, setDefaultLanguage } from "../src/i18n/messages.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { issueLink } from "../src/auth/links.js";
+import { updateUser } from "../src/auth/console.js";
 import { PER_IP } from "../src/auth/limits.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
 
@@ -157,7 +158,8 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       await t.sql`UPDATE console_users SET disabled = true WHERE id = ${off.id}`;
       const sso = await t.user("editor");
       const answers = [];
-      for (const [email, password] of [["unknown@acme.example", PW], [known.email, OTHER], [off.email, PW], [sso.email, PW]] as const) {
+      // A disabled account with a wrong password (the right one says why: see "a disabled account" below).
+      for (const [email, password] of [["unknown@acme.example", PW], [known.email, OTHER], [off.email, OTHER], [sso.email, PW]] as const) {
         const before = t.passwords.count;
         const r = await signIn(email, password);
         expect(t.passwords.count - before, email).toBe(1);
@@ -234,6 +236,256 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const before = t.passwords.count;
       expect((await signIn(email, OTHER)).status).toBe(401);
       expect(t.passwords.count - before).toBe(5);
+    });
+  });
+
+  describe("a disabled account: the right password says why, nothing else changes", () => {
+    const THIRD = "a third sentence that nobody types";
+    const DISABLED = { code: "forbidden", message: "your access has been deactivated: ask an owner or administrator", details: { reason: "account_disabled" } };
+    /** Disables or enables a person as the team page does (updateUser), in any organization. */
+    const setDisabled = async (id: string, disabled = true) => {
+      const [u] = await t.sql<{ tenant_id: string }[]>`SELECT tenant_id FROM console_users WHERE id = ${id}`;
+      expect(await updateUser(t.sql, u!.tenant_id, id, { disabled })).toMatchObject({ disabled });
+    };
+    /** The answer an unknown e-mail gets: every other failure must be the same. */
+    const generic = async () => failureBody(await signIn(`nobody-${++n}@nowhere.example`, PW));
+
+    /**
+     * Signs in as the console does, counting the hashes and the calls of the server's database client: those made
+     * before the answer, and all of them once the work after the answer (the audit log) is done too.
+     */
+    const measured = async (email: string, password: string, from = ip(), tenant?: string) => {
+      const real = t.s.sql;
+      let calls = 0;
+      let atAnswer = -1;
+      t.s.sql = new Proxy(real, { apply: (target, self, args) => (calls++, Reflect.apply(target, self, args)) });
+      const service = signIns(t.s);
+      const original = service.signIn.bind(service);
+      // Settled before the work after the answer starts (it waits for the next turn of the event loop).
+      const spy = vi.spyOn(service, "signIn").mockImplementation((input, meta) => original(input, meta).finally(() => (atAnswer = calls)));
+      const hashes = t.passwords.count;
+      try {
+        const r = await t.auth("/auth/password", { email, password, ...(tenant ? { tenant } : {}) }, { ip: from });
+        await backgroundIdle();
+        return { status: r.status, body: r.body, hashes: t.passwords.count - hashes, beforeAnswer: atAnswer, calls };
+      } finally {
+        spy.mockRestore();
+        t.s.sql = real;
+      }
+    };
+
+    it("tells a disabled person who enters the right password why, before the second factor, and nobody else", async () => {
+      const u = await account("admin");
+      await t.sql`UPDATE console_users SET totp_secret_enc = 'v1.x.y.z' WHERE id = ${u.id}`;
+      await setDisabled(u.id);
+      const r = await signIn(u.email, PW);
+      expect(r.status).toBe(403);
+      expect(failureBody(r)).toEqual(DISABLED);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      // No step after the password: no code asked, nothing waiting, no session.
+      expect(await t.sql`SELECT 1 FROM console_pending_sign_ins WHERE user_id = ${u.id}`).toHaveLength(0);
+      expect(await t.sql`SELECT 1 FROM console_sessions WHERE user_id = ${u.id}`).toHaveLength(0);
+      // A wrong password, or no password check at all, gets the one answer.
+      const wrong = await signIn(u.email, OTHER);
+      expect(wrong.status).toBe(401);
+      expect(failureBody(wrong)).toEqual(await generic());
+    });
+
+    it("keeps the one answer for a disabled account whose organization is suspended or has passwords off, or while held off", async () => {
+      const expected = await generic();
+      for (const change of ["passwords off", "suspended"] as const) {
+        const org = await createTenant(t.sql, `Org disabled ${change}`);
+        const u = await account("editor", PW, org);
+        await t.sql`UPDATE console_users SET disabled = true WHERE id = ${u.id}`;
+        await (change === "passwords off" ? t.sql`UPDATE tenants SET local_passwords = false WHERE id = ${org}` : t.sql`UPDATE tenants SET status = 'suspended' WHERE id = ${org}`);
+        const r = await measured(u.email, PW);
+        expect(r.status, change).toBe(401);
+        expect(failureBody(r), change).toEqual(expected);
+        expect(r.hashes, change).toBe(1);
+      }
+      const u = await account();
+      await setDisabled(u.id);
+      const a = ip();
+      for (let i = 0; i < 10; i++) expect((await signIn(u.email, OTHER, a)).status).toBe(401);
+      // The 11th attempt is held off: refused without looking at the password, in the time a check takes.
+      const held = await measured(u.email, PW, a);
+      expect(held.status).toBe(401);
+      expect(failureBody(held)).toEqual(expected);
+      expect(held.hashes).toBe(1);
+    });
+
+    it("answers 503 busy as before when the password queue is full, and records the attempt as disabled", async () => {
+      const u = await account();
+      await setDisabled(u.id);
+      const real = t.s.passwords;
+      const full = new HashQueue(0, 0);
+      t.s.passwords = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+        verify: () => full.run(async () => true),
+        dummy: () => full.run(async () => undefined),
+      });
+      try {
+        const r = await signIn(u.email, PW);
+        expect(r.status).toBe(503);
+        expect(r.body.error).toMatchObject({ code: "busy", details: { reason: "password_queue" } });
+      } finally {
+        t.s.passwords = real;
+      }
+      expect((await audits(u.id, "auth.login-denied")).map((x) => x.changes)).toEqual([{ reason: "disabled" }]);
+    });
+
+    it("takes the same hashes and database work before the answer, whatever the password and whether the account is disabled", async () => {
+      const on = await account();
+      const off = await account();
+      await setDisabled(off.id);
+      const paths = {
+        unknown: await measured(`nobody-${++n}@nowhere.example`, PW),
+        wrong: await measured(on.email, OTHER),
+        disabledWrong: await measured(off.email, OTHER),
+        disabledRight: await measured(off.email, PW),
+      };
+      expect(paths.disabledRight.status).toBe(403);
+      for (const [name, p] of Object.entries(paths)) {
+        expect(p.hashes, name).toBe(1);
+        expect(p.beforeAnswer, name).toBeGreaterThan(0);
+        expect(p.beforeAnswer, name).toBe(paths.unknown.beforeAnswer);
+      }
+      // After the answer, the known account's audit entry: the same work for a right and a wrong password.
+      expect(paths.disabledRight.calls).toBe(paths.disabledWrong.calls);
+      expect(paths.disabledWrong.calls).toBe(paths.wrong.calls);
+    });
+
+    it("checks the password of every account of an e-mail, disabled or not, so the hashes do not tell them apart", async () => {
+      const email = `two-${++n}@shared.example`;
+      await account("editor", PW, t.tenantId, email);
+      const d = await account("editor", OTHER, await createTenant(t.sql, `Org two ${n}`), email);
+      // Both enabled.
+      expect((await measured(email, THIRD)).hashes).toBe(2);
+      await setDisabled(d.id);
+      const paths = {
+        wrong: await measured(email, THIRD),
+        rightForTheEnabledOne: await measured(email, PW),
+        rightForTheDisabledOne: await measured(email, OTHER),
+      };
+      for (const [name, p] of Object.entries(paths)) expect(p.hashes, name).toBe(2);
+      expect(paths.wrong.status).toBe(401);
+      expect(paths.rightForTheEnabledOne.body.next).toBe("done");
+      expect(failureBody(paths.rightForTheDisabledOne)).toEqual(DISABLED);
+      expect(paths.rightForTheDisabledOne.beforeAnswer).toBe(paths.wrong.beforeAnswer);
+      expect(paths.rightForTheDisabledOne.calls).toBe(paths.wrong.calls);
+    });
+
+    it("runs as many hashes when held off as the check would, disabled accounts included", async () => {
+      const email = `held-${++n}@shared.example`;
+      await account("editor", PW, t.tenantId, email);
+      const d = await account("editor", OTHER, await createTenant(t.sql, `Org held ${n}`), email);
+      await setDisabled(d.id);
+      const a = ip();
+      for (let i = 0; i < 10; i++) await signIn(email, THIRD, a);
+      const held = await measured(email, OTHER, a);
+      expect(held.status).toBe(401);
+      expect(failureBody(held)).toEqual(await generic());
+      expect(held.hashes).toBe(2);
+    });
+
+    it("counts a right password of a disabled account as a failed attempt, holds it like one, and records it as disabled", async () => {
+      const u = await account();
+      await setDisabled(u.id);
+      const rows = async () =>
+        (await t.sql<{ address: string; failures: number; held: boolean }[]>`
+          SELECT address, failures, held_until IS NOT NULL AS held FROM console_sign_in_holds WHERE subject = ${signIns(t.s).subject(u.email)} ORDER BY address`).map((r) => ({ ...r, address: r.address === "*" ? "*" : "address" }));
+      const read = async () => {
+        const text = await (await t.app.request("/metrics")).text();
+        return Object.fromEntries([...text.matchAll(/^ga_console_password_sign_ins_total\{outcome="([^"]+)"\} (\d+)$/gm)].map((m) => [m[1], Number(m[2])]));
+      };
+      const a = ip();
+      const before = await read();
+      expect((await signIn(u.email, PW, a)).status).toBe(403);
+      const after = await read();
+      // One more refusal in the public metrics, as for any failure.
+      expect(Object.fromEntries(Object.keys(after).map((k) => [k, after[k]! - (before[k] ?? 0)]).filter(([, d]) => d !== 0))).toEqual({ refused: 1 });
+      expect(await rows()).toEqual([{ address: "*", failures: 1, held: false }, { address: "address", failures: 1, held: false }]);
+      for (let i = 0; i < 9; i++) expect((await signIn(u.email, PW, a)).status).toBe(403);
+      // The 11th starts the hold: the one answer, even with the right password.
+      const held = await signIn(u.email, PW, a);
+      expect(held.status).toBe(401);
+      expect(failureBody(held)).toEqual(await generic());
+      expect((await audits(u.id, "auth.login-denied")).map((x) => x.changes)).toEqual(Array.from({ length: 10 }, () => ({ reason: "disabled" })));
+      expect((await audits(u.id, "auth.locked")).map((x) => x.changes)).toEqual([{ cause: "password", seconds: 900 }]);
+      // A disabled account is never mailed about holds.
+      expect(t.mail.to(u.email)).toHaveLength(0);
+    });
+
+    it("signs in the enabled account that the password works for, and says disabled only when every account it works for is", async () => {
+      const email = `orgs-${++n}@shared.example`;
+      const beta = await createTenant(t.sql, `Beta ${n}`);
+      const gamma = await createTenant(t.sql, `Gamma ${n}`);
+      const a = await account("editor", PW, t.tenantId, email);
+      const d = await account("editor", PW, beta, email);
+      await setDisabled(d.id);
+      // The same password for an enabled and a disabled account: the enabled one signs in.
+      expect((await signIn(email, PW)).body).toMatchObject({ next: "done", user: { id: a.id } });
+      // Asked in the disabled account's organization: only that account is checked.
+      expect(failureBody(await signIn(email, PW, ip(), beta))).toEqual(DISABLED);
+      // Two enabled accounts take it: the organization is asked, as before.
+      await account("editor", PW, gamma, email);
+      expect((await signIn(email, PW)).body.error.details.reason).toBe("tenant_required");
+      // A password only the disabled account has.
+      await t.sql`UPDATE console_users SET password_hash = ${await t.passwords.hash(OTHER)} WHERE id = ${d.id}`;
+      expect(failureBody(await signIn(email, OTHER))).toEqual(DISABLED);
+      // Every account it works for is disabled.
+      await t.sql`UPDATE console_users SET disabled = true WHERE lower(email) = ${email}`;
+      expect(failureBody(await signIn(email, PW))).toEqual(DISABLED);
+      // A password none of them has: the one answer.
+      expect(failureBody(await signIn(email, THIRD))).toEqual(await generic());
+    });
+
+    it("checks the enabled accounts first: a disabled one never takes the place of one that may sign in", async () => {
+      const email = `six-${++n}@shared.example`;
+      const made = [];
+      for (let i = 0; i < 6; i++) made.push(await createTenant(t.sql, `Org six ${n}.${i}`));
+      // In the order the accounts of an e-mail are read.
+      const orgs = (await t.sql<{ id: string }[]>`SELECT id FROM tenants WHERE id IN ${t.sql(made)} ORDER BY id`).map((r) => r.id);
+      const off = await account("editor", PW, orgs[0], email);
+      await setDisabled(off.id);
+      for (const org of orgs.slice(1, 5)) await account("editor", OTHER, org, email);
+      const last = await account("editor", THIRD, orgs[5], email);
+      const before = t.passwords.count;
+      expect((await signIn(email, THIRD)).body).toMatchObject({ next: "done", user: { id: last.id } });
+      expect(t.passwords.count - before).toBe(5);
+    });
+
+    it("signs in as before once enabled again, second factor included", async () => {
+      const u = await account("editor");
+      await t.sql`UPDATE console_users SET totp_secret_enc = 'v1.x.y.z' WHERE id = ${u.id}`;
+      const owner = await account("admin");
+      for (const p of [u, owner]) {
+        await setDisabled(p.id);
+        expect(failureBody(await signIn(p.email, PW))).toEqual(DISABLED);
+        await setDisabled(p.id, false);
+      }
+      expect((await signIn(u.email, PW)).body).toEqual({ next: "second-factor", pending: expect.any(String), methods: ["totp"] });
+      // An admin without a second factor sets one up first, as before.
+      expect((await signIn(owner.email, PW)).body).toEqual({ next: "setup", pending: expect.any(String), postponable: false, dueAt: null });
+    });
+
+    it("sends no set-password link to a disabled account, with the same answer as for any e-mail", async () => {
+      const u = await account();
+      await setDisabled(u.id);
+      const r = await t.auth("/auth/forgot-password", { email: u.email }, { ip: ip() });
+      expect(r.status).toBe(202);
+      expect(r.body).toBeNull();
+      await backgroundIdle();
+      expect(t.mail.to(u.email)).toHaveLength(0);
+      expect(await audits(u.id, "auth.password-reset-requested")).toHaveLength(0);
+    });
+
+    it("leaves admin keys as they are: a key works, a wrong one gets its own answer", async () => {
+      const u = await account();
+      await setDisabled(u.id);
+      expect((await t.admin("GET", "/me")).body).toMatchObject({ type: "api_key" });
+      const wrong = await t.call("ga_admin_not_a_key_0000000000000000000000", "GET", "/me");
+      expect(wrong.status).toBe(401);
+      expect(wrong.body.error).toEqual({ code: "invalid_key", message: "this key is not valid: check it, or ask for a new one", requestId: expect.any(String) });
     });
   });
 
