@@ -315,6 +315,9 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     pending.push(fn);
     void loadApp();
   };
+  /** The server refused this widget here (a site it does not allow, no such widget): like its button, the chat stays shut. */
+  let refused = false;
+  const show = (fn: (a: AppHandle) => void) => refused || withApp(fn);
 
   /** Runs one queued command: ["open"], ["ask", "…"], ["on", "message", fn]… Only the API's own methods. */
   const run = (command: unknown) => {
@@ -330,17 +333,17 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
 
   const api: MAiAApi = {
     version: __VERSION__,
-    open: () => withApp((a) => a.open()),
+    open: () => show((a) => a.open()),
     close: () => app?.close(),
-    toggle: () => withApp((a) => a.toggle()),
-    ask: (q) => withApp((a) => a.ask(q)),
+    toggle: () => show((a) => a.toggle()),
+    ask: (q) => show((a) => a.ask(q)),
     search: (q, opts) =>
       new Promise((resolve, reject) => {
         if (typeof q !== "string" || !q.trim()) return reject(new TypeError("[m-ai-a] search needs a query"));
         if (!app) failed.push(reject);
         withApp((a) => a.search(q, opts?.limit).then(resolve, reject));
       }),
-    showHelp: (o) => withApp((a) => a.showHelp(o)),
+    showHelp: (o) => show((a) => a.showHelp(o)),
     setContext: (ctx) => {
       initial.context = { ...initial.context, ...ctx };
       app?.setContext(ctx);
@@ -434,7 +437,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     // Prefetch public config (HTTP-cached) to theme the launcher and confirm the site is allowed.
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`config ${res.status}`);
+        if (!res.ok) {
+          // Refused, not a failure that may pass (the network, the server, too many requests).
+          refused = res.status < 500 && res.status != 429;
+          throw new Error(`config ${res.status}`);
+        }
         type Texts = { launcherLabel?: string | null; teaser?: string | null };
         const cfg = (await res.json()) as LanguageConfig & {
           theme: SavedTheme & Look & Texts & { position: string; teaserDelay?: number };
@@ -460,6 +467,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       })
       .catch((err: Error) => {
         console.warn("[m-ai-a] widget unavailable on this site:", err.message);
+        // A chat the page opened meanwhile goes too.
+        if (refused) {
+          app?.destroy();
+          host.remove();
+        }
         emit("error", { code: "config_failed", message: err.message });
       });
   };

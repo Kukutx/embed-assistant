@@ -126,7 +126,7 @@ The Overview alert "The knowledge source … could not be updated" means the sam
 | The page is cached (an old version without the code) | It appears after a forced reload (Ctrl+F5) | Ask the web team to clear the site's cache |
 | The code has `data-launcher="false"` | The chat opens only from the site's own button | Expected; check that button |
 
-If the chat opens but says "The assistant is not available on this page.", the address is not allowed: see the first row.
+On an address that is not allowed, `MAiA.open()` and the site's own chat buttons open nothing either. If a chat already open says "The assistant is not available on this page.", the address stopped being allowed after the page was loaded: see the second row.
 
 ### Visitors see the sign-in message
 

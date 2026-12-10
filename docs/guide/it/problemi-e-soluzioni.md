@@ -126,7 +126,7 @@ L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha 
 | La pagina è in cache (una versione vecchia senza il codice) | Compare dopo un ricaricamento forzato (Ctrl+F5) | Chiedi al gruppo web di svuotare la cache del sito |
 | Il codice contiene `data-launcher="false"` | La chat si apre solo dal pulsante del sito | È il comportamento previsto: controlla quel pulsante |
 
-Se la chat si apre ma dice «L'assistente non è disponibile in questa pagina.», l'indirizzo non è autorizzato: vedi la prima riga.
+Su un indirizzo non autorizzato non aprono nulla neppure `MAiA.open()` e i pulsanti del sito che aprono la chat. Se una chat già aperta dice «L'assistente non è disponibile in questa pagina.», l'indirizzo non è più autorizzato da dopo il caricamento della pagina: vedi la seconda riga.
 
 ### I visitatori vedono il messaggio di accesso
 

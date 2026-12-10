@@ -462,3 +462,66 @@ describe("loader, a paused widget (1.0.45)", () => {
     expect(app.ctx().launcher).toBe(launcher());
   });
 });
+
+describe("loader, a widget the server refuses on this page (1.0.46)", () => {
+  /** The settings answered with `status` (403: a site the widget does not allow; 404: no such widget). */
+  const refusedWith = (status: number) =>
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status, json: async () => ({ error: { code: "forbidden", message: "no" } }) }) as unknown as Response);
+  /** A chat UI that records what the loader asks of it. */
+  function recordingApp() {
+    const calls: string[] = [];
+    const handle = { open: () => calls.push("open"), close() {}, toggle: () => calls.push("toggle"), ask: () => calls.push("ask"), setContext() {}, identify() {}, search: async () => [], showHelp: () => calls.push("showHelp"), destroy: () => calls.push("destroy"), isOpen: () => false };
+    let mounted = 0;
+    window.__mAiAMount = () => (mounted++, handle as AppHandle);
+    return { calls, mounted: () => mounted };
+  }
+
+  it("refused: the page's own open(), toggle(), ask() and showHelp() open nothing, as the button is hidden", async () => {
+    for (const status of [403, 404]) {
+      api()?.destroy();
+      document.body.innerHTML = "";
+      refusedWith(status);
+      const app = recordingApp();
+      const errors: unknown[] = [];
+      (g.MAiA as unknown) = [["on", "error", (e: unknown) => errors.push(e)]];
+      await load({ "data-widget-id": "wgt_1" });
+      await vi.waitFor(() => expect(errors).toEqual([{ code: "config_failed", message: `config ${status}` }]));
+      api().open();
+      api().toggle();
+      api().ask("Orari?");
+      api().showHelp();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(app.mounted(), String(status)).toBe(0);
+      // Nothing of the widget is left on the page; its API stays, so the page's own calls do not fail.
+      expect(document.querySelector("[data-m-ai-a]")).toBeNull();
+      expect(typeof api().open).toBe("function");
+    }
+  });
+
+  it("a chat the page opened before the refusal goes", async () => {
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)));
+    const app = recordingApp();
+    await load({ "data-widget-id": "wgt_1" });
+    api().open();
+    await vi.waitFor(() => expect(app.calls).toEqual(["open"]));
+    answer({ ok: false, status: 403, json: async () => ({}) } as unknown as Response);
+    await vi.waitFor(() => expect(app.calls).toEqual(["open", "destroy"]));
+    expect(document.querySelector("[data-m-ai-a]")).toBeNull();
+  });
+
+  it("a failure that may pass (the network, the server, too many requests): the page can still open the chat, which tries again", async () => {
+    for (const fail of [500, 503, 429, 0]) {
+      api()?.destroy();
+      document.body.innerHTML = "";
+      if (fail) refusedWith(fail);
+      else fetchMock.mockImplementationOnce(async () => Promise.reject(new TypeError("Failed to fetch")));
+      const app = recordingApp();
+      await load({ "data-widget-id": "wgt_1" });
+      await new Promise((r) => setTimeout(r, 10));
+      api().open();
+      await vi.waitFor(() => expect(app.calls, String(fail)).toEqual(["open"]));
+      expect(document.querySelector("[data-m-ai-a]")).not.toBeNull();
+    }
+  });
+});
