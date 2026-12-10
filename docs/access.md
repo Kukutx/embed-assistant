@@ -117,7 +117,7 @@ Owners and admins cannot remove their last second factor. Adding or removing a f
 
 ## Passwords and single sign-on
 
-Each organization has its own switch: **Allow passwords in this organization** (*Team and sign-in → Passwords*, `localPasswords` in `PATCH /v1/admin/settings`).
+Each organization has its own switch: **Allow passwords in this organization** (*Team and sign-in → Passwords*, shown once single sign-on is saved or while passwords are off; `localPasswords` in `PATCH /v1/admin/settings`).
 
 - **Turned off by single sign-on.** When an enabled owner first signs in with the organization's single sign-on, its passwords are turned off. This happens once per set-up: if an owner turns passwords back on, they stay on; a new issuer, or removing single sign-on and setting it up again, is a new set-up. Saving the settings alone never turns them off, so a mistyped client, secret or domain cannot lock everyone out. It is audited as a `settings.update` by `system`, and the owners are told by e-mail. Organizations that used single sign-on before 1.0.44 start with passwords off. This default was approved for the product; an owner can change it.
 - **Turned off or on by an owner.** Off needs single sign-on enabled (`409 sso_required`) and an enabled owner who has signed in with it since its issuer, client, secret or e-mail domains last changed (`409 sso_owner_required`; `ownerLinked` in `GET /v1/admin/sso` says whether one has). Turning them on again lists the people who still have a password from before: their passwords are cleared unless the owner ticks **Keep their passwords** (`keepPasswords: true`), because a password unused since single sign-on took over may be old or known to others. Second factors stay.

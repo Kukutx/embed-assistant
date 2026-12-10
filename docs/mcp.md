@@ -9,7 +9,7 @@ Both use Streamable HTTP. The current protocol revision (2026-07-28, stateless) 
 
 ## The `/mcp` server
 
-1. Create an API key with the **mcp** scope (console → *Settings* → *API keys*, or `POST /v1/admin/keys` with `{ "name": "ide", "scopes": ["mcp"], "access": ["public", "staff"] }`). The key's **access tags** decide what it can read, exactly like a signed-in visitor's groups.
+1. Create an API key with the scope **Knowledge for AI tools (MCP)** (`mcp`; console → *Settings* → *API keys*, or `POST /v1/admin/keys` with `{ "name": "ide", "scopes": ["mcp"], "access": ["public", "staff"] }`). The key's access tags (**Knowledge the key may read**) decide what it can read, exactly like a signed-in visitor's groups.
 2. Add the server to your MCP client:
 
 ```json

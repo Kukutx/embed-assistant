@@ -25,7 +25,7 @@ What is on the page, from top to bottom:
    - **Questions without an answer**: questions that found nothing in your knowledge;
    - **Helpful ratings**: the share of positive ratings.
 3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
-4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.
+4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, AI models near or past their end date, paused widgets, and widgets with readiness items to complete. Each line links to the page where you fix it.
 5. **Health and forecast**: see below.
 6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
 
@@ -594,6 +594,8 @@ Who supplies and runs this installation, for the documents a data-protection off
 ### API keys
 
 Keys for technical integrations. Under **Scope** choose **Knowledge for AI tools (MCP)**, offered first (lets other AI tools read your knowledge; **Knowledge the key may read** limits what they read), or **Full admin access** (the whole admin interface). **Create key** shows the key only once. **Rename** changes only the name (shown at the bottom of the menu while someone is signed in with that key); the key keeps working. **Revoke** stops it at once; the key you are signed in with cannot be revoked (sign in another way first). Only an **Owner** can create, rename or revoke a key with **Full admin access**; an **Admin** reads "Only an Owner can change this key." next to it. Create keys only when technical support asks, and revoke the ones nobody uses (see **Last used**).
+
+Keys made before version 1.0.45 start with `ea_admin_` or `ea_mcp_` instead of `ga_admin_` or `ga_mcp_`: they still work, but may stop from version 1.0.48. Create a new key, switch the integration to it, then **Revoke** the old one.
 
 ### Erase a visitor's data
 

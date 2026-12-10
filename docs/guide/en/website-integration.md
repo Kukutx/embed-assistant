@@ -195,7 +195,7 @@ Then tell the console administrator the date of going live, so they watch the **
 
 ## Pages with the code of an older version
 
-Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old ones still work, so a page needs no change now; switch to the new ones when you next edit it:
+Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old ones still work, except the class names inside the chat (last row), so most pages need no change now; switch to the new ones when you next edit them:
 
 | Before 1.0.45 | Now |
 |---|---|
@@ -203,6 +203,7 @@ Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old one
 | `[data-embed-assistant]`, `data-ea-*`, `--ea-*` in the site's stylesheet | `[data-m-ai-a]`, `data-ga-*`, `--ga-*` ([theming](../../theming.md)) | <!-- alias until 1.0.48 -->
 | `embed_assistant.php` and `ea_widget(...)` | `m_ai_a.php` and `ga_widget(...)` | <!-- alias until 1.0.48 -->
 | `EA-Signature`, `EA-User-Id`... checked by your backend | `GA-Signature`, `GA-User-Id`... ([tools](../../tools.md)) | <!-- alias until 1.0.48 -->
+| Class names inside the chat (`ea-*`), used by a script or an end-to-end test | `ga-*`, with **no alias**: switch now. They were never meant to be used; style the chat with the `--ga-*` tokens and `data-ga-*` variants ([theming](../../theming.md)) | <!-- renamed in 1.0.45, no alias -->
 
 Conversations kept in visitors' browsers carry over by themselves. The address `/widget/loader.js` and the `data-*` options of the script tag did not change.
 

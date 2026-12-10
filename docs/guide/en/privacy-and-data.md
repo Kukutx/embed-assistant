@@ -2,7 +2,7 @@
 
 A sheet for the data protection officer (DPO) or privacy officer of the organization that runs the assistant, whether a public administration or a private company. It describes what the software does with personal data and which choices are left to you.
 
-> **This is information to support your own assessment, not legal advice.** It describes the software as delivered (version 1.0.42). Your installation may differ in where it runs, which providers it uses and how long backups are kept: technical support can confirm the details.
+> **This is information to support your own assessment, not legal advice.** It describes the software as delivered (version 1.0.46). Your installation may differ in where it runs, which providers it uses and how long backups are kept: technical support can confirm the details.
 
 Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-processed) · [Automatic masking](#automatic-masking-and-its-limits) · [Where data is stored](#where-data-is-stored) · [Who receives data](#who-receives-data) · [Retention](#retention) · [Requests from the people concerned](#requests-from-the-people-concerned) · [Access control and audit log](#access-control-and-audit-log) · [Security measures](#security-measures) · [In the visitor's browser](#in-the-visitors-browser) · [AI transparency](#ai-transparency) · [Checklist for the DPO](#checklist-for-the-dpo) · [Decisions for the organization](#what-the-organization-must-decide) · [Privacy notice template](#privacy-notice-template)
 
@@ -32,6 +32,7 @@ Contents: [At a glance](#at-a-glance) · [What data is processed](#what-data-is-
 | **Staff data** | Console users' name, e-mail, role and sign-ins (with IP address and browser); for password sign-ins, the password as a one-way hash and the two-step verification data (authenticator secret encrypted, passkeys with their names, recovery codes as one-way codes); the audit log with each person's changes and IP address | Data of your staff |
 | **Technical counters** | Limits per visitor and per IP address are counted under a one-way code, not the address itself | Kept at most 2 days |
 | **Usage totals** | Per widget and day: the model tokens used and the number of answers | Numbers only: no text, no visitor id. They stay when a conversation is deleted, so the daily token budget and the usage figures still count it |
+| **Usage export** (**Overview → Export**) | Counts, tokens and estimated cost per period and per assistant, widget or model | Numbers only: no text, no visitor id |
 | **Server logs** | Technical logs of the server, which may contain IP addresses | Kept as decided by whoever runs the server |
 
 Not collected: no cookies, no tracking across sites, no advertising profiles. IP addresses are not stored with conversations.
@@ -166,6 +167,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 - [ ] **Data processing agreement** with the AI model provider: purposes, sub-processors, no use of your data to train models, deletion of what the provider keeps.
 - [ ] **Transfers outside the EEA**: where the provider processes data; adequacy decision or standard contractual clauses; prefer EU regions or a model on your own servers when possible.
 - [ ] **Record of processing activities** (Art. 30) updated.
+- [ ] **Vendor details** filled in (**Settings → Vendor details**: who supplies and runs the installation, contacts, support period, hosting provider and country), for the record of processing and tenders.
 - [ ] **Retention** decided and set in **Settings**; backup retention known.
 - [ ] **Privacy notice** updated (see the template below) and linked in the widget.
 - [ ] **AI transparency**: the default disclaimer, or your own, in every assistant.

@@ -25,7 +25,7 @@ Dall'alto verso il basso trovi:
    - **Domande senza risposta**: domande per cui non sono stati trovati contenuti;
    - **Valutazioni positive**: la quota di valutazioni favorevoli.
 3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
-4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, widget sospesi. Ogni riga porta alla pagina in cui intervenire.
+4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, modelli di IA vicini o oltre la data di fine, widget sospesi e widget con punti da completare prima della pubblicazione. Ogni riga porta alla pagina in cui intervenire.
 5. **Stato e previsioni**: vedi sotto.
 6. **Consumi e prestazioni** (chiuso per impostazione predefinita): token, tempi di risposta ed elenco degli alias dei modelli. Interessa soprattutto l'assistenza tecnica.
 
@@ -594,6 +594,8 @@ Chi fornisce e gestisce questa installazione, per i documenti che chiedono il DP
 ### Chiavi API
 
 Chiavi per le integrazioni tecniche. In **Ambito** scegli **Contenuti per strumenti di IA (MCP)**, proposto per primo (permette ad altri strumenti di IA di leggere i tuoi contenuti; **Contenuti che la chiave può leggere** limita che cosa possono leggere), oppure **Accesso completo di amministrazione** (tutta l'interfaccia di amministrazione). **Crea la chiave** la mostra una sola volta. **Rinomina** cambia solo il nome (che compare in fondo al menu quando qualcuno accede con quella chiave); la chiave continua a funzionare. **Revoca** la disattiva subito; la chiave con cui hai effettuato l'accesso non si può revocare (accedi prima in un altro modo). Solo un **Proprietario** può creare, rinominare o revocare una chiave con **Accesso completo di amministrazione**; un **Amministratore** vede accanto la scritta «Solo un Proprietario può modificare questa chiave.». Crea chiavi solo su richiesta dell'assistenza tecnica e revoca quelle inutilizzate (controlla **Ultimo utilizzo**).
+
+Le chiavi create prima della versione 1.0.45 iniziano con `ea_admin_` o `ea_mcp_` invece che con `ga_admin_` o `ga_mcp_`: funzionano ancora, ma dalla versione 1.0.48 possono smettere di funzionare. Crea una chiave nuova, passala all'integrazione, poi **Revoca** quella vecchia.
 
 ### Cancellare i dati di un visitatore
 

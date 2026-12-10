@@ -197,11 +197,11 @@
       "id": "alias-docs",
       "pattern": "`EA-(?:Signature|Conversation-Id|User-Id)`|`ea_admin_`|`ea_mcp_`|formerly embed-assistant-ingest|`embed-assistant`|`embed_assistant\\.\\*`|`ea_runs_total`|`--ea-\\*`|`\\[data-embed-assistant\\]`|`data-ea-\\*`|`ea-\\*`|`window\\.EmbedAssistant(?:Config)?`|`embed-assistant:loaded`|`embed_assistant\\.php`|`ea_widget\\(\\.\\.\\.\\)`",
       "line": "1\\.0\\.4[58]",
-      "count": { "docs/api.md": 2, "docs/configuration.md": 4, "docs/guide/en/getting-started.md": 1, "docs/guide/en/website-integration.md": 10, "docs/guide/it/integrazione-sito.md": 10, "docs/guide/it/per-iniziare.md": 1, "docs/operations.md": 2, "docs/theming.md": 5, "docs/tools.md": 3 },
-      "files": ["docs/tools.md", "docs/api.md", "docs/configuration.md", "docs/operations.md", "docs/theming.md", "docs/guide/en/website-integration.md", "docs/guide/it/integrazione-sito.md", "docs/guide/en/getting-started.md", "docs/guide/it/per-iniziare.md"],
+      "count": { "docs/api.md": 2, "docs/configuration.md": 4, "docs/guide/en/admin-guide.md": 2, "docs/guide/en/getting-started.md": 1, "docs/guide/en/website-integration.md": 11, "docs/guide/it/guida-amministratori.md": 2, "docs/guide/it/integrazione-sito.md": 11, "docs/guide/it/per-iniziare.md": 1, "docs/operations.md": 2, "docs/theming.md": 5, "docs/tools.md": 3 },
+      "files": ["docs/tools.md", "docs/api.md", "docs/configuration.md", "docs/operations.md", "docs/theming.md", "docs/guide/en/website-integration.md", "docs/guide/it/integrazione-sito.md", "docs/guide/en/getting-started.md", "docs/guide/it/per-iniziare.md", "docs/guide/en/admin-guide.md", "docs/guide/it/guida-amministratori.md"],
       "examples": ["`EA-Signature`", "`window.EmbedAssistant`", "`--ea-*`", "`ea_widget(...)`"],
       "ref": "aliases 1 to 16, removed in 1.0.48 at the earliest",
-      "why": "The notes that tell sites and operators which old names still work until 1.0.48 and what to switch to (theming, website integration in English and Italian, action headers, keys and the admin keys in the getting-started guides, crawler, tracing, metrics). They go with the aliases."
+      "why": "The notes that tell sites and operators which old names still work until 1.0.48 and what to switch to (theming, website integration in English and Italian, action headers, keys and the admin keys in the getting-started and admin guides, the widget's class names that have no alias, crawler, tracing, metrics). They go with the aliases."
     },
     {
       "id": "alias-install-kit",

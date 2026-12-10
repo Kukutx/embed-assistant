@@ -57,4 +57,4 @@ Ten minutes after it starts, 1.0.45 moves the stored secrets (model connection A
 
   The order matters: a 1.0.45 server still running would move the secrets forward again.
 
-An earlier version started without this answers, but cannot use those secrets: its log and the console's *Needs attention* list them, and nothing is lost. Do not rotate or re-enter these secrets on the earlier version: it says the widget's identity secret must be rotated, and rotating it breaks every site backend that signs user tokens with it. Set the version line back to 1.0.45 and do steps 1 to 3.
+An earlier version started without this answers, but cannot use those secrets: its log and the console's *Overview → Health and forecast* list them, and nothing is lost. Do not rotate or re-enter these secrets on the earlier version: it says the widget's identity secret must be rotated, and rotating it breaks every site backend that signs user tokens with it. Set the version line back to 1.0.45 and do steps 1 to 3.

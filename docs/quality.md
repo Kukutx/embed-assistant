@@ -152,9 +152,10 @@ The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome
 - **Conversations**, **Resolved by the assistant** (same rule as Insights, below), **Handed to a person**, **Questions without an answer** and **Helpful ratings**. Counts change in percent, rates in percentage points; green and red show whether the change is good, not whether the number went up.
 - Periods are whole calendar days in the viewer's time zone, today so far included. The previous period ends at the same time of day, so a morning look compares mornings.
 - **Conversations per day**, with resolved and handed-off counts on hover.
-- **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
+- **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed, MCP servers that cannot be reached, AI models near or past their end date, paused widgets and widgets with readiness items to complete, each linking to where it is fixed.
 - **Health and forecast**: alerts in plain words (a model that keeps failing over, failed or slow answers, daily budgets running out, storage, failed syncs), then who answered, speed, budgets, storage and an estimated cost ([operations.md](operations.md#capacity-and-forecast)).
 - Tokens, response times and model aliases are folded away under *Usage and performance*.
+- **Export** downloads the figures as CSV: next to the period buttons per day, and under *Usage and performance* per hour, day or month, for the whole organization or per assistant, widget or model ([usage export](api.md#usage-export)).
 
 ## Insights
 
