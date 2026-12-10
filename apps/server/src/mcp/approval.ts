@@ -16,8 +16,11 @@ import type { McpServerRow } from "./servers.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
-/** An approval as stored in `mcp_servers.approved_tools` (`approvedAt` as written, normalized when shown). */
-export type StoredApproval = McpApprovedTool;
+/**
+ * An approval as stored in `mcp_servers.approved_tools` (`approvedAt` as written, normalized when shown). Migration 055
+ * leaves out the digest of one it cleaned: approvalsOf works it out again.
+ */
+export type StoredApproval = Omit<McpApprovedTool, "digest"> & { digest?: string | null };
 
 const HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const;
 
@@ -31,8 +34,8 @@ export function cut(s: string, max: number): string {
  * Characters a person does not see: format characters (Unicode category Cf: zero-width characters, direction marks,
  * the tag block U+E0000–E007F…) and the other default-ignorable code points of the Unicode standard, which are drawn
  * as nothing (variation selectors U+FE00–FE0F and U+E0100–E01EF, the combining grapheme joiner, Hangul fillers…).
- * They can carry text a person reviewing a tool does not see. Marks that show, such as accents, are kept (migration
- * 047 removed the format characters from stored tools).
+ * They can carry text a person reviewing a tool does not see. Marks that show, such as accents, are kept. Migration
+ * 055 removes the same from stored tools (047 removed Cf).
  */
 const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
@@ -82,15 +85,49 @@ const annotationsOf = (t: McpRemoteTool): McpToolAnnotations => t.annotations ??
 /** The digest of a cached tool (worked out for a list cached before 1.0.45). */
 export const digestOf = (t: McpRemoteTool): string => t.digest ?? toolDigest({ ...t, annotations: annotationsOf(t) });
 
-export const approvalsOf = (row: Pick<McpServerRow, "approved_tools">): StoredApproval[] => row.approved_tools ?? [];
+/** JSON of the texts, to tell whether removing invisible characters changed any. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * The tools the server lists, the first of each name only. A refresh keeps only the first already; a list an older
- * release cached (after a rollback) may still repeat a name.
+ * A cached tool as a refresh keeps it now. A list an older release cached (also during an upgrade, from a server
+ * still on that release) may hold invisible characters: they are removed and the tool marked `hidden_characters`.
+ * The digest is that of the texts kept, worked out again when they changed here or in migration 055 (which leaves it
+ * out). A list cached before 1.0.45 has neither hints nor a digest, and keeps it so.
+ */
+export function keptTool(t: McpRemoteTool): McpRemoteTool {
+  const texts = { name: t.name, title: t.title ?? null, description: t.description, inputSchema: t.inputSchema, ...(t.annotations ? { annotations: t.annotations } : {}) };
+  const kept = withoutHidden(texts);
+  const changed = !same(kept, texts);
+  if (!changed && (t.digest !== undefined || !t.annotations)) return t;
+  const warnings = changed && !t.warnings?.includes("hidden_characters") ? [...(t.warnings ?? []), "hidden_characters" as const] : t.warnings;
+  return {
+    ...t,
+    ...kept,
+    ...(kept.annotations ? { digest: toolDigest({ ...kept, annotations: kept.annotations }) } : {}),
+    ...(warnings ? { warnings } : {}),
+  };
+}
+
+/**
+ * An approval as the model may read it: without invisible characters (one made by an older release may hold some).
+ * Its digest is then that of the definition kept; null (recorded at the upgrade to 1.0.45) stays null.
+ */
+function keptApproval(a: StoredApproval): StoredApproval {
+  const texts = { name: a.name, title: a.title ?? null, description: a.description, inputSchema: a.inputSchema, annotations: a.annotations ?? {} };
+  const kept = withoutHidden(texts);
+  if (same(kept, texts) && a.digest !== undefined) return a;
+  return { ...a, ...kept, digest: a.digest === null ? null : toolDigest(kept) };
+}
+
+export const approvalsOf = (row: Pick<McpServerRow, "approved_tools">): StoredApproval[] => (row.approved_tools ?? []).map(keptApproval);
+
+/**
+ * The tools the server lists (keptTool), the first of each name only and none without a name. A refresh keeps only
+ * the first already; a list an older release cached (after a rollback) may still repeat a name.
  */
 export function listedTools(row: Pick<McpServerRow, "tools">): McpRemoteTool[] {
   const seen = new Set<string>();
-  return row.tools.filter((t) => !seen.has(t.name) && seen.add(t.name));
+  return row.tools.map(keptTool).filter((t) => t.name && !seen.has(t.name) && seen.add(t.name));
 }
 
 type Change = McpToolStatus["changes"][number];
