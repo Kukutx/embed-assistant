@@ -237,8 +237,22 @@ export function toOpenAIMessages(turns: ChatTurn[]): Record<string, unknown>[] {
  */
 export const EMBEDDING_BYTES_PER_TEXT = 256 * 1024;
 
-/** The most an embeddings answer for `texts` texts is read: room for each vector, and never less than MODEL_RESPONSE_MAX_BYTES. */
-export const embeddingsAnswerBytes = (texts: number): number => Math.max(responseLimits().bodyBytes, texts * EMBEDDING_BYTES_PER_TEXT);
+/** The most any embeddings answer is read, whatever the batch (MODEL_RESPONSE_MAX_BYTES goes no higher either). */
+export const EMBEDDINGS_ANSWER_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * The most an embeddings answer for `texts` texts is read: room for each vector, never less than MODEL_RESPONSE_MAX_BYTES
+ * and never more than EMBEDDINGS_ANSWER_MAX_BYTES.
+ */
+export const embeddingsAnswerBytes = (texts: number): number =>
+  Math.min(EMBEDDINGS_ANSWER_MAX_BYTES, Math.max(responseLimits().bodyBytes, texts * EMBEDDING_BYTES_PER_TEXT));
+
+/** A start-up warning when batches of `batch` texts may need more than EMBEDDINGS_ANSWER_MAX_BYTES; null when they fit. */
+export function embeddingsBatchWarning(batch: number | undefined, setting: string): string | null {
+  if (!batch || batch * EMBEDDING_BYTES_PER_TEXT <= EMBEDDINGS_ANSWER_MAX_BYTES) return null;
+  const most = EMBEDDINGS_ANSWER_MAX_BYTES / EMBEDDING_BYTES_PER_TEXT;
+  return `${setting} is ${batch}: an embeddings answer is read up to 256 MiB, room for ${most} large vectors; with more texts per request, an answer of long vectors fails as too large. Set ${most} or less if it does`;
+}
 
 export class OpenAICompatibleEmbeddings implements EmbeddingModel {
   readonly id: string;

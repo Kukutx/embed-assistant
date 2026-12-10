@@ -7,11 +7,11 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { checkConfig, loadConfig } from "../src/config.js";
 import { buildChatModel, connectionError, listProviderModels, testConnection } from "../src/models/connections.js";
 import { DEFAULT_RESPONSE_MAX_BYTES, DEFAULT_STREAM_LINE_MAX_BYTES, DEFAULT_STREAM_MAX_BYTES, ResponseTooLarge, responseLimits, setResponseLimits } from "../src/models/limits.js";
 import { HttpReranker } from "../src/models/rerank.js";
-import { EMBEDDING_BYTES_PER_TEXT, embeddingsAnswerBytes, OpenAICompatibleChat, OpenAICompatibleEmbeddings } from "../src/models/openaiCompatible.js";
+import { EMBEDDING_BYTES_PER_TEXT, EMBEDDINGS_ANSWER_MAX_BYTES, embeddingsAnswerBytes, OpenAICompatibleChat, OpenAICompatibleEmbeddings } from "../src/models/openaiCompatible.js";
 import { readSseData } from "../src/models/sse.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createSql } from "../src/db/pool.js";
@@ -366,6 +366,9 @@ describe("model server answers within limits", () => {
     expect(vectors.map((v) => v.length)).toEqual(Array(64).fill(4096));
     expect(embeddingsAnswerBytes(64)).toBe(64 * EMBEDDING_BYTES_PER_TEXT);
     expect(embeddingsAnswerBytes(1)).toBe(DEFAULT_RESPONSE_MAX_BYTES);
+    // Never past 256 MiB, whatever the batch.
+    expect(embeddingsAnswerBytes(1024)).toBe(EMBEDDINGS_ANSWER_MAX_BYTES);
+    expect(embeddingsAnswerBytes(2048)).toBe(EMBEDDINGS_ANSWER_MAX_BYTES);
     // Without end: stopped at the limit, not read to the end.
     const big = await new OpenAICompatibleEmbeddings({ id: "e", baseUrl: `${base}/big`, model: "m" }).embed(["a"], AbortSignal.timeout(30_000)).catch((e: unknown) => e);
     expect(big).toBeInstanceOf(ResponseTooLarge);
@@ -376,6 +379,14 @@ describe("model server answers within limits", () => {
     // A reranker that repeats each passage, under the smallest MODEL_RESPONSE_MAX_BYTES.
     setResponseLimits({ bodyBytes: 65_536 });
     expect(await new HttpReranker({ id: "r", baseUrl: `${base}/echo`, model: "m" }).rerank("q", ECHOED, 30, AbortSignal.timeout(30_000))).toHaveLength(30);
+  });
+
+  it("warns at start-up about a batch whose answers could need more than the ceiling", () => {
+    const check = (env: Record<string, string>) => checkConfig(loadConfig({ SECRET_KEY: "x".repeat(32), ...env }), env).warnings.filter((w) => /embeddings answer/.test(w));
+    const embeddings = { EMBEDDINGS_BASE_URL: "http://127.0.0.1:9/v1", EMBEDDINGS_MODEL: "m" };
+    expect(check({ ...embeddings, EMBEDDINGS_BATCH_SIZE: "1024" })).toEqual([]);
+    expect(check({ ...embeddings })).toEqual([]);
+    expect(check({ ...embeddings, EMBEDDINGS_BATCH_SIZE: "2048" })).toEqual([expect.stringMatching(/^EMBEDDINGS_BATCH_SIZE is 2048: .*Set 1024 or less/)]);
   });
 
   it("reads only the start of an embeddings error answer", async () => {
