@@ -124,8 +124,8 @@ export function textInLanguage(texts: Readonly<Record<string, string>> | null | 
 
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
-  /** Shown to the visitor after a handoff (the main text: for visitors whose language has none in `messages`). */
-  message: z.string().min(1).max(1000),
+  /** Shown to the visitor after a handoff (the main text: for visitors whose language has none in `messages`). Trimmed: blank is refused. */
+  message: z.string().trim().min(1).max(1000),
   /**
    * The message in other languages, by language code (`{ "zh": "…", "en": "…" }`): a visitor whose
    * language is found in what they write (else their page's language) reads that one. Omitted on update: unchanged.

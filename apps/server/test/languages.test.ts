@@ -311,6 +311,23 @@ describe("the handoff message in the visitor's language", () => {
     expect(of(it, "it", "ok")).toBe(it);
   });
 
+  it("a blank main text gives the built-in confirmation in the visitor's language, never the line before nothing (1.0.46)", () => {
+    const blank = (said: string[], mainLanguage: string | null = "it") => {
+      const a = { handoff: { message: "   ", messages: {} }, main_language: mainLanguage };
+      const visitor = visitorLanguage(said, "it-IT");
+      const text = handoffMessage(a, visitor);
+      return { text, foreign: handoffForeign(a, visitor, text) };
+    };
+    expect(blank(["Vorrei parlare con un operatore"])).toEqual({ text: messages("it").handoff, foreign: false });
+    expect(blank(["I would like to talk to a person, please"])).toEqual({ text: messages("en").handoff, foreign: false });
+    expect(blank([zh])).toEqual({ text: messages("zh").handoff, foreign: false });
+    expect(blank([zh], null)).toEqual({ text: messages("zh").handoff, foreign: false });
+    expect(blank([])).toEqual({ text: messages("it").handoff, foreign: false });
+    // A language without server texts: the page's, and the model says it in theirs.
+    expect(blank([ru])).toEqual({ text: messages("it").handoff, foreign: true });
+    for (const l of LANGUAGES) expect(blank([zh]).text).not.toContain(messages(l).handoffOriginal);
+  });
+
   it("reads the main text's language from its own words first, then from the main texts' language (1.0.46)", () => {
     const words = "Una persona dell'Ufficio relazioni con il pubblico le risponderà qui.";
     const of = (main: string, mainLanguage: string | null, said: string) =>

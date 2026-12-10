@@ -791,6 +791,8 @@ function handoffFor(a: AssistantTexts, visitor: VisitorLanguage): { message: str
   const stored = a.handoff.message;
   const theirs = baseLanguage(visitor.found);
   const language = isLanguage(theirs) ? theirs : visitor.language;
+  // A blank main text (saved before the API trimmed it): the built-in one, never the line before nothing.
+  if (!stored.trim()) return { message: MESSAGES[language].handoff, foreign: !!theirs && theirs !== language };
   if (translatesItself(stored, "handoff")) return { message: localizedDefault(stored, language, "handoff"), foreign: !!theirs && theirs !== language };
   const written = textLanguage(stored) ?? baseLanguage(a.main_language);
   if (!theirs || !written || written === theirs) return { message: stored, foreign: false };
