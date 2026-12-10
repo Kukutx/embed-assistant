@@ -77,6 +77,14 @@ describe("page reader", () => {
     expect(text).not.toContain("fuori");
   });
 
+  it("reads a page whose thousands of unclosed elements nest too deep, as the parser lays it out flat", () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => `<font face="Arial">riga ${i}<br>`).join("");
+    const { text } = extractPage(`<html><body><main><h1>Albo</h1>${lines}</main></body></html>`, `${site}/albo`);
+    expect(text).toContain("# Albo");
+    expect(text).toContain("riga 0");
+    expect(text).toContain("riga 4999");
+  });
+
   it("keeps every section of a sheet whose template leaves two <span> and a <div> open", () => {
     // As a service-sheet template writes its update line: each section an <article>, the line's tags left open.
     const section = (title: string, body: string) => `<article class="sezione"><h2>${title}</h2><p>${body}</p></article>`;

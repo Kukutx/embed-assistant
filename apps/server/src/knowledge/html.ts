@@ -38,7 +38,17 @@ const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClose
 
 /** Readable text (markdown-ish, keeps headings, lists and the address of links) from an HTML page. */
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
-  const root = parse(html, BROWSER_LIKE);
+  try {
+    return readPage(parse(html, BROWSER_LIKE), html, baseUrl);
+  } catch (err) {
+    // Thousands of elements each left open (a legacy page's <font> on every line) nest that deep in a browser-like
+    // tree, deeper than the reader's walk can go: such a page is read as the parser lays it out by default.
+    if (!(err instanceof RangeError)) throw err;
+    return readPage(parse(html, TEXT_ELEMENTS), html, baseUrl);
+  }
+}
+
+function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPage {
   // The parser decodes character references in attribute values and in `text`.
   const meta = (sel: string) => root.querySelector(sel)?.getAttribute("content")?.trim() ?? "";
   const h1 = root.querySelector("h1")?.text.replace(/\s+/g, " ").trim() ?? "";
