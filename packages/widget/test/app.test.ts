@@ -2676,6 +2676,53 @@ describe("a paused widget (1.0.45)", () => {
     expect(w.$(".ga-msg-user .ga-meta")!.textContent).not.toContain(IT.notSent);
   });
 
+  it("an image on a question not sent, taken off the tray: the question still shows it; one only in the tray is freed (1.0.46)", async () => {
+    const revoked: string[] = [];
+    let n = 0;
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => `blob:t/${++n}`, revokeObjectURL: (u: string) => void revoked.push(u) }));
+    const state = { paused: null as string | null, refuse: true };
+    const w = mount(undefined, {}, (path, method) => {
+      if (path.endsWith("/config")) return json({ ...config(), features: { ...(config().features as Json), attachments: true }, paused: state.paused && { mode: state.paused } });
+      if (path === "/v1/conversations/conv_1/attachments" && method === "POST") return json({ id: "att_1", conversationId: "conv_1", name: "a.png", mediaType: "image/png", size: 3, createdAt: OLD }, 201);
+      if (state.refuse && path === "/v1/conversations" && method === "POST") return json({ error: { code: "widget_paused", message: "paused" } }, 403);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    const pick = (name: string) => {
+      const files = w.$<HTMLInputElement>("input[type=file]")!;
+      Object.defineProperty(files, "files", { configurable: true, get: () => [new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" })] });
+      files.dispatchEvent(new Event("change"));
+    };
+    pick("a.png");
+    await until(() => w.$(".ga-tray-item"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = "Che cos'è?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$("#ga-paused-text"));
+    const img = () => w.$<HTMLImageElement>(".ga-msg-user img")?.getAttribute("src");
+    expect(img()).toBe("blob:t/1");
+    // Resumed a minute later; the visitor takes the image off the tray: the question not sent still shows it.
+    w.handle.close();
+    state.refuse = false;
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 61_000);
+    w.handle.open();
+    await until(() => !w.$("#ga-paused-text"));
+    later.mockRestore();
+    w.$<HTMLButtonElement>(".ga-tray-x")!.click();
+    expect(w.$(".ga-tray-item")).toBeNull();
+    expect(img()).toBe("blob:t/1");
+    expect(w.$(".ga-msg-user .ga-meta")!.textContent).toBe(IT.notSent);
+    expect(revoked).toEqual([]);
+    // An image only in the tray is freed when taken off.
+    pick("b.png");
+    await until(() => w.$(".ga-tray-item"));
+    w.$<HTMLButtonElement>(".ga-tray-x")!.click();
+    expect(revoked).toEqual(["blob:t/2"]);
+  });
+
   it("refused during a conversation: the conversation stays readable, the paused text, notice and links in the input's place (1.0.46)", async () => {
     let asked = 0;
     const w = mount(undefined, { notice: "Uffici chiusi fino alle 18." }, (path, method) =>

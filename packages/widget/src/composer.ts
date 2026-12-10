@@ -401,11 +401,11 @@ export class Composer {
     if (text !== t.fileQuestion && text !== t.imageQuestion) this.restore(text);
     if (off) {
       this.filesOff = true;
-      for (const p of files) if (p.url) URL.revokeObjectURL(p.url);
+      for (const p of files) this.revoke(p);
       this.d.banner(t.filesUnavailable);
     } else {
       const back = [...files, ...this.pending];
-      for (const p of back.slice(ATTACHMENTS_PER_MESSAGE)) if (p.url) URL.revokeObjectURL(p.url);
+      for (const p of back.slice(ATTACHMENTS_PER_MESSAGE)) this.revoke(p);
       this.pending = back.slice(0, ATTACHMENTS_PER_MESSAGE);
     }
     this.renderTray();
@@ -467,8 +467,13 @@ export class Composer {
     this.input.focus();
   }
 
+  /** A picture's address freed, unless a question on screen (one not sent) still shows it. */
+  private revoke(p: PendingFile) {
+    if (p.url && !this.d.chat.messages.some((m) => m.images?.some((i) => i.url === p.url))) URL.revokeObjectURL(p.url);
+  }
+
   clearPending() {
-    for (const p of this.pending) if (p.url) URL.revokeObjectURL(p.url);
+    for (const p of this.pending) this.revoke(p);
     this.pending = [];
     this.renderTray();
     this.syncSendButton();
@@ -481,7 +486,7 @@ export class Composer {
         const what = p.image ? t.removeImage : t.removeFile;
         const remove = h("button", { class: "ga-tray-x", type: "button", html: I.x, "aria-label": `${what}: ${p.name}`, title: what });
         remove.addEventListener("click", () => {
-          if (p.url) URL.revokeObjectURL(p.url);
+          this.revoke(p);
           this.pending = this.pending.filter((x) => x !== p);
           this.renderTray();
           this.syncSendButton();
