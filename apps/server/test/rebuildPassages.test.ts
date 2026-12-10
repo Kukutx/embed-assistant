@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant, type SourceRow } from "../src/db/store.js";
-import { ingestSource, upsertDocument, type IngestDeps } from "../src/knowledge/ingest.js";
+import { embedStaleChunks, ingestSource, upsertDocument, type IngestDeps } from "../src/knowledge/ingest.js";
 import type { EmbeddingModel } from "../src/models/types.js";
 
 // The chunker's version as the server reads it, changed by the tests below as a release would change it.
@@ -154,6 +154,29 @@ describe.skipIf(!DB)("passages after a new chunker", () => {
     await upsertDocument({ ...deps, embeddings: make("same", [0, 1, 0, 0], seen3) }, dims, changed);
     expect(seen3.sort()).toEqual(["Guida\nIntro.", "Guida › Sede\nVia Roma 2."]);
     expect((await rows(dims.id)).map((r) => [r.m, r.dim])).toEqual([["same", 4], ["same", 4]]);
+  });
+
+  it("embeds a passage without its link addresses, which its text keeps", async () => {
+    const src = await source("Links", "manual", null);
+    const link = "[online](https://comune.example.it/prenota?ufficio=1)";
+    const doc = { externalId: "u", title: "Uffici", url: null, content: `# Uffici\n\nPrenota ${link}.\n\n## Orari\n\nLun-Ven.\n\n## Sede\n\nVia Roma 1.` };
+    await upsertDocument(deps, src, doc);
+    expect(embedded).toContain("Uffici\nPrenota [online].");
+    expect(embedded.some((t) => t.includes("comune.example.it"))).toBe(false);
+    expect((await sql`SELECT content FROM chunks WHERE source_id = ${src.id} ORDER BY ord LIMIT 1`)[0]?.content).toBe(`Prenota ${link}.`);
+    // One section changes: the passage with an address is embedded again (its stored vector may hold the address), the
+    // unchanged one without keeps its vector.
+    embedded.length = 0;
+    await upsertDocument(deps, src, { ...doc, content: doc.content.replace("Via Roma 1.", "Via Roma 2.") });
+    expect(embedded.sort()).toEqual(["Uffici\nPrenota [online].", "Uffici › Sede\nVia Roma 2."]);
+    // The backfill embeds the same text.
+    const later = await source("Links, embedded later", "manual", null);
+    await upsertDocument({ ...deps, embeddings: null }, later, { ...doc, externalId: "later" });
+    const seen: string[] = [];
+    const other: EmbeddingModel = { id: "other", model: "other-embed", embed: async (texts) => (seen.push(...texts), texts.map(() => [0.5, 0.5, 0.5])) };
+    await embedStaleChunks({ ...deps, embeddings: other });
+    expect(seen).toContain("Uffici\nPrenota [online].");
+    expect(seen.some((t) => t.includes("comune.example.it"))).toBe(false);
   });
 
   it("rebuilds documents stored by 1.0.45, whose hash has no chunker version", async () => {

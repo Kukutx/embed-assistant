@@ -79,6 +79,9 @@ export function searchTokens(text: string): string[] {
   return out;
 }
 
+/** Text without the addresses of its Markdown links (`[text](https://…)` becomes `[text]`). */
+export const withoutLinkTargets = (text: string): string => text.replace(/\]\((?:[^()\s]|\([^()\s]*\))+\)/g, "]");
+
 export function toSearchText(text: string): string {
   return searchTokens(text).join(" ");
 }

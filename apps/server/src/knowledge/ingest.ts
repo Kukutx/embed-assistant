@@ -19,7 +19,7 @@ import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
 import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
 import { dropStaleItems, FEED_MAX_ITEMS, feedChanged, feedItems, readFeed, shownPrint, skippedNote, storeFeedItems, touchFeedItems } from "../suggestions/feed.js";
-import { toSearchText } from "./tokenize.js";
+import { toSearchText, withoutLinkTargets } from "./tokenize.js";
 
 export interface IngestDeps {
   sql: Sql;
@@ -70,6 +70,9 @@ export interface PreparedDocument {
   vectors: (number[] | undefined)[] | null;
 }
 
+/** What a chunk's vector is made from: its heading path and text, without link addresses (they would skew it). */
+const embeddedText = (heading: string | null, title: string, content: string) => withoutLinkTargets(`${heading ?? title}\n${content}`);
+
 /**
  * The chunks' vectors. `known` holds vectors already made by the current model, by the text they were made from:
  * those chunks are not embedded again.
@@ -81,7 +84,7 @@ async function embedChunks(
   known: Map<string, number[]> = new Map(),
 ): Promise<(number[] | undefined)[] | null> {
   if (!deps.embeddings || !chunks.length) return null;
-  const texts = chunks.map((c) => `${c.heading ?? doc.title}\n${c.content}`);
+  const texts = chunks.map((c) => embeddedText(c.heading, doc.title, c.content));
   const missing = texts.filter((t) => !known.has(t));
   const vectors = new Map(known);
   try {
@@ -104,13 +107,21 @@ async function embedChunks(
   return texts.map((t) => vectors.get(t));
 }
 
-/** The vectors of a document's chunks made by `model`, by the text they were made from (see embedChunks). */
+/**
+ * The vectors of a document's chunks made by `model`, by the text they were made from (see embedChunks). A chunk with
+ * link addresses is left out: its vector may have been made with them (before 1.0.46), so it is embedded again.
+ */
 async function storedVectors(sql: Tx, documentId: string, model: string): Promise<Map<string, number[]>> {
-  const rows = await sql<{ text: string; embedding: string }[]>`
-    SELECT coalesce(c.heading, d.title) || E'\n' || c.content AS text, c.embedding::text AS embedding
+  const rows = await sql<{ heading: string | null; title: string; content: string; embedding: string }[]>`
+    SELECT c.heading, d.title, c.content, c.embedding::text AS embedding
     FROM chunks c JOIN documents d ON d.id = c.document_id
     WHERE c.document_id = ${documentId} AND c.embedding_model = ${model} AND c.embedding IS NOT NULL`;
-  return new Map(rows.map((r) => [r.text, JSON.parse(r.embedding) as number[]]));
+  const vectors = new Map<string, number[]>();
+  for (const r of rows) {
+    const text = embeddedText(r.heading, r.title, r.content);
+    if (text === `${r.heading ?? r.title}\n${r.content}`) vectors.set(text, JSON.parse(r.embedding) as number[]);
+  }
+  return vectors;
 }
 
 /** Chunks and vectors for upsertDocument, outside any transaction. */
@@ -422,15 +433,15 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
   const batch = 32;
   let done = 0;
   while (done < max) {
-    const rows = await sql<{ id: string; text: string }[]>`
-      SELECT c.id, coalesce(c.heading, d.title) || E'\n' || c.content AS text
+    const rows = await sql<{ id: string; heading: string | null; title: string; content: string }[]>`
+      SELECT c.id, c.heading, d.title, c.content
       FROM chunks c JOIN documents d ON d.id = c.document_id
       WHERE c.embedding_model IS DISTINCT FROM ${embeddings.model}
       ORDER BY c.id LIMIT ${Math.min(batch, max - done)}`;
     if (!rows.length) break;
     let vectors: number[][];
     try {
-      vectors = await embeddings.embed(rows.map((r) => r.text));
+      vectors = await embeddings.embed(rows.map((r) => embeddedText(r.heading, r.title, r.content)));
     } catch (err) {
       deps.log.warn({ err, embedded: done }, "embedding backfill paused");
       break;

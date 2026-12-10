@@ -12,6 +12,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Changed
 
 - **A changed document embeds only its changed passages.** When the text of a page, an API item, an uploaded file or a pushed document changes, the passages whose text is the same as before keep their vectors, and only the others are sent to the embeddings model; before, every passage of the document was embedded again. When the embeddings model fails meanwhile, the passages that kept their vectors stay searchable by meaning, and the backfill embeds the others later, as before.
+- **Link addresses stay out of search by meaning.** A passage keeps the addresses of its links (`[text](address)`) so that answers can give them, but its vector is made from its text without them, also by the backfill: a page's addresses would pull its passages towards each other. A passage with an address is embedded again whenever its document changes, since a vector stored by an earlier version may have been made with it.
 
 ### Fixes
 
