@@ -113,6 +113,7 @@ export default {
   signInRequired: "To use the assistant, sign in to the site.",
   signIn: "Sign in",
   paused: "The assistant is paused for now. Please try again later.",
+  notSent: "Not sent",
   stillWriting: "Still being written…",
   waitingPrevious: "Waiting for the previous answer to finish…",
   fileUnavailable: "This file can't be downloaded right now. Please try again later.",

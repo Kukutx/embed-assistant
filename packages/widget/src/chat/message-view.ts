@@ -150,11 +150,12 @@ const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ga-sr", 
 
 /**
  * The line under a message, the same in every preset: the visitor's time ("You · 11:39" when the theme shows names),
- * "● Marco · 11:39" for a person on the team, "Name · AI · 11:39" for the assistant.
+ * "● Marco · 11:39" for a person on the team, "Name · AI · 11:39" for the assistant; "You · Not sent" for a question not sent.
  */
 function metaLine(env: Env, vm: ViewMessage): HTMLElement {
   const time = clock(env.lang, vm.createdAt);
   const named = vm.role !== "user" || env.vars!.meta === "name-time";
+  const when = vm.unsent ? h("span", { text: env.t.notSent }) : time && h("time", { datetime: vm.createdAt, text: time });
   return h(
     "div",
     { class: "ga-meta" },
@@ -162,8 +163,8 @@ function metaLine(env: Env, vm: ViewMessage): HTMLElement {
     named && h("b", { text: speaker(env, vm), "aria-hidden": "true" }),
     // The assistant, not a person: the fixed AI tag (EU AI Act, art. 50).
     vm.role === "assistant" && !vm.author && aiTag(env),
-    named && time && h("span", { "aria-hidden": "true", text: "·" }),
-    time && h("time", { datetime: vm.createdAt, text: time }),
+    named && when && h("span", { "aria-hidden": "true", text: "·" }),
+    when,
   );
 }
 

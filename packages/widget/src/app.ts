@@ -1017,7 +1017,11 @@ class App {
     const inCollection = help.inCollection();
     // The sign-in screen offers nothing but signing in; the paused screen, nothing to ask.
     const gate = v === "signin" || v === "paused";
-    this.composer.footer.hidden = v !== "chat";
+    // Shown again: its text (put back while it was hidden) is sized now.
+    if (this.composer.footer.hidden && v === "chat") {
+      this.composer.footer.hidden = false;
+      this.composer.fit();
+    } else this.composer.footer.hidden = v !== "chat";
     this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
     for (const [tab, b] of Object.entries(this.tabBtns)) {

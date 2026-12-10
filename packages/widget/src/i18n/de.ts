@@ -113,6 +113,7 @@ export default {
   signInRequired: "Bitte melden Sie sich auf der Website an, um den Assistenten zu nutzen.",
   signIn: "Anmelden",
   paused: "Der Assistent ist vorübergehend pausiert. Bitte später erneut versuchen.",
+  notSent: "Nicht gesendet",
   stillWriting: "Die Antwort wird noch geschrieben…",
   waitingPrevious: "Warten, bis die vorherige Antwort fertig ist…",
   fileUnavailable: "Die Datei kann gerade nicht heruntergeladen werden. Bitte versuchen Sie es später erneut.",

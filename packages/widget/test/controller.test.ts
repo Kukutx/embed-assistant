@@ -283,34 +283,56 @@ describe("asking", () => {
     expect(s.view.restore).not.toHaveBeenCalled();
   });
 
-  it("paused: the paused screen, the question and its files back in the box, no error for the host", async () => {
+  it("paused: the paused view, the question kept as not sent and back in the box with its files, no error for the host", async () => {
     const s = setup();
+    const shown = (x: typeof s) => x.chat.messages.map((m) => [m.role, m.content, m.unsent ?? false]);
     s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
     await s.chat.send("Where is my parcel?");
-    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
-    expect(s.chat.messages).toEqual([]);
+    expect(shown(s)).toEqual([["user", "Where is my parcel?", true]]);
+    expect(s.view.changed).toHaveBeenCalledWith(s.chat.messages[0]);
     expect(s.client.createRun).not.toHaveBeenCalled();
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
 
-    // Refused at the question (the conversation was there before the pause), with a file.
+    // Refused at the question (the conversation was there before the pause), with a file: the question not sent before
+    // gives way to it.
     const png = { blob: new Blob(["png"], { type: "image/png" }), name: "photo.png", url: "blob:x", image: true };
     s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
     await s.chat.send("And now?", false, [png]);
     expect(s.view.paused).toHaveBeenCalledTimes(2);
     expect(s.view.filesBack).toHaveBeenCalledWith([png], "And now?", false);
-    expect(s.chat.messages).toEqual([]);
+    expect(shown(s)).toEqual([["user", "And now?", true]]);
+    expect(s.chat.messages[0]!.images).toEqual([{ url: "blob:x", name: "photo.png" }]);
     expect(events(s, "error")).toEqual([]);
     expect(s.view.banner).not.toHaveBeenCalled();
+
+    // Running again: the question sent from the box replaces the one not sent, once.
+    await s.chat.send("And now?");
+    expect(shown(s)).toEqual([
+      ["user", "And now?", false],
+      ["assistant", TEXT, false],
+    ]);
   });
 
-  it("paused after the question was taken (it waited for a place): the paused screen, the question back in the box", async () => {
+  it("a question not sent gives way to any message sent next, also to a person who took the conversation over", async () => {
+    const s = setup({ stored: "conv_1" });
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Where is my parcel?");
+    expect(s.chat.messages.map((m) => m.unsent)).toEqual([true]);
+    s.chat.human.mode = "human";
+    await s.chat.send("Hello, are you there?");
+    expect(s.client.sendMessage).toHaveBeenCalledOnce();
+    expect(s.chat.messages.some((m) => m.unsent)).toBe(false);
+  });
+
+  it("paused after the question was taken (it waited for a place): the paused view, the question kept (the server has it) and back in the box", async () => {
     const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." })] });
     await s.chat.send("Where is my parcel?");
-    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
-    expect(s.chat.messages).toEqual([]);
+    expect(s.chat.messages.map((m) => [m.role, m.id, m.content, m.unsent])).toEqual([["user", "msg_u", "Where is my parcel?", undefined]]);
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
     // Another failure stays a failed answer with its Retry, as before.
@@ -362,12 +384,12 @@ describe("asking", () => {
     ]);
     expect(t.chat.messages[1]!.tools[0]!.state).toBe("done");
 
-    // Only a step asked for and not done: nothing was shown, the question goes back to the box.
+    // Only a step asked for and not done: nothing was shown, the question stays without an answer and goes back to the box.
     const u = setup({ events: [confirm, PAUSED] });
     await u.chat.send("Please cancel order A-42");
     expect(u.view.paused).toHaveBeenCalledExactlyOnceWith();
     expect(u.view.restore).toHaveBeenCalledWith("Please cancel order A-42");
-    expect(u.chat.messages).toEqual([]);
+    expect(u.chat.messages.map((m) => [m.role, m.content])).toEqual([["user", "Please cancel order A-42"]]);
 
     // A complete answer stays complete: no banner, nothing put back.
     const v = setup({ events: [...ANSWER.slice(0, 4), PAUSED] });

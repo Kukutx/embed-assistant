@@ -483,6 +483,8 @@ export class ChatController {
       return;
     }
     if (retried) this.remove(retried);
+    // A question not sent because of a pause gives way to this one (its text was put back in the box for it).
+    for (const m of this.messages) if (m.unsent) this.remove(m);
     if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",
@@ -627,14 +629,14 @@ export class ChatController {
         (lost) => this.connection(vm, lost),
       );
       if (paused && !left()) {
-        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: as
-        // for a question refused when asked, the question (and its files) wait in the box, behind the paused screen.
+        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: the
+        // question stays (the server has it), without an answer; it (and its files) also wait in the box, behind the paused
+        // view, to be asked again once the widget runs again.
         if (vm.content || vm.tools.some((x) => x.state !== "stopped")) {
           vm.paused = true;
           view.paused(true);
           return;
         }
-        this.remove(user);
         this.remove(vm);
         back();
         view.paused();
@@ -660,9 +662,13 @@ export class ChatController {
         return;
       }
       if (err instanceof ApiError && err.code === "widget_paused") {
-        // Nothing was asked: the question (and its files) wait in the box, behind the paused screen.
-        this.remove(user);
+        // Nothing was asked: the question stays in view, marked as not sent; it (and its files) wait in the box, behind the
+        // paused view, to be sent once the widget runs again.
         this.remove(vm);
+        if (this.messages.includes(user)) {
+          user.unsent = true;
+          view.changed(user);
+        }
         back();
         view.paused();
         return;

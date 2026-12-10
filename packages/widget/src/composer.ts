@@ -261,13 +261,23 @@ export class Composer {
       input.value = input.value.slice(0, QUESTION_MAX_CHARS);
       this.cutNotice();
     }
-    input.style.height = "auto";
-    input.style.height = input.value ? `${Math.min(input.scrollHeight, 150)}px` : "";
+    this.fit();
     // Near the limit: how much is left.
     const n = input.value.length;
     this.count.hidden = n < QUESTION_MAX_CHARS * 0.9;
     if (!this.count.hidden) this.count.textContent = `${this.number(n)} / ${this.number(QUESTION_MAX_CHARS)}`;
     this.syncSendButton();
+  }
+
+  /**
+   * The input's height for its text. Hidden (e.g. a question put back behind the paused view) it has no size to read,
+   * so it keeps the default and is sized again once shown.
+   */
+  fit() {
+    const { input } = this;
+    input.style.height = "auto";
+    const height = input.scrollHeight;
+    input.style.height = input.value && height ? `${Math.min(height, 150)}px` : "";
   }
 
   private number(n: number): string {

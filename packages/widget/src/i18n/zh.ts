@@ -113,6 +113,7 @@ export default {
   signInRequired: "使用助手前，请先登录网站。",
   signIn: "登录",
   paused: "助手暂时停用，请稍后再试。",
+  notSent: "未发送",
   stillWriting: "回答仍在生成中…",
   waitingPrevious: "正在等待上一个回答完成…",
   fileUnavailable: "暂时无法下载此文件，请稍后再试。",

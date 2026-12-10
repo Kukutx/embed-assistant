@@ -2432,17 +2432,26 @@ describe("a paused widget (1.0.45)", () => {
     await until(() => w.$(".ga-sr[aria-live=polite]")!.textContent === IT.paused);
   });
 
-  it("a question the server refuses shows the paused screen and keeps the question; resumed, the next open shows the chat", async () => {
+  it("a question the server refuses stays in view as not sent, the paused text under it; resumed, the next open shows the chat with it in the box", async () => {
     const state = { paused: null as string | null, refuse: true };
     const w = mount(undefined, {}, (path, method) => pausedConfig(state)(path, method) ?? (state.refuse ? refusedAsk(path, method) : undefined));
     w.handle.open();
     await until(() => w.$(".ga-suggestion"));
+    // As a browser lays it out: a hidden box has no height to read.
+    const box = w.$<HTMLTextAreaElement>(".ga-input")!;
+    Object.defineProperty(box, "scrollHeight", { configurable: true, get: () => (w.$(".ga-footer")!.hidden ? 0 : 48) });
     w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => w.$("#ga-paused-text"));
     expect(w.$("#ga-paused-text")!.textContent).toBe(IT.paused);
-    expect(w.$(".ga-msg")).toBeNull();
+    // The question stays, marked as not sent (no time: it was not sent); the paused text, notice and links under it.
+    const unsent = () => w.$$(".ga-msg-user").map((m) => [m.querySelector(".ga-bubble")!.textContent, m.querySelector(".ga-meta")!.textContent]);
+    expect(unsent()).toEqual([["Orari dell'anagrafe", IT.notSent]]);
+    expect(w.$(".ga-msg-user time")).toBeNull();
+    expect(w.$$(".ga-msg")).toHaveLength(1);
+    expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
     expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
     expect(w.$(".ga-footer")!.hidden).toBe(true);
+    expect(box.style.height).not.toBe("0px");
     expect(w.events.some(([e]) => e === "error")).toBe(false);
     // Closed and opened again within the minute the settings are cached for: still the paused screen, nothing read.
     const reads = w.sent.filter((r) => r.path.endsWith("/config")).length;
@@ -2461,9 +2470,16 @@ describe("a paused widget (1.0.45)", () => {
     later.mockRestore();
     expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads + 1);
     expect(w.$(".ga-footer")!.hidden).toBe(false);
+    expect(unsent()).toEqual([["Orari dell'anagrafe", IT.notSent]]);
     expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
+    // Sized for its text now that it shows.
+    expect(box.style.height).toBe("48px");
+    // Sent from the box: it takes the place of the one not sent.
     w.$<HTMLButtonElement>(".ga-send")!.click();
     await until(() => w.$(".ga-msg-assistant .ga-actions"));
+    expect(w.$$(".ga-msg-user .ga-bubble").map((b) => b.textContent)).toEqual(["Orari dell'anagrafe"]);
+    expect(w.$(".ga-msg-user time")).not.toBeNull();
+    expect(w.$(".ga-msg-user .ga-meta")!.textContent).not.toContain(IT.notSent);
   });
 
   it("refused during a conversation: the conversation stays readable, the paused text, notice and links in the input's place (1.0.46)", async () => {
@@ -2478,8 +2494,12 @@ describe("a paused widget (1.0.45)", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     w.$<HTMLButtonElement>(".ga-send")!.click();
     await until(() => w.$("#ga-paused-text"));
-    // The exchange before the pause, then what the paused screen says, last: no screen instead of the conversation.
-    expect(w.$$(".ga-msg-user").map((m) => m.querySelector(".ga-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
+    // The exchange before the pause, the question not sent, then what the paused screen says, last: no screen instead
+    // of the conversation.
+    expect(w.$$(".ga-msg-user").map((m) => [m.querySelector(".ga-bubble")!.textContent, m.querySelector(".ga-meta")!.textContent!.includes(IT.notSent)])).toEqual([
+      ["Orari dell'anagrafe", false],
+      ["Ci siete?", true],
+    ]);
     expect(w.$(".ga-msg-assistant .ga-content")!.textContent).toContain("L'anagrafe è aperta");
     expect(w.$(".ga-paused")).toBeNull();
     const under = w.$(".ga-body")!.lastElementChild!;
@@ -2497,7 +2517,7 @@ describe("a paused widget (1.0.45)", () => {
     w.handle.close();
     w.handle.open();
     await tick(100);
-    expect(w.$$(".ga-msg").length).toBe(2);
+    expect(w.$$(".ga-msg").length).toBe(3);
     expect(w.$(".ga-body")!.lastElementChild!.className).toBe("ga-paused-under");
   });
 

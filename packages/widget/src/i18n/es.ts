@@ -113,6 +113,7 @@ export default {
   signInRequired: "Para usar el asistente, inicia sesión en el sitio.",
   signIn: "Iniciar sesión",
   paused: "El asistente está en pausa por ahora. Inténtalo más tarde.",
+  notSent: "No enviada",
   stillWriting: "La respuesta aún se está escribiendo…",
   waitingPrevious: "Esperando a que termine la respuesta anterior…",
   fileUnavailable: "Ahora no se puede descargar el archivo. Inténtalo más tarde.",

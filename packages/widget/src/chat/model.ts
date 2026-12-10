@@ -42,6 +42,8 @@ export interface ViewMessage {
   offline?: boolean;
   /** Stopped by a pause of the widget: the pause's notice and links under it, until the server takes a question again. */
   paused?: boolean;
+  /** A question the server refused because the widget is paused: shown as not sent, its text back in the box, until the next one is sent. */
+  unsent?: boolean;
 }
 
 /** An image or file chosen for the next question. */

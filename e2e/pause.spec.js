@@ -187,8 +187,9 @@ test("paused during a conversation: the conversation stays readable, the paused 
   await input.fill("When is the office open?");
   await input.press("Enter");
   await expect(v.page.locator("#ga-paused-text")).toHaveText(pausedText);
-  // The exchange before the pause stays, the paused text, notice and link under it; nothing to ask.
-  await expect(v.page.locator(".ga-msg-user")).toHaveText([/How do I add the assistant to my website\?/]);
+  // The exchange before the pause stays, then the question marked as not sent, the paused text, notice and link under
+  // them; nothing to ask.
+  await expect(v.page.locator(".ga-msg-user")).toHaveText([/How do I add the assistant to my website\?/, /When is the office open\?[\s\S]*Not sent/]);
   await expect(v.page.locator(".ga-msg-assistant").first()).toContainText(/script/i);
   const under = v.page.locator(".ga-body > .ga-paused-under");
   await expect(under).toContainText("closed for maintenance until 18:00");
@@ -198,7 +199,7 @@ test("paused during a conversation: the conversation stays readable, the paused 
   await expect(v.page.locator("#ga-paused-text")).toBeFocused();
   expect(await ring(v.page)).toBe("none");
   await expectAccessible(v.page);
-  // The question waits in the hidden box for the resume (app.test.ts follows it back).
+  // Its text waits in the hidden box for the resume (app.test.ts follows it back).
   await expect(v.page.locator(".ga-input")).toHaveValue("When is the office open?");
   await v.close();
 });
