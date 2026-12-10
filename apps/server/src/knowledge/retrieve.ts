@@ -4,7 +4,7 @@ import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
 import { indexedText, questionLines } from "./answerText.js";
 import { noteKeywordOnlySearch } from "./searchHealth.js";
-import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
+import { foldLanguage, queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
 export interface RetrieveParams {
   tenantId: string;
@@ -48,6 +48,27 @@ const excluded = (p: { exclude?: string[] | undefined }) => (p.exclude ?? []).fi
  * three-word question is not enough (counted in whole numbers, without rounding).
  */
 export const coversQuestion = (hit: number, words: number) => words > 0 && hit * 3 > words;
+/** Whether a passage holds enough of the terms (coversQuestion), matched as the keyword search matches them. */
+const coversTerms = (c: PassageText, terms: Set<string>) => {
+  if (terms.size === 0) return false;
+  const words = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
+  let hit = 0;
+  for (const t of terms) if (termMatches(t, words)) hit++;
+  return coversQuestion(hit, terms.size);
+};
+
+/**
+ * The keyword hits of a search that could not search by meaning: those the question's words find, kept and ordered as
+ * before, then those only its word forms find (queryTokens with the question's language: "documenti" as
+ * "document…" finds "documentazione"), after them. A form also finds words that only share its start
+ * ("pubblico" as "pubblic…" finds "pubblicazione"), so it adds passages and never moves one the words found.
+ */
+export function withWordForms<T extends PassageText & { id: string }>(found: T[], terms: string[], formsFound: T[], forms: string[]): T[] {
+  const [words, wordForms] = [new Set(terms), new Set(forms)];
+  const kept = found.filter((c) => coversTerms(c, words));
+  const seen = new Set(kept.map((c) => c.id));
+  return [...kept, ...formsFound.filter((c) => !seen.has(c.id) && coversTerms(c, wordForms))];
+}
 /** Fused candidates sent to the reranker, when one is configured. */
 const RERANK_CANDIDATES = 20;
 const RERANK_TIMEOUT_MS = 3000;
@@ -294,33 +315,46 @@ export async function retrieve(
   const { embeddings, reranker } = models;
   const minSimilarity = models.minSimilarity ?? 0;
   const tokens = queryTokens(p.query);
-  const tsq = toTsQuery(tokens);
-
-  const keywordP: Promise<Candidate[]> = tsq
-    ? sql<Candidate[]>`
+  const keywordSearch = (tsq: string | null): Promise<Candidate[]> =>
+    tsq
+      ? sql<Candidate[]>`
         SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
-    : Promise.resolve([]);
+      : Promise.resolve([]);
+  const keywordP = keywordSearch(toTsQuery(tokens));
+  // Word forms, only for a search that could not search by meaning (vectors already find other forms of a word):
+  // searched at once without an embeddings model, else once the vector search found nothing and was not off-topic.
+  const forms = queryTokens(p.query, foldLanguage(p.query));
+  const folds = forms.join(" ") !== tokens.join(" ");
+  const foldsP = folds && !embeddings ? keywordSearch(toTsQuery(forms)) : null;
+  // Awaited below; when the other searches fail first, its own failure is theirs.
+  foldsP?.catch(() => {});
 
   // The question's vector serves the vector search and the comparison with the sources' descriptions.
   const queryVector: Promise<number[] | null> = embeddings
     ? embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000)).then((v) => (v[0]?.length ? v[0] : null))
     : Promise.resolve(null);
   const describedP = describedSources(sql, log, p, queryVector, embeddings?.model ?? null);
-  const vectorP: Promise<Candidate[]> = (async () => {
-    if (!embeddings) return [];
+  /**
+   * The vector hits, and whether the similarity threshold left out every passage the question was compared
+   * with: an off-topic question, which word forms must not give keyword hits again. A search that compared
+   * nothing (no model, the model down, no pgvector, no passage searched with a vector of this model) is not.
+   */
+  const none = { hits: [] as Candidate[], offTopic: false };
+  const vectorP: Promise<{ hits: Candidate[]; offTopic: boolean }> = (async () => {
+    if (!embeddings) return none;
     try {
       const vec = await queryVector;
-      if (!vec?.length) return [];
+      if (!vec?.length) return none;
       const support = await vectorSupport(sql, log);
-      if (!support.version) return [];
+      if (!support.version) return none;
       const vs = models.vectorSearch ?? DEFAULT_VECTOR_SEARCH;
       const literal = `[${vec.join(",")}]`;
-      return (await sql.begin(async (tx) => {
+      return await sql.begin(async (tx) => {
         // Inlined so the planner can match the partial index of this dimension.
         const dim = tx.unsafe(String(vec.length));
         // The HNSW index is filtered by tenant, source and access after the search: look further.
@@ -330,7 +364,7 @@ export async function retrieve(
         // relaxed_order may return rows slightly out of order: sort the materialized result again. The index
         // orders by distance alone, and rows at the same distance come in an order that depends on the plan:
         // break ties by id here, so a question ranks its passages the same way every time.
-        return tx<Candidate[]>`
+        const hits = await tx<Candidate[]>`
           WITH nearest AS MATERIALIZED (
             SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
               EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified,
@@ -343,18 +377,33 @@ export async function retrieve(
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
           SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest ORDER BY distance, id`;
-      })) as Candidate[];
+        // Asked only when the threshold left nothing and the question has word forms: whether any passage was compared.
+        const offTopic =
+          !hits.length &&
+          minSimilarity > 0 &&
+          folds &&
+          (
+            await tx<{ compared: boolean }[]>`
+              SELECT EXISTS (
+                SELECT 1 FROM chunks c
+                WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
+                  AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[])
+                  AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}) AS compared`
+          )[0]!.compared;
+        return { hits, offTopic };
+      });
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
       // Shown to the admin as a capacity alert.
       noteKeywordOnlySearch(p.tenantId, embeddings.id);
-      return [];
+      return none;
     }
   })();
 
-  const [keyword, vector, described] = await Promise.all([keywordP, vectorP, describedP]);
+  const [keyword, { hits: vector, offTopic }, described] = await Promise.all([keywordP, vectorP, describedP]);
 
   const queryTokenSet = new Set(tokens);
+  const formsFound = vector.length || offTopic || !folds ? null : await (foldsP ?? keywordSearch(toTsQuery(forms)));
   const scores = new Map<string, { c: Candidate; score: number }>();
   const add = (list: Candidate[], filter: (c: Candidate) => boolean) =>
     list.forEach((c, rank) => {
@@ -363,16 +412,14 @@ export async function retrieve(
       scores.set(c.id, { c, score: (prev?.score ?? 0) + 1 / (RRF_K + rank + 1) });
     });
   add(vector, () => true);
-  add(keyword, (c) => {
-    // With a similarity threshold, keyword hits must cover the question too, so an off-topic question finds nothing.
-    if (vector.length && !minSimilarity) return true;
-    // Without vectors, drop weak keyword matches (e.g. a single common word).
-    if (queryTokenSet.size === 0) return false;
-    const chunkTokens = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
-    let hit = 0;
-    for (const t of queryTokenSet) if (termMatches(t, chunkTokens)) hit++;
-    return coversQuestion(hit, queryTokenSet.size);
-  });
+  if (formsFound) add(withWordForms(keyword, tokens, formsFound, forms), () => true);
+  else
+    add(keyword, (c) => {
+      // With a similarity threshold, keyword hits must cover the question too, so an off-topic question finds nothing.
+      if (vector.length && !minSimilarity) return true;
+      // Without vectors, drop weak keyword matches (e.g. a single common word).
+      return coversTerms(c, queryTokenSet);
+    });
 
   // The source the question is about, by the descriptions admins wrote, gets its best passages moved up (which
   // also weighs in on the source of the newest documents below). Its passages must lead the vector search when
