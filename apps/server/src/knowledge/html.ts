@@ -379,6 +379,8 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
   const h = /^h([1-6])$/.exec(tag);
   if (h) {
     const text = plain(el.text);
+    // An empty heading is not a heading (a "#####" line would stay in the text).
+    if (!text) return 0;
     out.push(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
     // The address of a link in the heading (a card's page, a file) goes on a line of its own under it.
     if (!ctx.inLink) {

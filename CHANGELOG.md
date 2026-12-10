@@ -12,6 +12,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **A page whose markup leaves an element open keeps its content.** When a `<div>` or a `<span>` inside `<main>` was never closed (as on the office pages of one municipal portal and the service sheets of a template many municipalities use), the HTML parser dropped the page's `<main>` and `<body>`, and the reader took the first `<article>` instead, often one section or the share bar: those pages reached the index nearly empty. Pages are now parsed as browsers build them, so the `<main>` stays; where that parse would end `<main>` early, the page is parsed again keeping every element open, and the tree whose `<main>` holds more of the page is used. Of several `<article>`s, the first is no longer taken as the page (it is one card or one section): the whole page is. A main area or article that holds less than a quarter of the page's readable text gives way to the whole page too (measured on 31 public pages of 18 sites: a main area parsed right holds 60 to 100% of the page's text, those of the office pages that lost it 6 to 8%); a `role="main"` area now comes before an `<article>`, as `<main>` does.
+- **No more «#####» in passages.** An empty heading (`<h5></h5>`, as some templates leave) was written as a bare heading mark, which stayed in the passage's text and in quotes. It is left out.
 
 ## 1.0.45
 

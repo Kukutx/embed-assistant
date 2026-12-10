@@ -190,4 +190,12 @@ describe("page reader", () => {
     // An address written as text is part of the text.
     expect(toSearchText("Vai su https://comune.example.it")).toBe("vai su https comune example it");
   });
+
+  it("leaves out empty headings", () => {
+    const page = extractPage(officePage, `${site}/amministrazione/uffici/anagrafe`);
+    expect(page.text).not.toMatch(/^#+\s*$/m);
+    const { text } = extractPage(`<main><h1>Evento</h1><h5>Costo</h5><h5></h5><h5><span> </span>&nbsp;</h5><h5>Gratuito</h5></main>`, `${site}/evento`);
+    expect(text).toBe("# Evento\n\n##### Costo\n\n##### Gratuito");
+    expect(chunkText(`${text}\n\nIngresso libero.`, "Evento").map((c) => c.heading)).toEqual(["Evento › Gratuito"]);
+  });
 });
