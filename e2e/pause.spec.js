@@ -279,9 +279,9 @@ test("the pause dialog promises what every visitor reads, names the languages th
     );
     await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
     await expectAccessible(page, { include: "dialog" });
-    // On a phone (360 px with text at 130 %: 277 px), the options and the button stay inside the dialog.
+    // On a small phone (320 px with text at 130 %: 246 px), the options and the button stay inside the dialog.
     const size = page.viewportSize();
-    await page.setViewportSize({ width: 277, height: 700 });
+    await page.setViewportSize({ width: 246, height: 700 });
     expect(
       await addNotice(dialog).evaluate((button) => {
         const body = button.closest(".dlg-body");

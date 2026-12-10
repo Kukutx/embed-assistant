@@ -325,7 +325,7 @@ test("the assistant form counts the tools in use and those waiting for approval"
       return { label: label.scrollWidth - label.clientWidth, body: body.scrollWidth - body.clientWidth };
     });
     expect(overflow).toEqual({ label: 0, body: 0 });
-    /** Whether the first line of the text starting with `start` is level with the label's tick box. */
+    /** Whether the text starting with `start` is to the right of the label's tick box, level with it, not under it. */
     const besideBox = (label, start) =>
       label.evaluate((el, s) => {
         const box = el.querySelector("input").getBoundingClientRect();
@@ -334,8 +334,8 @@ test("the assistant form counts the tools in use and those waiting for approval"
         while (node && !node.textContent.startsWith(s)) node = walk.nextNode();
         const range = document.createRange();
         range.selectNodeContents(node);
-        const line = range.getClientRects()[0];
-        return line.top < box.bottom && line.bottom > box.top;
+        const text = range.getBoundingClientRect();
+        return text.left >= box.right && text.top < box.bottom && text.bottom > box.top;
       }, start);
     expect(await besideBox(server, "Help desk")).toBe(true);
     const pageTools = page.locator("dialog[open] label.check", { hasText: "Accept tools registered by the host page" });
