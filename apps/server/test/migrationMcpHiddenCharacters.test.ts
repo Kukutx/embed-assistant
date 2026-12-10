@@ -1,7 +1,8 @@
 /**
  * Migration 055 (1.0.46): the stored MCP tool lists and approvals lose the characters a refresh now removes (format
- * characters and the other default-ignorable code points, variation selectors among them), exactly those; approved
- * tools stay approved, and digests are worked out again from the texts kept.
+ * characters and the other default-ignorable code points, variation selectors among them), exactly those, and their
+ * line and paragraph separators become line feeds; approved tools stay approved, and digests are worked out again
+ * from the texts kept.
  * Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -22,9 +23,11 @@ const FROM_ADDED = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") 
 /** Every code point Postgres can store in a text (no NUL, no surrogate). */
 const ALL = Array.from({ length: 0x110000 }, (_, c) => c).filter((c) => c > 0 && (c < 0xd800 || c > 0xdfff));
 const hidden = (c: number) => withoutHidden(String.fromCodePoint(c)) === "";
-/** What a refresh removes, as this Node knows it, and every other character. */
+const kept = (c: number) => withoutHidden(String.fromCodePoint(c)) === String.fromCodePoint(c);
+/** What a refresh removes, as this Node knows it; what it changes (line and paragraph separators); every other character. */
 const EVERY_HIDDEN = ALL.filter(hidden).map((c) => String.fromCodePoint(c)).join("");
-const EVERY_SHOWN = ALL.filter((c) => !hidden(c)).map((c) => String.fromCodePoint(c)).join("");
+const EVERY_CHANGED = ALL.filter((c) => !hidden(c) && !kept(c)).map((c) => String.fromCodePoint(c)).join("");
+const EVERY_SHOWN = ALL.filter(kept).map((c) => String.fromCodePoint(c)).join("");
 /** Variation selectors carrying text, one per UTF-8 byte. */
 const selectors = (s: string) => [...Buffer.from(s)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
 
@@ -72,7 +75,8 @@ describe.skipIf(!DB)("migration 055: stored MCP tools without characters a perso
     const empty = cached45("\uFE0F\u{E01EF}", "Nothing.");
     // Listed before 1.0.45: no hints, no digest.
     const old = { name: "old", title: null, description: "Old.\uFE0F", inputSchema: schema, readOnly: false } as McpRemoteTool;
-    const every = cached45("every", `${EVERY_HIDDEN}Every.`);
+    expect(EVERY_CHANGED).toBe("\u2028\u2029");
+    const every = cached45("every", `${EVERY_HIDDEN}Every.${EVERY_CHANGED}`);
     await sql`
       INSERT INTO mcp_servers (id, tenant_id, name, title, url, confirm, tools, approved_tools, refreshed_at)
       VALUES ('mcp_desk', ${tenantId}, 'desk', 'Help desk', 'https://mcp.example.com/desk', true,
@@ -101,8 +105,9 @@ describe.skipIf(!DB)("migration 055: stored MCP tools without characters a perso
     expect(byName.get("status")).toEqual(plain);
     expect(byName.get("help")).toMatchObject({ description: "Help.", warnings: ["schema_unchecked", "hidden_characters"] });
     expect(byName.get("old")).toEqual({ ...old, description: "Old.", warnings: ["hidden_characters"] });
-    expect(byName.get("every")!.description).toBe("Every.");
+    expect(byName.get("every")!.description).toBe("Every.\n\n");
     const approvals = new Map(raw!.approved_tools.map((a) => [a.name, a]));
+    expect(approvals.get("every")!.description).toBe("Every.\n\n");
     expect(approvals.get("lookup")).not.toHaveProperty("digest");
     expect(approvals.get("lookup")).toMatchObject({ description: "Find a case.", inputSchema: schema, confirm: false, approvedBy: "admin@example.com" });
     expect(approvals.get("status")).toEqual(approved(plain));
@@ -133,7 +138,7 @@ describe.skipIf(!DB)("migration 055: stored MCP tools without characters a perso
       "Find a case.\n(From Help desk.)",
       "The status of a case.\n(From Help desk.)",
       "Help.\n(From Help desk.)",
-      "Every.\n(From Help desk.)",
+      "Every.\n\n\n(From Help desk.)",
     ]);
     expect(await migrate(sql)).toEqual([]);
   });

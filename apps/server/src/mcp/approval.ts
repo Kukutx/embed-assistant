@@ -35,15 +35,23 @@ export function cut(s: string, max: number): string {
  * the tag block U+E0000–E007F…) and the other default-ignorable code points of the Unicode standard, which are drawn
  * as nothing (variation selectors U+FE00–FE0F and U+E0100–E01EF, the combining grapheme joiner, Hangul fillers…).
  * They can carry text a person reviewing a tool does not see. Marks that show, such as accents, are kept. Migration
- * 055 removes the same from stored tools (047 removed Cf).
+ * 055 does the same to stored tools (047 removed Cf).
  */
 const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** The value with invisible characters removed from every string and object key. */
+/**
+ * Line and paragraph separators (U+2028, U+2029): a line break to the model, nothing where the console shows text on
+ * one line, and two of them can tell bits apart. They become plain line feeds.
+ */
+const SEPARATORS = /[\u2028\u2029]/g;
+
+const shown = (s: string) => s.replace(HIDDEN, "").replace(SEPARATORS, "\n");
+
+/** The value with invisible characters removed, and separators made line feeds, in every string and object key. */
 export function withoutHidden<T>(v: T): T {
-  if (typeof v === "string") return v.replace(HIDDEN, "") as T;
+  if (typeof v === "string") return shown(v) as T;
   if (Array.isArray(v)) return v.map(withoutHidden) as T;
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replace(HIDDEN, ""), withoutHidden(x)])) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [shown(k), withoutHidden(x)])) as T;
   return v;
 }
 
