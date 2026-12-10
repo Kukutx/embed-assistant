@@ -168,6 +168,13 @@ function describe(item) {
     case "sources:none": return tx("The assistant answers only from its knowledge, but has none. Add a knowledge source.");
     case "sources:failed": return tx("Last sync failed: {0}. Open the source to see why and sync it again.", names(p.sources));
     case "sources:not_synced": return tx("Not synced yet: {0}.", names(p.sources));
+    // Synced, but not all of it: those read in part, then those with a much shorter list to accept.
+    case "sources:partial":
+    case "sources:list_refused":
+      return sentences(
+        p.partial?.length ? tx("Read only in part: {0}. Knowledge says why and what to do.", names(p.partial)) : "",
+        p.refused?.length ? tx("A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.", names(p.refused)) : "",
+      );
     case "sources:none_needed": return tx("No knowledge: the assistant answers without sources.");
     case "sources:ok": return tx("Sources synced: {0}.", p.count);
     case "retention:forever": return tx("Conversations are kept forever. Set after how many days they are deleted (Settings; owners only).");

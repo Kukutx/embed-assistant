@@ -18,7 +18,9 @@ import { availabilityOf, dayOf, daysUntil } from "../src/models/expiry.js";
 import { AnthropicChat } from "../src/models/anthropic.js";
 import { defaultModelsFile, ModelRegistry } from "../src/models/registry.js";
 import { applies, checkById, CHECKS, evaluate, fingerprint, MARKING_FROM_TOKENS, type CheckDef, type ReadinessContext } from "../src/readiness/checks.js";
-import { confirmProblem } from "../src/readiness/readiness.js";
+import { confirmProblem, readinessSource } from "../src/readiness/readiness.js";
+import { apiScopeKey } from "../src/knowledge/apiSyncState.js";
+import type { SourceRow } from "../src/db/store.js";
 import { createServices } from "../src/services.js";
 import { listTemplates, MINORS_TAG, minorsLine, TEMPLATES, templateFor } from "../src/templates/assistants.js";
 
@@ -137,6 +139,38 @@ describe("readiness checks", () => {
     expect(state(ready({ sources: src("failed", new Date()) }), "sources")).toBe("todo:failed");
     expect(state(ready({ sources: src("running", null) }), "sources")).toBe("todo:not_synced");
     expect(state(ready({ sources: src("running", new Date()) }), "sources")).toBe("ok:");
+  });
+
+  it("sources: one read in part or with a shorter list to accept is advice naming it; a failed one stays blocking", () => {
+    const src = (name: string, over: object = {}) => ({ id: name, name, status: "succeeded", lastIngestedAt: new Date(), ...over });
+    const partial = item(ready({ sources: [src("Sito", { readInPart: true }), src("Mappa", { listRefused: true }), src("FAQ")] }), "sources")!;
+    expect([partial.state, partial.reason, partial.severity, partial.params]).toEqual(["todo", "partial", "advice", { partial: ["Sito"], refused: ["Mappa"] }]);
+    const refused = item(ready({ sources: [src("Mappa", { listRefused: true })] }), "sources")!;
+    expect([refused.state, refused.reason, refused.severity, refused.params]).toEqual(["todo", "list_refused", "advice", { partial: [], refused: ["Mappa"] }]);
+    // Advice does not make the widget not ready: the same blocking items as a widget read in full.
+    const blocking = (ctx: ReadinessContext) => evaluate(ctx, new Map()).filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => i.id);
+    expect(blocking(ready({ sources: [src("Sito", { readInPart: true })] }))).toEqual(blocking(ready()));
+    const failed = item(ready({ sources: [src("Sito", { readInPart: true }), src("Vecchio", { status: "failed" })] }), "sources")!;
+    expect([failed.reason, failed.severity]).toEqual(["failed", "blocking"]);
+    expect(state(ready({ sources: [src("Sito", { readInPart: false, listRefused: false })] }), "sources")).toBe("ok:");
+  });
+
+  it("sources: read in part and a refused list are read from the source's last sync, as Knowledge shows them", () => {
+    const row = (type: string, status: string, syncState: (scope: string) => object | null) => {
+      const r = { id: "s", name: "Sito", type, status, last_ingested_at: new Date(), url: "https://www.comune.example/", config: {}, max_pages: 3 };
+      return { ...r, sync_state: syncState(apiScopeKey(r)) } as unknown as SourceRow;
+    };
+    const notes = (...codes: string[]) => (scope: string) => ({ partial: { scope, notes: codes.map((code) => (code === "page_limit" ? { code, params: { limit: 3 } } : { code, params: { count: 2 } })) } });
+    const refused = (scope: string) => ({ refused: { scope, digest: "d", items: 2, lastComplete: 9, toRemove: 7, held: false, titles: [] } });
+    expect(readinessSource(row("website", "succeeded", notes("page_limit")))).toMatchObject({ readInPart: true, listRefused: false });
+    // The pages found gone that a read removed are not a part left unread.
+    expect(readinessSource(row("website", "succeeded", notes("gone_removed")))).toMatchObject({ readInPart: false });
+    // Read with other settings since: those notes no longer hold.
+    expect(readinessSource(row("website", "succeeded", () => ({ partial: { scope: "other", notes: [{ code: "page_limit", params: { limit: 3 } }] } })))).toMatchObject({ readInPart: false });
+    expect(readinessSource(row("sitemap", "succeeded", refused))).toMatchObject({ readInPart: false, listRefused: true });
+    // A failed sync is said as failed (blocking), not as a list to accept.
+    expect(readinessSource(row("sitemap", "failed", refused))).toMatchObject({ listRefused: false });
+    expect(readinessSource(row("website", "succeeded", () => null))).toMatchObject({ readInPart: false, listRefused: false });
   });
 
   it("safeguards follow the template; without a template the check does not apply", () => {

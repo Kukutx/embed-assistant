@@ -2205,5 +2205,9 @@
 "{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "Sono state eliminate {0} pagine che non esistono più (o che ora chiedono l'accesso).",
 "Title visitors read when asked to confirm": "Titolo che leggono i visitatori quando si chiede loro conferma",
 "No title from the server: visitors read this one when asked to confirm": "Il server non indica un titolo: i visitatori leggono questo quando si chiede loro conferma",
-"{0} of {1} in use": "{0} di {1} in uso"
+"{0} of {1} in use": "{0} di {1} in uso",
+"list to confirm": "elenco da confermare",
+"updated in part": "aggiornata in parte",
+"Read only in part: {0}. Knowledge says why and what to do.": "Lette solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
+"A much shorter list waits to be accepted: {0}. Accept it in Knowledge only if the source really lists less now.": "Un elenco molto più corto attende di essere accettato: {0}. Accettalo in Base di conoscenza solo se la fonte ora elenca davvero meno."
 }

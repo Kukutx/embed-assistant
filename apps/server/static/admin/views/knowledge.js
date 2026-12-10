@@ -8,7 +8,13 @@ import { outboundProblem } from "./webhooks.js";
 
 export async function knowledge(main) {
   const list = await api("GET", "/sources");
-  const badge = (s) => h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: SOURCE_STATUS[s] ?? s });
+  const badge = (src) => {
+    const s = src.status;
+    // Synced, but it kept what it did not reach: amber, as Overview says (the line under it says why and what to do).
+    const held = s === "succeeded" ? (src.shorterList ? tx("list to confirm") : readInPart(src) ? tx("updated in part") : null) : null;
+    if (held) return h("span", { class: "badge warn", text: held });
+    return h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: SOURCE_STATUS[s] ?? s });
+  };
   main.append(...present(
     canEdit() ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => sourceForm(() => route()), text: tx("Add knowledge") })) : null,
     h(
@@ -36,7 +42,7 @@ export async function knowledge(main) {
                     (s.config ?? s.feed)?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, syncNotes(s), shorterList(s)),
+                  h("td", { "data-label": tx("Status") }, badge(s), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, syncNotes(s), shorterList(s)),
                   h(
                     "td",
                     { "data-label": tx("Documents") },
@@ -165,6 +171,9 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
 }
 
 /** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
+/** The last sync read the source only in part: a reason other than the pages found gone it removed (as Overview counts). */
+const readInPart = (s) => (s.syncNotes ?? []).some((n) => n.code !== "gone_removed");
+
 function syncNotes(s) {
   const notes = s.syncNotes ?? [];
   const goneRemoved = notes.some((n) => n.code === "gone_removed");

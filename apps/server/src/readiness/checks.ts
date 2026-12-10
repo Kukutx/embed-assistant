@@ -18,6 +18,10 @@ export interface ReadinessSource {
   name: string;
   status: string;
   lastIngestedAt: Date | null;
+  /** Its last sync read it only in part (a page limit, pages or a sitemap not read), so it kept what it did not reach. */
+  readInPart?: boolean;
+  /** Its last sync refused a much shorter list, which waits for a person to accept it. */
+  listRefused?: boolean;
 }
 
 /** A model connected in the console that may answer the assistant. */
@@ -461,6 +465,10 @@ export const CHECKS: CheckDef[] = [
       if (failed.length) return todo("failed", { sources: failed.map((x) => x.name) });
       const never = ctx.sources.filter((x) => !x.lastIngestedAt && x.status !== "succeeded");
       if (never.length) return todo("not_synced", { sources: never.map((x) => x.name) });
+      // Synced, but not all of it: advice naming them (Knowledge says why and what to do).
+      const partial = ctx.sources.filter((x) => x.readInPart).map((x) => x.name);
+      const refused = ctx.sources.filter((x) => x.listRefused).map((x) => x.name);
+      if (partial.length || refused.length) return todo(partial.length ? "partial" : "list_refused", { partial, refused }, { severity: "advice" });
       return ok(null, { count: ctx.sources.length });
     },
   },
