@@ -14,7 +14,7 @@ Indice: [Come funziona](#come-funziona-in-un-minuto) · [Prima di cominciare](#p
 
 ## Prima di cominciare
 
-- **Accedi con il tuo account personale** (single sign-on), non con una chiave di amministrazione condivisa: il registro delle attività annota chi ha fatto che cosa, e i visitatori vedono il tuo nome.
+- **Accedi con il tuo account personale** (e-mail e password, oppure single sign-on), non con una chiave di amministrazione condivisa: il registro delle attività annota chi ha fatto che cosa, e i visitatori vedono il tuo nome.
 - **Il tuo ruolo.** Possono rispondere **Operatore**, **Amministratore** e **Proprietario**. **Redattore** e **Analista** vedono le richieste ma non possono rispondere.
 - **Tieni aperta la console.** L'elenco delle richieste si aggiorna circa ogni 8 secondi e la conversazione aperta ogni pochi secondi. In ogni pagina della console il numero di visitatori in attesa compare sulla voce di menu **Richieste all'operatore** e nel titolo della scheda del browser, ad esempio «(2) …» (controllato circa ogni 25 secondi). Sotto le schede delle richieste puoi attivare **Suono quando un visitatore si mette in attesa** e **Notifica del browser quando un visitatore si mette in attesa**: all'inizio sono spente, valgono solo per questo browser e funzionano solo finché la console è aperta in una scheda (la prima volta il browser chiede il permesso di mostrare notifiche). Non ci sono e-mail: se nessuno guarda, il visitatore aspetta.
 - **L'assistente deve proporre l'inoltro.** Se non arriva mai nessuna richiesta, chiedi all'amministratore se il pulsante **Parla con un operatore** è attivo.
@@ -125,3 +125,5 @@ Sul registro: molte amministrazioni e aziende usano il «Lei» con il pubblico; 
 **Il visitatore ha inviato un file.** Lo vedi nella conversazione: fai clic per aprire un'immagine o scaricare un file. Trattalo come riservato.
 
 **Posso vedere le conversazioni precedenti dello stesso visitatore?** Sì, in **Conversazioni**, se il tuo ruolo lo consente, cercando l'identificativo che compare nella richiesta.
+
+**La chat è sospesa.** Se un amministratore sospende il widget, le conversazioni che stai già seguendo continuano in **Richieste all'operatore**, e puoi ancora prendere in carico una richiesta in attesa: il visitatore vede allora le tue risposte invece del messaggio di sospensione. **Bozza con l'IA** continua a funzionare.

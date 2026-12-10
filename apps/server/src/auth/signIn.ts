@@ -4,9 +4,14 @@
  * - Accounts that qualify for a password: they have one, are not disabled, and their organization is
  *   active and allows passwords. Forgot-password uses the same test. One e-mail may have accounts in up
  *   to 5 organizations; each is checked.
+ * - The password is checked against the e-mail's accounts that have one in an active organization that allows
+ *   passwords, disabled or not (enabled ones first, at most 5), so the hashes do not depend on whether an account
+ *   is disabled, nor on the password being right.
  * - Every failure looks the same to the client (401 sign_in_failed); an unknown e-mail runs one hash
  *   against a fixed value, and the database work before the answer is the same for every e-mail, so the
- *   time taken does not tell accounts apart either.
+ *   time taken does not tell accounts apart either. One exception, for someone who knows the password: when
+ *   only disabled accounts accept it, the answer is 403 account_disabled (before the second factor), so the
+ *   person learns why, with the same work before it. The attempt still counts as a failed one.
  * - Holds per e-mail and client address, counted before anything is checked (a burst of requests at once
  *   cannot get past them): after 10 attempts without a completed sign-in, that address waits 15 minutes
  *   (after wrong codes: doubling, up to 24 hours). Someone who knows an e-mail cannot lock its owner out
@@ -61,6 +66,9 @@ export const accountColumns = (sql: Tx) => sql`u.*, ${userExtras(sql, "u")}, t.n
 /** May sign in with a password: has one, is enabled, and the organization is active and allows passwords. */
 export const qualifies = (a: AccountRow): boolean => a.password_hash !== null && !a.disabled && a.tenant_active && a.local_passwords;
 
+/** Would qualify but is disabled: its password is checked too, so that a right one can say why it does not sign in. */
+const disabledButQualifies = (a: AccountRow): boolean => a.disabled && qualifies({ ...a, disabled: false });
+
 /** Who is asking: for the limits, the holds, the audit log and notices. */
 export interface RequestMeta {
   /** The full client address (audit log, notices). */
@@ -85,6 +93,13 @@ export const requestMeta = (c: Context<AppEnv>): RequestMeta => ({
 /** The one answer for every failed sign-in. */
 export const signInFailed = () =>
   new ApiError(ErrorCode.Unauthorized, "e-mail or password is wrong, or there were too many attempts; wait a few minutes and try again", { reason: "sign_in_failed" });
+
+/**
+ * A right password that only disabled accounts accept (no enabled one): 403, since the password was right but the
+ * account may not sign in, as for other refusals that signing in again would not change. Never without the password.
+ */
+export const accountDisabled = () =>
+  new ApiError(ErrorCode.Forbidden, "your access has been deactivated: ask an owner or administrator", { reason: "account_disabled" });
 
 export type FailureCause = "password" | "code";
 /** Why an attempt on a known account failed, as `auth.login-denied` records it. */
@@ -328,12 +343,13 @@ export class SignIns {
     const { sql, passwords } = this.s;
     await this.s.limiter.hit(`auth:password:${meta.ipKey}`, PER_IP.password.limit, PER_IP.password.seconds);
     const all = await this.accountsByEmail(input.email, input.tenant);
-    const candidates = all.filter(qualifies).slice(0, MAX_ACCOUNTS_PER_SIGN_IN);
+    // Enabled accounts first, so a disabled one never takes the place of one that may sign in.
+    const candidates = [...all.filter(qualifies), ...all.filter(disabledButQualifies)].slice(0, MAX_ACCOUNTS_PER_SIGN_IN);
     const attempt = await this.attempt(this.subject(input.email), this.address(meta), "password");
-    const accepted: AccountRow[] = [];
+    const matched: AccountRow[] = [];
     try {
       if (attempt.allowed) {
-        for (const a of candidates) if (await passwords.verify(a.password_hash!, input.password)) accepted.push(a);
+        for (const a of candidates) if (await passwords.verify(a.password_hash!, input.password)) matched.push(a);
         if (!candidates.length) await passwords.dummy(input.password);
       } else {
         // Refused without looking, in the time the checks would take.
@@ -346,11 +362,14 @@ export class SignIns {
       }
       throw err;
     }
+    // A right password of a disabled account signs nobody in: an enabled account that accepts it wins.
+    const accepted = matched.filter(qualifies);
     if (!accepted.length) {
       // One count for every refusal: the public metrics must not tell known e-mails from unknown ones.
       metrics.signIns.inc({ outcome: "refused" });
       this.recordAttempt(all, attempt, meta, "password", (a) => (a.disabled ? "disabled" : !a.local_passwords ? "passwords_off" : "password"));
-      throw signInFailed();
+      // Only someone who knows the password learns that the account is disabled, after the same work as any refusal.
+      throw matched.length ? accountDisabled() : signInFailed();
     }
     this.recordAttempt(all, attempt, meta, "password", null);
     if (accepted.length > 1) {

@@ -21,4 +21,4 @@ Where to start:
 - **You must assess the service for data protection**: *Privacy and data*. It supports your own assessment; it is not legal advice.
 - **Something does not work**: *Troubleshooting*.
 
-The guides describe version 1.0.42. They are generic: the service may be run by a public administration or by a private company, with any AI model provider it chooses to connect.
+The guides describe version 1.0.46. They are generic: the service may be run by a public administration or by a private company, with any AI model provider it chooses to connect.
