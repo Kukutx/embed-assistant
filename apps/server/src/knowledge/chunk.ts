@@ -21,6 +21,8 @@ interface Heading {
 }
 
 const hasText = (lines: string[]) => lines.some((l) => l.trim());
+/** Text as compared with a heading: spacing collapsed, any case. */
+const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * Split markdown-ish text into retrieval chunks of ~1k characters, never
@@ -122,8 +124,8 @@ function outline(heads: Heading[]): number[] {
  * The sections with text, in order, each with its heading path and its text. A heading with no text under it and no
  * heading below it (a card whose title is the content: a cost, a place, an address, a file, a step) is read as a line
  * of text of the section it sits in, as a paragraph there would be: «Costi › GRATUITO» is the costs section saying
- * «GRATUITO». So its words are kept under the heading they belong to, and no passage is its own heading alone (the
- * document's title as its only heading, with nothing under it, makes no passage).
+ * «GRATUITO». So its words are kept under the heading they belong to. A line that repeats its section's heading (or,
+ * at the top, the document's title) adds nothing and is left out, so no passage is its own heading alone.
  */
 function placeSections(heads: Heading[], parent: number[], intro: string[], path: (i: number) => string, title: string): { heading: string | null; parts: string[] }[] {
   const lines = heads.map((): string[] => []);
@@ -132,7 +134,7 @@ function placeSections(heads: Heading[], parent: number[], intro: string[], path
   heads.forEach((h, i) => {
     if (hasText(h.body) || parentOf.has(i)) return;
     const p = parent[i]!;
-    if (p < 0 && h.text.toLowerCase() === title.trim().toLowerCase()) return;
+    if (same(h.text, p >= 0 ? heads[p]!.text : title)) return;
     (p >= 0 ? lines[p]! : introLines).push(h.text);
   });
   return [{ heading: null as string | null, parts: [intro.join("\n"), ...introLines] }, ...heads.map((h, i) => ({ heading: path(i), parts: [h.body.join("\n"), ...lines[i]!] }))].filter(

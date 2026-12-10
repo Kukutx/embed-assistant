@@ -189,6 +189,16 @@ describe("chunkText headings without text", () => {
   it("keeps the words of a document of headings only, without a passage of its title alone", () => {
     expect(passages(md(["# Ufficio Tributi", "## Via Roma 1, Bergamo"]), "Ufficio Tributi")).toEqual([["Ufficio Tributi", "Via Roma 1, Bergamo"]]);
     expect(chunkText("# Ufficio Tributi", "Ufficio Tributi")).toEqual([]);
+    // Nor of a line that repeats its section's heading, or the title with other spacing or case.
+    expect(chunkText(md(["# T", "## Costi", "### Costi"]), "T")).toEqual([]);
+    expect(passages(md(["# T", "## Costi", "### costi", "### GRATUITO"]), "T")).toEqual([["T › Costi", "GRATUITO"]]);
+    expect(chunkText("# Ufficio Tributi", "Ufficio  Tributi")).toEqual([]);
+    expect(chunkText("#  UFFICIO   tributi ", "Ufficio Tributi")).toEqual([]);
+    // A line equal to the title elsewhere is the text of its own section.
+    expect(passages(md(["# Comune", "Testo.", "## Contatti", "### Comune"]), "Comune")).toEqual([
+      ["Comune", "Testo."],
+      ["Comune › Contatti", "Comune"],
+    ]);
     // A heading at the top other than the title is a line of the text before the first heading.
     expect(passages(md(["Premessa.", "### Nota a margine", "# Allegati", "## Modulo A"]))).toEqual([
       ["Doc", "Premessa.\n\nNota a margine"],
