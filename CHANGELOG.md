@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Fixes
+
+- **Answers no longer keep source numbers that point to no source.** A model sometimes writes a number that no passage has (a «[7]» with six sources, a «[1]» when nothing was found, a number in a refusal), and only the list of sources left it out: the stored answer, the `message.completed` webhook, the console's conversations, the console's preview, evaluations and the MCP `ask` tool kept it, and the widget showed it as a grey number that did nothing. Such numbers are now removed when the answer is stored or returned, with the space before them; the numbers of the answer's sources stay as written, and so do numbers inside code and links. A stopped or failed answer is stored without sources, so now without its numbers too. In the widget a made-up number can still show while the answer is being written: the final text replaces it when the answer ends. Answers stored before the upgrade keep their numbers.
+
 ## 1.0.45
 
 ### Before you upgrade

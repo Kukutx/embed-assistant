@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -361,6 +361,21 @@ describe("prompt", () => {
     expect(withoutCitationMarks(code)).toBe(code.replace(" [2]", ""));
     expect(withoutCitationMarks("Start:\n\n~~~\nx[1]")).toBe("Start:\n\n~~~\nx[1]");
     expect(withoutCitationMarks("See the form [1].\n\n[1]: https://example.com/form")).toBe("See the form.\n\n[1]: https://example.com/form");
+  });
+  it("keeps the markers of an answer's citations and drops the others", () => {
+    const cited = [{ index: 1 }, { index: 3 }];
+    // Known markers stay exactly as written, groups included.
+    const ok = "Open on Monday [1]. Forms [1][3], fees ([1], [3]) and [3](https://example.com/f).";
+    expect(withKnownCitationMarks(ok, cited)).toBe(ok);
+    // A number with no citation goes, with the space before it; a group keeps its known markers and their separators.
+    expect(withKnownCitationMarks("Open on Monday [2]. Forms [1][7] and fees [7], [3].", cited)).toBe("Open on Monday. Forms [1] and fees [3].");
+    expect(withKnownCitationMarks("Vedi ([2], [1], [9], [3]). 开放时间[1]、[8]。详见[0]。", cited)).toBe("Vedi ([1], [3]). 开放时间[1]。详见。");
+    expect(withKnownCitationMarks("Online [5], [6],.", cited)).toBe("Online.");
+    // An answer that cites nothing (a refusal, a stopped answer) keeps no marker, and every word.
+    expect(withKnownCitationMarks("Puoi accedere con SPID [1], CIE [2] o CNS [3].", [])).toBe("Puoi accedere con SPID, CIE o CNS.");
+    // Links, code and link definitions stay as written.
+    const code = "Use `a[9]`, [9](https://example.com/n) or:\n\n```js\nconst b = a[9];\n```\n\n[9]: https://example.com/form";
+    expect(withKnownCitationMarks(code, cited)).toBe(code);
   });
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([

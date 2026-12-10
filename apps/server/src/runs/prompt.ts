@@ -357,3 +357,32 @@ const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARK
 export function withoutCitationMarks(answer: string): string {
   return answer.replace(CITATION_MARKS, (_, kept?: string) => kept ?? "");
 }
+
+const MARK_NUMBER = /\[(\d{1,2})\]/gu;
+
+/**
+ * An answer as stored and sent: markers that name none of its citations (a number the model made up, or any number
+ * in an answer that cites nothing, such as a refusal) are removed; the others stay as written. A group that loses
+ * all its markers goes as in withoutCitationMarks; one that keeps some loses each other marker with the separator
+ * before it.
+ */
+export function withKnownCitationMarks(answer: string, citations: Pick<Citation, "index">[]): string {
+  const known = new Set(citations.map((c) => c.index));
+  return answer.replace(CITATION_MARKS, (group: string, kept?: string) => {
+    if (kept !== undefined) return kept;
+    const marks = [...group.matchAll(MARK_NUMBER)];
+    const keep = marks.filter((m) => known.has(Number(m[1])));
+    if (keep.length === marks.length) return group;
+    if (!keep.length) return "";
+    const first = marks[0]!.index;
+    const last = marks.at(-1)!;
+    let out = group.slice(0, first);
+    marks.forEach((m, i) => {
+      if (!known.has(Number(m[1]))) return;
+      // The separator before this marker, unless it is the first one kept.
+      if (m !== keep[0]) out += group.slice(marks[i - 1]!.index + marks[i - 1]![0].length, m.index);
+      out += m[0];
+    });
+    return out + group.slice(last.index + last[0].length);
+  });
+}
