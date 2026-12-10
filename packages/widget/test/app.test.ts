@@ -1650,6 +1650,42 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$(".ga-footer")!.hidden).toBe(false);
   });
 
+  it("handed back while the settings read again never answer: the notice after a few seconds, in order, and questions still go (1.0.46)", async () => {
+    const { follows, route } = unasked();
+    let reads = 0;
+    const w = mount(undefined, {}, (path, method, body, init) => {
+      // The first read answers; the one at the hand-back hangs.
+      if (path.endsWith("/config") && ++reads > 1) return new Promise<Response>(() => {});
+      if (path === "/v1/conversations/conv_1/messages" && method === "POST")
+        return json({ id: "msg_p", conversationId: "conv_1", role: "user", content: "Grazie", citations: [], status: "complete", feedback: null, createdAt: OLD });
+      return route(path, method, body, init);
+    });
+    w.handle.open();
+    await until(() => w.$(".ga-msg-user") && follows.length === 1);
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$$(".ga-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    const handedBack = Date.now();
+    follows[0]!.push(handBack(10));
+    // Taken again at once: its notice waits for the hand-back's.
+    follows[0]!.push(
+      frame(11, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Luca" } }),
+    );
+    await until(() => w.$$(".ga-system").length >= 3, 6000);
+    expect(Date.now() - handedBack).toBeGreaterThanOrEqual(2900);
+    expect(reads).toBe(2);
+    // As the settings last said (running), and in the order the events came.
+    expect(w.$$(".ga-system").map((n) => n.textContent)).toEqual([IT.agentJoined.replace("{name}", "Maria Rossi"), IT.handoffReleased, IT.agentJoined.replace("{name}", "Luca")]);
+    // Nothing else waits on the read that hangs: a message goes to the person at once.
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = "Grazie";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.sent.some((r) => r.method === "POST" && r.path === "/v1/conversations/conv_1/messages"));
+    // A search the page asks for waits on no settings read either.
+    await w.handle.search("orari").catch(() => {});
+    expect(w.sent.some((r) => r.method === "POST" && r.path === "/v1/search")).toBe(true);
+  }, 15000);
+
   it("handed back while the widget runs: the assistant answers again, as before", async () => {
     const { follows, route } = unasked();
     const settings = pausedLater(route, 99);

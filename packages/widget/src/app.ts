@@ -56,6 +56,8 @@ const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"
 const FULLSCREEN = "(max-width: 640px), (max-height: 500px)";
 /** Key of the history entry added while the full-screen chat is open (Back closes the chat). */
 const HISTORY_KEY = "mAiAChat";
+/** How long a notice waits for the settings read again (a hand-back's, see readPaused) before it uses the last ones. */
+const SETTINGS_WAIT_MS = 3000;
 /**
  * The folder this file was loaded from, as the loader loads it (the language files are in its `i18n/`); null when no
  * script element loaded it. Only a real script element: a page element named "currentScript" must not choose it.
@@ -313,9 +315,7 @@ class App {
       paused: (keep) => this.pausedByServer(keep),
       // Unreadable now: as the settings last said.
       readPaused: () =>
-        this.ready(true)
-          .catch(() => {})
-          .then(() => !!this.raw?.paused),
+        Promise.race([this.ready(true).catch(() => {}), new Promise((r) => setTimeout(r, SETTINGS_WAIT_MS))]).then(() => !!this.raw?.paused),
       pausedOnScreen: () => this.nav.view === "paused",
       taken: () => {
         if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
@@ -401,8 +401,18 @@ class App {
 
   /** The settings, read once (and again when needed); `fresh`: read again now, from the server. */
   private ready(fresh = false): Promise<void> {
-    if (fresh) this.configPromise = null;
-    this.configPromise ??= this.client
+    // Read again now, beside the settings in use: those stay until it succeeds, so nothing waits on a slow read.
+    if (fresh) return this.settings(true);
+    this.configPromise ??= this.settings(false).catch((err) => {
+      this.configPromise = null;
+      throw err;
+    });
+    return this.configPromise;
+  }
+
+  /** Reads the settings and applies them. */
+  private settings(fresh: boolean): Promise<void> {
+    return this.client
       .config(fresh)
       .then(async (cfg) => {
         this.raw = cfg;
@@ -415,12 +425,7 @@ class App {
         // Its texts and the session in the language for the visitor (the settings may now decide it).
         await this.relang(false);
         if (this.built) this.applyConfig();
-      })
-      .catch((err) => {
-        this.configPromise = null;
-        throw err;
       });
-    return this.configPromise;
   }
 
   // ---------------------------------------------------------------- open / close
