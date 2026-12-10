@@ -8,6 +8,11 @@ overrides:
   cross-spawn@7: ^7.1.1
   minimatch@11: ^11.0.10
 
+patchedDependencies:
+  node-html-parser@9.0.7:
+    hash: 88ecb2ca0b93e2936764ded149e1646708b034891512e540d084c5a8fd3bf69f
+    path: patches/node-html-parser@9.0.7.patch
+
 importers:
 
   .:
@@ -77,7 +82,7 @@ importers:
         version: 1.13.0
       node-html-parser:
         specifier: ^9.0.7
-        version: 9.0.7
+        version: 9.0.7(patch_hash=88ecb2ca0b93e2936764ded149e1646708b034891512e540d084c5a8fd3bf69f)
       nodemailer:
         specifier: ^10.6.2
         version: 10.6.2
@@ -2632,7 +2637,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  node-html-parser@9.0.7:
+  node-html-parser@9.0.7(patch_hash=88ecb2ca0b93e2936764ded149e1646708b034891512e540d084c5a8fd3bf69f):
     dependencies:
       css-select: 5.2.2
       entities: 8.1.0

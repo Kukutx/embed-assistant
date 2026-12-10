@@ -2,7 +2,7 @@
 import { allowed } from "../lib/auth.js";
 import { brandSlug } from "../lib/brand.js";
 import { plural, tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, hashParam, headRow, modal, opener, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -122,6 +122,12 @@ export async function mcpServers(main) {
         : h("p", { class: "muted", text: tx("No MCP servers connected.") }),
     ),
   );
+  // A link from the overview opens a server's tools (?tools=<id>), once.
+  const open = list.find((x) => x.id === hashParam("tools"));
+  if (open) {
+    history.replaceState(null, "", "#/mcp");
+    opener(() => mcpTools(open))();
+  }
 }
 
 function mcpForm(x) {
