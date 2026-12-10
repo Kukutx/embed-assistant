@@ -14,7 +14,7 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
+import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, nearDuplicate, ownRecords, parallelSections, SECTION_COPIES, shingles, templateRuns, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
@@ -681,6 +681,66 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage([billing], third)).toBe(false);
     expect(coversPassage([billing, returns], third)).toBe(true);
     expect(SECTION_COPIES).toBe(1);
+  });
+});
+
+describe("records made from one template", () => {
+  /** An office's first section as a template makes it: the same details, its own e-mail. */
+  const office = (name: string, user: string, doc = `doc_${user}`, source_id = "src_offices") => ({
+    doc,
+    c: { source_id, title: `Ufficio ${name}`, heading: `Ufficio ${name}` },
+    tokens: shingles(`Ufficio del Comune. Indirizzo: Piazza del Municipio 1. Telefono: 035 983 6200. Email: ${user}@comune.example.it. Per un appuntamento chiama il centralino dal lunedì al venerdì.`),
+  });
+  const read = (...xs: ReturnType<typeof office>[]) => templateRuns(xs.map((x) => ({ document_id: x.doc, source_id: x.c.source_id, runs: x.tokens })));
+  const anagrafe = office("Anagrafe", "anagrafe");
+  const tributi = office("Tributi", "tributi");
+  const biblioteca = office("Biblioteca", "biblioteca");
+
+  it("tells records apart by their words outside the runs three documents of the source share", () => {
+    // Taken for copies by the shared runs alone.
+    expect(nearDuplicate(anagrafe.tokens, tributi.tokens)).toBe(true);
+    const template = read(anagrafe, tributi, biblioteca);
+    expect(ownRecords(anagrafe, tributi, template)).toBe(true);
+    expect(ownRecords(tributi, anagrafe, template)).toBe(true);
+    // Two documents make no template, and runs of one document read twice (two passages of it) count once.
+    expect(ownRecords(anagrafe, tributi, read(anagrafe, tributi))).toBe(false);
+    expect(ownRecords(anagrafe, tributi, read(anagrafe, tributi, { ...tributi, c: { ...tributi.c } }))).toBe(false);
+  });
+
+  it("keeps the copy rule's tolerance for text that only two documents share", () => {
+    // A home page's summary of a page, with a link label of its own; no heading names the page.
+    const text = "The dashboard is unavailable on Monday night for maintenance of the database cluster in the main region.";
+    const page = { doc: "doc_page", c: { source_id: "src_site", title: "Maintenance", heading: "Maintenance" }, tokens: shingles(`${text} Scheduled exports run one hour later than usual on that night.`) };
+    const card = { doc: "doc_home", c: { source_id: "src_site", title: "Home", heading: "Home › In evidenza" }, tokens: shingles(`${text} Leggi di più`) };
+    expect(nearDuplicate(page.tokens, card.tokens)).toBe(true);
+    expect(ownRecords(card, page, read(page, card))).toBe(false);
+  });
+
+  it("still takes the same record twice for a copy", () => {
+    // Under a second address: its own words are in the other.
+    const again = office("Anagrafe", "anagrafe", "doc_node_1");
+    expect(ownRecords(anagrafe, again, read(anagrafe, again, tributi, biblioteca))).toBe(false);
+    // A print version with a note of its own, longer or shorter than the page: the page's own words are in it.
+    const printed = { ...again, tokens: shingles(`Ufficio del Comune. Indirizzo: Piazza del Municipio 1. Telefono: 035 983 6200. Email: anagrafe@comune.example.it. Per un appuntamento chiama il centralino dal lunedì al venerdì. Stampato dal portale il 10/12/2026.`) };
+    const short = { ...again, tokens: shingles(`Ufficio del Comune. Indirizzo: Piazza del Municipio 1. Telefono: 035 983 6200. Email: anagrafe@comune.example.it. Stampato dal portale il 10/12/2026.`) };
+    for (const copy of [printed, short]) {
+      const template = read(anagrafe, copy, tributi, biblioteca);
+      expect(ownRecords(anagrafe, copy, template)).toBe(false);
+      expect(ownRecords(copy, anagrafe, template)).toBe(false);
+    }
+    expect(short.tokens.size).toBeLessThan(anagrafe.tokens.size);
+    // All template: nothing of its own.
+    const shared = { ...anagrafe, tokens: new Set([...anagrafe.tokens].filter((t) => tributi.tokens.has(t))) };
+    expect(ownRecords(shared, tributi, read(anagrafe, tributi, biblioteca))).toBe(false);
+  });
+
+  it("leaves other sources and a listing's entry for a page to the copy rule", () => {
+    const template = read(anagrafe, tributi, biblioteca);
+    expect(ownRecords(anagrafe, office("Tributi", "tributi", "doc_site", "src_site"), template)).toBe(false);
+    const entry = { ...tributi, c: { source_id: "src_offices", title: "Uffici", heading: "Uffici › Ufficio Anagrafe" } };
+    expect(ownRecords(entry, anagrafe, template)).toBe(false);
+    expect(ownRecords(anagrafe, entry, template)).toBe(false);
+    expect(ownRecords(entry, biblioteca, template)).toBe(true);
   });
 });
 

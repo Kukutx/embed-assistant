@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Fixes
+
+- **Search keeps each record made from one template.** Offices, people or events read from one `api` source or one website often share most of their text: the same address, phone and booking sentence, with only a name and an e-mail of their own. Search took them for copies of one another and kept only the longest, so a question about booking an appointment got one office, and even a question naming one office's exact e-mail could get another office's passage. Text that three or more documents of a source share now counts as that source's template, and two passages are compared on the rest: each record keeps its passage, also for the model's extra searches. True copies still give one passage: an item listed twice, a page under two addresses, a page and its print version. Same-named sections ("Opening hours" of two offices) keep their limit of two. It takes effect at once: no page is read again and no passage is rebuilt.
+
 ## 1.0.45
 
 ### Before you upgrade

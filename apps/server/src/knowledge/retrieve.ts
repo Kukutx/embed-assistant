@@ -410,6 +410,16 @@ export async function retrieve(
   const perDoc = new Map<string, number>();
   const picked: Copy[] = [];
   const named = namedDocuments(ranked);
+  const runs = new Map<string, Set<string>>();
+  const runsOf = (c: Candidate) => {
+    let r = runs.get(c.id);
+    if (!r) runs.set(c.id, (r = shingles(c.content)));
+    return r;
+  };
+  // Every passage the searches read, weak keyword matches too, shows the sources' templates (a verified answer as the model gets it).
+  const read = new Map<string, Candidate>();
+  for (const c of [...ranked, ...keyword]) if (!read.has(c.id)) read.set(c.id, c);
+  const template = templateRuns([...read.values()].map((c) => ({ document_id: c.document_id, source_id: c.source_id, runs: runsOf(c) })));
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // A copy left out for a picked passage stays with it (a few, best first): answers that only quote
   // passages may quote it instead, when its page is about the question and the picked one's is not.
@@ -426,11 +436,11 @@ export async function retrieve(
   const consider = (c: Candidate) => {
     // Up to two passages of a document; one of a verified answer (it carries the whole answer).
     if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) return;
-    const tokens = shingles(c.content);
+    const tokens = runsOf(c);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
-    // in the best-ranked slot of the copies.
-    const copies = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
+    // in the best-ranked slot of the copies. Records made from one template are not copies.
+    const copies = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }, template) ? [i] : []));
     // Same-named sections of other pages are kept next to each other, up to a bound, so a section
     // repeated on many pages ("Contacts") cannot fill every slot.
     const dups = copies.filter((i) => !parallelSections(picked[i]!.c, c));
@@ -573,9 +583,69 @@ export function parallelSections(a: Pick<Candidate, "title" | "heading">, b: Pic
   return !within(titleA, titleB) && !within(titleB, titleA) && !namesPage(a, b) && !namesPage(b, a);
 }
 
-function sameText(a: Pick<Copy, "c" | "tokens">, b: Pick<Copy, "c" | "tokens">): boolean {
+/**
+ * A run of words in this many documents of one source, among the passages a search read, is part of
+ * the source's template. Two are not enough: a near copy (a summary with a link label added) shares
+ * its runs with one page only, and keeps the usual tolerance of the copy rule.
+ */
+const TEMPLATE_DOCUMENTS = 3;
+
+/**
+ * The word runs of each source's template: those found in TEMPLATE_DOCUMENTS or more of its
+ * documents among the passages a search read, such as the address, phone and fixed sentences that
+ * records made from one template share.
+ */
+export function templateRuns(read: { document_id: string; source_id: string; runs: Set<string> }[]): Map<string, Set<string>> {
+  const bySource = new Map<string, Map<string, Set<string>>>();
+  for (const r of read) {
+    let docs = bySource.get(r.source_id);
+    if (!docs) bySource.set(r.source_id, (docs = new Map()));
+    for (const t of r.runs) {
+      let d = docs.get(t);
+      if (!d) docs.set(t, (d = new Set()));
+      d.add(r.document_id);
+    }
+  }
+  const out = new Map<string, Set<string>>();
+  for (const [source, docs] of bySource) {
+    const shared = new Set([...docs].filter(([, d]) => d.size >= TEMPLATE_DOCUMENTS).map(([t]) => t));
+    if (shared.size) out.set(source, shared);
+  }
+  return out;
+}
+
+type RunsOf = { c: Pick<Candidate, "source_id" | "title" | "heading">; tokens: Set<string> };
+
+/**
+ * Two passages of one source are each about their own record (two offices' pages made from the
+ * site's template): each has words of its own outside the template (a name, an e-mail), most of
+ * them missing from the other. Not a passage that is all template, one whose own words the other
+ * has too (the same page under another address, a print version with a note added), nor a
+ * listing's entry for a page.
+ */
+export function ownRecords(a: RunsOf, b: RunsOf, template: Map<string, Set<string>>): boolean {
+  const shared = template.get(a.c.source_id);
+  if (!shared || a.c.source_id !== b.c.source_id || namesPage(a.c, b.c) || namesPage(b.c, a.c)) return false;
+  return ownMissing(a.tokens, b.tokens, shared) && ownMissing(b.tokens, a.tokens, shared);
+}
+
+/** `x` has runs outside the template, and most of them are not in `y`. */
+function ownMissing(x: Set<string>, y: Set<string>, shared: Set<string>): boolean {
+  let own = 0;
+  let found = 0;
+  for (const t of x) {
+    if (shared.has(t)) continue;
+    own++;
+    if (y.has(t)) found++;
+  }
+  return found < own * DUPLICATE_CONTAINMENT;
+}
+
+function sameText(a: Pick<Copy, "c" | "tokens">, b: Pick<Copy, "c" | "tokens">, template: Map<string, Set<string>>): boolean {
   const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
-  return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+  if (!nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT)) return false;
+  // Same-named sections keep their own rule: kept next to each other, up to a bound.
+  return card || parallelSections(a.c, b.c) || !ownRecords(a, b, template);
 }
 
 /**
