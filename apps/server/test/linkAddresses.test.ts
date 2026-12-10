@@ -101,4 +101,18 @@ describe("answers that only quote passages", () => {
     expect(text).not.toContain("](");
     expect(text).toMatch(/ Prenota( un)? …$/);
   });
+
+  it("keeps a one-word link whose text fits, wherever the limit falls in it", async () => {
+    const oneWord = "[Prenota](https://www.comune.example.it/prenotazione-appuntamento?id_office=12&servizio=4)";
+    expect(oneWord.length).toBe(90);
+    // 420 characters are quoted. "x ".repeat(180) is 360: the limit falls inside the address;
+    // "x ".repeat(165) is 330: the link ends exactly at the limit, with or without a comma after it.
+    for (const [before, after] of [["x ".repeat(180), " "], ["x ".repeat(165), " "], ["x ".repeat(165), ", "]]) {
+      expect(await quote(`${before}${oneWord}${after}${filler(30)}`)).toContain(`${oneWord} …`);
+    }
+    // 414: the limit falls inside its text, so the half word goes and nothing of the link stays.
+    const text = await quote(`${"x ".repeat(207)}${oneWord} ${filler(30)}`);
+    expect(text).not.toContain("Prenota");
+    expect(text).toMatch(/ x x …$/);
+  });
 });

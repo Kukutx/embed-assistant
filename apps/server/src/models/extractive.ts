@@ -71,12 +71,15 @@ function summarize(content: string, max: number): string {
   const stop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("。"));
   let excerpt = stop > max * 0.5 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, "");
   // Never half a link: the whole link when its text fits (the address does not count), else its text only.
+  // A word trim drops the whole last word, also a link in it, so there the raw cut is the limit.
+  const reach = stop > max * 0.5 ? excerpt.length : max;
   for (const m of clean.matchAll(LINK)) {
     const start = m.index;
     const end = start + m[0].length;
-    if (start >= excerpt.length) break;
+    if (start >= reach) break;
     if (excerpt.length >= end) continue;
-    excerpt = start + 1 + m[1]!.length <= max ? clean.slice(0, end) : clean.slice(0, start) + excerpt.slice(start + 1);
+    if (start + 1 + m[1]!.length <= max) excerpt = clean.slice(0, end);
+    else if (start < excerpt.length) excerpt = clean.slice(0, start) + excerpt.slice(start + 1);
     break;
   }
   return `${excerpt} …`;
