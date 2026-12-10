@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.46 (Unreleased)
+
+### Fixes
+
+- **A page component's headings no longer become the parents of the sections after it.** On service pages built on the Designers Italia model, the «Tempi e scadenze» timeline writes its dates as h3 and its steps as h4 inside an h5 section, so every later section carried them in its heading path («Voucher SAD › Entro 10 giorni › Definizione Procedimento › Costi»): the model read the costs, the contacts and the rest of the page as steps of the timeline, and citations showed them so. Headings shallower than the section they follow, but deeper than a new section of the page starts (h3 and h4 under an h1, after an h5), now count as part of that section when a heading of its level comes back before any new section: the next section follows it («Voucher SAD › Costi»), and when the section has no text before them they go under it («Voucher SAD › Tempi e scadenze › Entro 10 giorni › Definizione Procedimento»). Ordinary outlines, documents that skip levels, and a heading one level under the page title after a deeper one (a box before the first section) are read as before. Applies once passages are rebuilt after the upgrade (below).
+
 ## 1.0.45
 
 ### Before you upgrade
