@@ -14,6 +14,8 @@ Where assistants get their answers from. Every source has a type:
 
 Do not put a secret in the address of a `website`, `sitemap` or `url` source (a token in the query, a private path): its page addresses are shown to visitors as citations, and every console role sees it. Keys belong in the headers of an `api` source, which go only to its origin.
 
+Uploaded files and pushed documents are kept as their passages only: the server keeps no copy of them. After an upgrade that changes how documents are split into passages (1.0.46), they keep the passages they had until they are uploaded or pushed again; the first push of an unchanged document then splits it again and answers `changed: true` (an upload: `changed` in its results), once, which also checks the suggested questions of the assistants that search its source.
+
 `website`, `sitemap`, `url` and `api` sources are read in the background when they are created, on demand (`POST /v1/admin/sources/{id}/sync`) and, with `syncIntervalHours`, on a schedule. What is no longer there is removed, but a sync that failed too often to be sure keeps what it had, and so does a sync that read only part of a source ([below](#sitemap-llmstxt-and-website-sources)).
 
 ## Search
@@ -98,7 +100,7 @@ A sync reads at most `maxPages` items and 500 requests. Once it has that many it
 
 Each item is stored under its `id` field. Without one, a hash of its title and publication date identifies it, so editing the text of an item updates the same document, while changing its title makes a new one (and the old one is removed).
 
-A re-sync stores only what changed: an item whose text did not change is not split or embedded again. Items no longer returned by the API are removed, but only after a sync that read every page. Nothing is written until the last page has been read. When the first page fails (an HTTP error, a response that is not JSON or nested more than 64 levels deep, no list at `itemsPath`) the sync fails and nothing changes; when a later page fails, or a limit stops the read with items left, the items read are updated and nothing is removed.
+A re-sync stores only what changed: an item whose text did not change is not split or embedded again. After an upgrade that changes how documents are split into passages (1.0.46), every item is split again once, at the next sync; its passages whose text stays the same keep their vectors, so only the others are embedded again. Items no longer returned by the API are removed, but only after a sync that read every page. Nothing is written until the last page has been read. When the first page fails (an HTTP error, a response that is not JSON or nested more than 64 levels deep, no list at `itemsPath`) the sync fails and nothing changes; when a later page fails, or a limit stops the read with items left, the items read are updated and nothing is removed.
 
 ### When the API changes under you
 
@@ -127,7 +129,7 @@ Accepting needs the same permission as syncing (`knowledge:write`, editors too).
 
 ### Going easy on the API
 
-- **Conditional requests.** When the API sends `ETag` or `Last-Modified`, they are kept for each request of the last complete sync, and the next sync sends them back (`If-None-Match`, `If-Modified-Since`). When every request answers `304 Not Modified`, the sync ends there: documents are not touched, the source is `succeeded`, and the `source.synced` webhook says `"unchanged": true`. When only some pages changed, or the read stopped early, the unchanged ones are read again in full, so every item is known and removed items still go (after a complete read). The validators are ignored after a change of the source's address, settings, item limit or headers, and when its stored documents changed since (for example one was deleted by hand).
+- **Conditional requests.** When the API sends `ETag` or `Last-Modified`, they are kept for each request of the last complete sync, and the next sync sends them back (`If-None-Match`, `If-Modified-Since`). When every request answers `304 Not Modified`, the sync ends there: documents are not touched, the source is `succeeded`, and the `source.synced` webhook says `"unchanged": true`. When only some pages changed, or the read stopped early, the unchanged ones are read again in full, so every item is known and removed items still go (after a complete read). The validators are ignored after a change of the source's address, settings, item limit or headers, after an upgrade that changes how items are read or split into passages, and when its stored documents changed since (for example one was deleted by hand).
 - **A pause between requests**: `API_SOURCE_PAGE_DELAY_MS` (250 ms by default).
 - **429 and 503** are retried after the `Retry-After` the API asks for (or 1, 2 and 4 seconds), at most 3 times and never when it asks for more than a minute. After that the sync fails and nothing changes, even for the pages already read; the next scheduled sync tries again.
 
