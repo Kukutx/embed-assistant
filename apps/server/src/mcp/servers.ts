@@ -227,7 +227,8 @@ export function mcpRunTools(d: McpDeps & { log: { warn: (o: object, m: string) =
     for (const t of approvedInUse(row)) {
       out.push({
         def: { name: modelToolName(row.name, t.name), description: `${t.description}\n(From ${row.title}.)`.trim(), parameters: t.inputSchema },
-        title: t.title ?? `${row.title}: ${t.name.replace(/[_-]+/g, " ")}`,
+        // What visitors see on each call: the tool's title, else (none, or only spaces) the server's label and its name.
+        title: t.title?.trim() ? t.title : `${row.title}: ${t.name.replace(/[_-]+/g, " ")}`,
         kind: "mcp",
         // The server's read-only hint is not trusted: the approval's own setting decides.
         confirm: row.confirm && t.confirm,

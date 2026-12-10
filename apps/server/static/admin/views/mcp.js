@@ -303,9 +303,10 @@ const cmpText = (def, key) => (typeof def?.[key] === "string" && def[key] ? verb
 async function mcpTools(x) {
   let shown = await api("GET", `/mcp-servers/${x.id}/tools`);
   const body = h("div", { class: "readiness" });
-  // What visitors read of a tool, in the chat and when asked to confirm a call: its title, else the name the server
-  // makes of its own label and the tool's name (mcp/servers.ts mcpRunTools).
-  const visitorTitle = (t, def) => def?.title ?? `${x.title}: ${t.name.replace(/[_-]+/g, " ")}`;
+  // What visitors see of a tool in the chat, on every call and when asked to confirm one: its title, else (none, or
+  // only spaces) the name the server makes of its own label and the tool's name (mcp/servers.ts mcpRunTools).
+  const ownTitle = (def) => Boolean(def?.title?.trim());
+  const visitorTitle = (t, def) => (ownTitle(def) ? def.title : `${x.title}: ${t.name.replace(/[_-]+/g, " ")}`);
   // As many requests as the server's limit per approval needs (maxPerApproval), one after the other. `one`: the tool
   // whose own button was pressed. The list is drawn again, so the focus goes where the person goes on: to that tool's
   // button that took the place of the one pressed, else (Approve all, a refusal) to the notice that says what happened.
@@ -355,7 +356,7 @@ async function mcpTools(x) {
               type: "button",
               text: t.state === "approved" ? tx("Save") : tx("Approve"),
               "aria-label": t.state === "approved" ? tx("Save {0}", t.name) : tx("Approve {0}", t.name),
-              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", t.name), t.name)),
+              onclick: safely(() => approve([{ name: t.name, digest: t.current.digest, confirm: ask.checked }], t.state === "approved" ? tx("Saved.") : tx("Approved: {0}.", visitorTitle(t, t.current)), t.name)),
             }),
           )
         : null;
@@ -366,13 +367,14 @@ async function mcpTools(x) {
       h(
         "div",
         { class: "rd-body" },
-        // The title is the heading, said to be what visitors read; the tool's name under it.
-        h("strong", { class: "tool-title", dir: "auto", text: visitorTitle(t, shownDef) || "—" }),
+        // The title is the heading (the dialog says once that visitors see it); the tool's name under it, and whether
+        // the server gave no title, so the chat makes this one.
+        h("strong", { class: "tool-title", dir: "auto", text: visitorTitle(t, shownDef) }),
         h(
           "div",
           { class: "small muted" },
           h("code", { text: t.name }),
-          ` · ${(shownDef?.title ?? null) === null ? tx("No title from the server: visitors read this one when asked to confirm") : tx("Title visitors read when asked to confirm")}`,
+          ownTitle(shownDef) ? null : ` · ${tx("The server gives no title: visitors see this one in the chat.")}`,
           t.allowed ? null : ` · ${tx("hidden (not in Allowed tools)")}`,
         ),
         h("p", { class: "small", text: meaning }),
@@ -447,6 +449,7 @@ async function mcpTools(x) {
       ...[
         note,
         h("p", { class: "muted", text: tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved.") }),
+        h("p", { class: "muted", text: tx("The title is what visitors see in the chat, also when they are asked to confirm.") }),
         r.approveBlocked === "person_only" ? h("p", { class: "notice", text: tx("Only a person signed in to the console as Owner or Admin can approve tools. With an admin key you can see them, not approve them.") }) : null,
         r.approveBlocked === "permission" ? h("p", { class: "notice", text: tx("Only an Owner or Admin can approve tools. With your role you can see them, not approve them.") }) : null,
         x.confirm ? null : h("p", { class: "small muted", text: tx("This server is set never to ask the visitor (Edit), so the setting of each tool has no effect.") }),

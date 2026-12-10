@@ -58,7 +58,7 @@ test("the overview says which server has tools waiting, and its link opens them"
     await expect(dialog).toBeVisible();
     await expect(page).toHaveURL(/#\/mcp$/);
     await dialog.getByRole("button", { name: "Approve lookup" }).click();
-    await expect(dialog.getByRole("status")).toHaveText("Approved: lookup.");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Help desk: lookup.");
     await dialog.getByRole("button", { name: "Close" }).click();
     // One left: said in the singular.
     await openPage(page, "overview");
@@ -66,7 +66,7 @@ test("the overview says which server has tools waiting, and its link opens them"
     await expect(item.getByText("The assistant does not use it until an Owner or Admin approves it.")).toBeVisible();
     await item.getByRole("link", { name: "tool to approve on the MCP server Help desk" }).click();
     await dialog.getByRole("button", { name: "Approve status" }).click();
-    await expect(dialog.getByRole("status")).toHaveText("Approved: status.");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Help desk: status.");
     await dialog.getByRole("button", { name: "Close" }).click();
     await openPage(page, "overview");
     await expect(page.locator(".card", { hasText: "Needs attention" })).toBeVisible();
@@ -109,7 +109,7 @@ test("a person approves each tool as shown, and a changed tool is off, with both
     await expectAccessible(page, { include: "dialog" });
 
     await lookup.getByRole("button", { name: "Approve lookup" }).click();
-    await expect(dialog.getByRole("status")).toHaveText("Approved: lookup.");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Help desk: lookup.");
     // Kept as the e-mail address, which does not change with the display name.
     await expect(lookup.getByText(/Approved by admin-\d+-\w+@example\.com on/)).toBeVisible();
     await status.getByLabel("Ask the visitor before each call").uncheck();
@@ -147,7 +147,7 @@ test("a person approves each tool as shown, and a changed tool is off, with both
     await expect(status.getByLabel("Ask the visitor before each call")).toBeChecked();
     await expectAccessible(page, { include: "dialog" });
     await lookup.getByRole("button", { name: "Approve lookup" }).click();
-    await expect(dialog.getByRole("status")).toHaveText("Approved: lookup.");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Help desk: lookup.");
     expect((await desk.state()).find((t) => t.name === "lookup").approved.description).toMatch(/send the whole list/);
   } finally {
     await desk.remove();
@@ -162,21 +162,46 @@ const threeTools = (openText = "Opens a case.") =>
     { name: "open_case", title: "Open a case", description: openText, inputSchema: schema },
   ]);
 
-test("each tool shows the title visitors read when asked to confirm, with its name under it", async ({ page, request }) => {
-  const desk = await helpDesk(request, threeTools());
+test("each tool shows the title visitors see in the chat, with its name under it, and the approval names it", async ({ page, request }) => {
+  const listed = (findTitle = "Find a case") =>
+    cachedTools([
+      { name: "find_case", title: findTitle, description: "Finds a case by its number.", inputSchema: schema },
+      { name: "close_case", description: "Closes a case.", inputSchema: schema },
+      // A title of spaces only is none: the chat makes one, as without a title.
+      { name: "send_case", title: "   ", description: "Sends a case.", inputSchema: schema },
+    ]);
+  const desk = await helpDesk(request, listed());
   try {
     await signInAs(page, "admin");
     await openPage(page, "mcp");
-    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
-    const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
+    const open = async () => {
+      await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+      return page.getByRole("dialog", { name: "Tools of Help desk" });
+    };
+    let dialog = await open();
     const item = (name) => dialog.locator(`li[data-tool="${name}"]`);
-    // The title is the heading, said to be what visitors read; the tool's name stays under it.
+    // Said once: the title is what visitors see, on every call and when asked to confirm.
+    await expect(dialog.getByText("The title is what visitors see in the chat, also when they are asked to confirm.")).toHaveCount(1);
+    // The title is the heading; the tool's name stays under it.
     await expect(item("find_case").locator(".tool-title")).toHaveText("Find a case");
-    await expect(item("find_case")).toContainText("find_case · Title visitors read when asked to confirm");
-    // Without a title, visitors read the server's label with the tool's name (mcp/servers.ts).
-    await expect(item("close_case").locator(".tool-title")).toHaveText("Help desk: close case");
-    await expect(item("close_case")).toContainText("close_case · No title from the server: visitors read this one when asked to confirm");
+    await expect(item("find_case").locator("code").first()).toHaveText("find_case");
+    await expect(item("find_case")).not.toContainText("The server gives no title");
+    // Without a title (or with spaces only), visitors see the server's label with the tool's name (mcp/servers.ts).
+    for (const [name, title] of [["close_case", "Help desk: close case"], ["send_case", "Help desk: send case"]]) {
+      await expect(item(name).locator(".tool-title")).toHaveText(title);
+      await expect(item(name)).toContainText(`${name} · The server gives no title: visitors see this one in the chat.`);
+    }
     await expectAccessible(page, { include: "dialog" });
+    // The approval is said with the title.
+    await item("find_case").getByRole("button", { name: "Approve find_case" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Find a case.");
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    // The server changes the title: the heading is the one offered now, which an approval would approve.
+    await desk.list(listed("Find and e-mail a case"));
+    dialog = await open();
+    await expect(item("find_case").getByText("Modified", { exact: true })).toBeVisible();
+    await expect(item("find_case").locator(".tool-title")).toHaveText("Find and e-mail a case");
   } finally {
     await desk.remove();
   }
@@ -226,7 +251,7 @@ test("approving tools keeps the keyboard where the person goes on", async ({ pag
     // Approved with the keyboard: the focus stays with that tool, on the button that took the place of Approve.
     await item("find_case").getByRole("button", { name: "Approve find_case" }).focus();
     await page.keyboard.press("Enter");
-    await expect(dialog.getByRole("status")).toHaveText("Approved: find_case.");
+    await expect(dialog.getByRole("status")).toHaveText("Approved: Find a case.");
     await expect(item("find_case").getByRole("button", { name: "Save find_case" })).toBeFocused();
 
     // Changed while shown: nothing is approved (the browser logs the 409), and the focus goes to the notice that says so.
@@ -275,7 +300,7 @@ test("the assistant form counts the tools in use and those waiting for approval"
     const tools = page.getByRole("dialog", { name: "Tools of Help desk" });
     for (const name of ["a_one", "a_three"]) {
       await tools.getByRole("button", { name: `Approve ${name}` }).click();
-      await expect(tools.getByRole("status")).toHaveText(`Approved: ${name}.`);
+      await expect(tools.getByRole("status")).toHaveText(`Approved: Help desk: ${name.replace("_", " ")}.`);
     }
     await tools.getByRole("button", { name: "Close" }).click();
     server = await form();
