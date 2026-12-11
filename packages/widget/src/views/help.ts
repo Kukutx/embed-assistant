@@ -119,10 +119,14 @@ export class HelpView {
       list.replaceChildren();
       if (st.q && privacyAckVersion(err) !== null) {
         // The widget asks for the acknowledgement of its privacy notice before a search too: the notice here, with its
-        // button; once given, the search goes on (see App.searchAck).
+        // button, under a line that says why (also read out); once given, the search goes on (see App.searchAck).
         list.appendChild(s.searchAck.el);
         s.searchAck.require((err as ApiError).details);
-        if (!s.searchAck.el.hidden) return s.announce(s.env.t.privacyAckRequired);
+        if (!s.searchAck.el.hidden) {
+          const why = s.env.t.privacyAckSearch;
+          list.before(h("div", { class: "ga-status", text: why }));
+          return s.announce(why);
+        }
         // Given already (in another tab, or a newer notice read meanwhile): searched again, once, with it.
         if (s.ackVersion() !== ack) return void this.show();
       }

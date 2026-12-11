@@ -123,6 +123,8 @@ export interface Strings {
   privacyAckButton: string;
   /** Said when a question is sent before the acknowledgement. */
   privacyAckRequired: string;
+  /** Shown above the notice and said when a search waits for the acknowledgement. */
+  privacyAckSearch: string;
   /** Names of scrollable tables and code blocks in answers. */
   tableLabel: string;
   codeLabel: string;

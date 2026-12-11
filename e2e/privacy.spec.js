@@ -184,6 +184,68 @@ test("the console switches it on, with a text per language", async ({ page, requ
   }
 });
 
+test("a search in the Help tab waits for the acknowledgement, says why, and runs once given with the focus in the search box", async ({ page, request }) => {
+  const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE, privacyAck: { enabled: true, alsoBefore: ["search"] } });
+  try {
+    expect((await request.patch(`/v1/admin/widgets/${widget.id}`, { headers, data: { features: { helpCenter: true } } })).status()).toBe(200);
+    await page.goto(`/demo?widget=${widget.id}`);
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
+    await page.locator(".ga-tabs").getByRole("button", { name: "Help" }).click();
+    const box = page.locator(".ga-help").getByRole("searchbox", { name: "Search for help" });
+    await box.fill("website");
+    // The browser logs the refused search; the Help tab handles it.
+    allowConsoleError(page, /status of 428 .*\/v1\/help\/articles/);
+    await box.press("Enter");
+    const block = page.getByRole("group", { name: "Privacy notice", exact: true });
+    await expect(block).toBeVisible();
+    await expect(page.locator(".ga-help").getByText("Your search runs once you confirm that you have read the privacy notice.", { exact: true })).toBeVisible();
+    await expect(page.locator(".ga-sr[aria-live]")).toHaveText("Your search runs once you confirm that you have read the privacy notice.");
+    await expect(block.getByRole("button", { name: "I have read" })).toBeFocused();
+    await expect(page.locator(".ga-help-row")).toHaveCount(0);
+    await expectAccessible(page);
+
+    await page.keyboard.press("Enter");
+    await expect(block).toBeHidden();
+    await expect(page.locator(".ga-help-row").first()).toContainText(/website/i);
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("website");
+  } finally {
+    await remove();
+  }
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 393, height: 727 } });
+
+  test("the chat inline in a page, partly in view: «I have read» tapped in the Help tab moves the focus into it without scrolling the page", async ({ page, request }) => {
+    const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE, privacyAck: { enabled: true, alsoBefore: ["search"] } });
+    try {
+      expect((await request.patch(`/v1/admin/widgets/${widget.id}`, { headers, data: { features: { helpCenter: true } } })).status()).toBe(200);
+      // A page of the site with the chat in its content (data-target), under 300 px of the page's own and taller than what is left.
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help</title></head><body style="margin:0"><div style="height:300px">Municipality of Esempio</div><main id="help" style="height:700px"></main><div style="height:2000px">More of the page</div><script src="/widget/loader.js" data-widget-id="${widget.id}" data-target="#help"></script></body></html>`;
+      await page.route("**/inline-help", (route) => route.fulfill({ contentType: "text/html", body: html }));
+      await page.goto("/inline-help");
+      allowConsoleError(page, /status of 428 .*\/v1\/help\/articles/);
+      await page.locator(".ga-tabs").getByRole("button", { name: "Help" }).tap();
+      const box = page.locator(".ga-help").getByRole("searchbox", { name: "Search for help" });
+      await box.fill("website");
+      await box.press("Enter");
+      const button = page.getByRole("group", { name: "Privacy notice", exact: true }).getByRole("button", { name: "I have read" });
+      await expect(button).toBeFocused();
+      await page.evaluate(() => scrollTo(0, 0));
+      expect(await button.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+      expect(await page.locator(".ga-body").evaluate((el) => el.getBoundingClientRect().bottom > innerHeight)).toBe(true);
+
+      await button.tap();
+      await expect(page.locator(".ga-help-row").first()).toContainText(/website/i);
+      await expect(page.locator(".ga-body")).toBeFocused();
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+    } finally {
+      await remove();
+    }
+  });
+});
+
 test("a file sent before the acknowledgement waits in the tray while the notice is asked for", async ({ page, request }) => {
   const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE });
   try {
