@@ -3,6 +3,7 @@
  * leaves elements open, the address of its links, no empty headings, no ARIA chrome, every named character reference.
  */
 import { describe, expect, it } from "vitest";
+import { type Node, parse } from "node-html-parser";
 import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
@@ -91,6 +92,8 @@ describe("page reader", () => {
     }
     // A <main> closed by its own end tag is read alone.
     expect(extractPage(`${page("<h1>Titolo</h1><p>Testo</p>")}<p>Fuori</p>`, `${site}/p`).text).not.toContain("Fuori");
+    // So is one still open where the page ends.
+    expect(extractPage(`<html><body><div class="banner">Fuori</div><main><h1>Titolo</h1><p>Testo`, `${site}/p`).text).toBe("# Titolo\n\nTesto");
   });
 
   it("matches tag names in any case: </p> closes <P>", () => {
@@ -110,6 +113,45 @@ describe("page reader", () => {
     expect(text).toContain("# Albo");
     expect(text).toContain("riga 0");
     expect(text).toContain("riga 4999");
+  });
+
+  it("lays out the elements left open as the parser always did, in the same order", () => {
+    // That page is read from the parser's default layout; patches/node-html-parser@9.0.7.patch builds it in one pass.
+    const flat = { blockTextElements: { script: false, style: false, noscript: false, pre: true } };
+    for (const [html, laidOut] of [
+      ["<font>a<font>b<font>c<font>d", "<font>a</font>b<font>c</font>d"],
+      ["<font>a<font>b<font>c<font>d<font>e", "<font>a<font>b</font>c<font>d</font>e</font>"],
+      ["<p>a<b>b<i>c<b>d<b>e<b>f", "<p>abcd<b>e</b>f</p>"],
+      ["<div>x<font>1<font>2</p><span>3<font>4<font>5<span>6", "<div>x<font>1</font>23<font>4</font>56</div>"],
+      ["<ul><li>a<li>b<font>c<font>d<i>e<i>f</ul>z", "<ul><li>a</li>b<font>c</font>d<i>e</i>fz</ul>"],
+      ["<FONT>a<font>b<Font>c<font>d", "<FONT>a</FONT>b<Font>c</Font>d"],
+    ]) {
+      const root = parse(html!, flat);
+      expect(root.toString()).toBe(laidOut);
+      const misplaced: string[] = [];
+      for (const stack: Node[] = [root]; stack.length; ) {
+        const node = stack.pop()!;
+        for (const child of node.childNodes) {
+          if (child.parentNode !== node) misplaced.push(child.toString());
+          stack.push(child);
+        }
+      }
+      expect(misplaced).toEqual([]);
+    }
+  });
+
+  it("ends a script or a <pre> at its end tag in any case", () => {
+    const { text } = extractPage(
+      `<html><body><main><H1>Orari</H1><Script>var a = "</p>";</SCRIPT><p>Luned&igrave;</P><PRE>8:30 - 12:30</pre><script>b()</Script><p>Marted&igrave;</p><STYLE>p{}</style><p>Chiuso</p></main></body></html>`,
+      `${site}/orari`,
+    );
+    expect(text).toBe("# Orari\n\nLunedì\n\n8:30 - 12:30\n\nMartedì\n\nChiuso");
+    // Letters whose lowercase is longer ("İ" is "i̇") or another letter in some languages move no end tag.
+    const dotted = extractPage(
+      `<html><body><main><H1>İstanbul</H1><p>İİİİİ</p><script>var a = 1;</SCRIPT><p>Testo dopo lo script.</p><p>İ</p><STYLE>p{}</STYLE><p>Testo dopo lo stile.</p><PRE>İ 8:30</PRE><p>Testo dopo il pre.</p></main></body></html>`,
+      `${site}/orari`,
+    );
+    expect(dotted.text).toBe("# İstanbul\n\nİİİİİ\n\nTesto dopo lo script.\n\nİ\n\nTesto dopo lo stile.\n\nİ 8:30\n\nTesto dopo il pre.");
   });
 
   it("keeps every section of a sheet whose template leaves two <span> and a <div> open", () => {
@@ -482,6 +524,21 @@ describe("reading time", () => {
     const sideBySide = page(`<div>${repeat(4000, (i) => `<ul><li><a href="#a${i}">a</a></li><li><a href="#b${i}">b</a></li><li><a href="#c${i}">c</a></li></ul>`)}<p>Testo.</p></div>`);
     expect(ms(() => (text = extractPage(sideBySide, `${site}/p`).text))).toBeLessThan(2000);
     expect(text).toBe("Testo.");
+  });
+
+  it("reads a page whose tens of thousands of elements are never closed", () => {
+    // As some generated registers write each line.
+    let text = "";
+    const html = page(`<h1>Albo</h1>${repeat(30000, (i) => `<font face="Arial">riga ${i}<br>`)}`);
+    expect(ms(() => (text = extractPage(html, `${site}/albo`).text))).toBeLessThan(2000);
+    expect(text).toContain("riga 29999");
+  });
+
+  it("reads a page with capital tags and many scripts", () => {
+    let text = "";
+    const html = page(`<H1>Orari</H1>${repeat(15000, (i) => `<script>var a${i} = "${"x".repeat(500)}";</script><p>riga ${i}</p>`)}`);
+    expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toContain("riga 14999");
   });
 
   it("reads a page with many scripts or hidden elements side by side", () => {
