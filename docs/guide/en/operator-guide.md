@@ -6,9 +6,9 @@ Contents: [How it works](#how-it-works-in-one-minute) · [Before you start](#bef
 
 ## How it works in one minute
 
-1. In the chat, a visitor presses **Talk to a person** or asks for one in their own words ("I'd like to talk to an operator"), or the assistant suggests it because it cannot help. A message that only asks for a person is passed on at once: in the conversation, the assistant's turn reads "Handed off to a person".
-2. The visitor reads the message your administrator set (for example "I've passed your request to a member of staff. We'll get back to you as soon as possible.") and "Waiting for an operator".
-3. The request appears in the console under **Inbox**, tab **Waiting**. Until someone takes over, the assistant keeps answering the visitor's new messages.
+1. In the chat, a visitor presses **Talk to a person** or asks for one in their own words ("I'd like to talk to an operator"), or the assistant suggests it because it cannot help. Unless your administrator turned it off, the chat first asks "Do you want to talk to a person?" with **Yes** and **No**: nothing reaches you before Yes, and in the conversation the assistant's turn reads "Asked the visitor whether they want to talk to a person." With the question turned off, a message that only asks for a person is passed on at once, and the assistant's turn reads "Handed off to a person".
+2. The visitor reads the message your administrator set (for example "I've passed your request to a member of staff. We'll get back to you as soon as possible.") and "Waiting for an operator" (after a minute with the minutes: "Waiting for an operator for 2 min"), with **Cancel the request**.
+3. The request appears in the console under **Inbox**, tab **Waiting**. Until someone takes over, the assistant keeps answering the visitor's new messages. If nobody takes it within the assistant's **Maximum wait** (3 minutes unless your administrator changed it), the request closes: the visitor reads that all operators are busy and gets the office's contacts.
 4. You **take over** and write. The visitor sees your replies at once, with your name.
 5. When you are done you **resolve** the request, and the assistant answers again.
 
@@ -28,9 +28,9 @@ At the top, four tabs:
 | **Waiting** | Visitors who asked for a person; nobody has taken over yet |
 | **Active** | Conversations a person is handling; a green badge shows who |
 | **Mine** | The ones you are handling |
-| **Resolved** | Finished requests |
+| **Resolved** | Finished requests, also those that ended without a person: "Nobody joined in time" or "Cancelled by the visitor" |
 
-On the left, the list. Each item shows the title (usually the visitor's first question), the reason the visitor gave or who they are ("Anonymous visitor (a1b2c3)", or the id of a signed-in user), the name of whoever is handling it, and the time. In **Waiting**, the visitor who has waited longest comes first, and each item says how long they have waited ("waiting for 12 min"; after a hand-back, since the hand-back). A visitor who asks again while waiting keeps their place and their first reason.
+On the left, the list. Each item shows the title (usually the visitor's first question), the reason the visitor gave or who they are ("Anonymous visitor (a1b2c3)", or the id of a signed-in user), the name of whoever is handling it, and the time. In **Waiting**, the visitor who has waited longest comes first, and each item says how long they have waited ("waiting for 12 min"; after a hand-back, since the hand-back). A visitor who asks again while waiting keeps their place and their first reason. In the other tabs, each item says how long the visitor waited ("waited 2 min"). At the top of an open conversation you read the same: in **Waiting**, how long so far and when the request ends if nobody joins ("waiting for 2 min · ends at 10:42 if nobody joins").
 
 On the right, the open conversation: the messages of the **Visitor**, the **Assistant** and the people of your team, any attached files, and the buttons **Take over**, **Hand back to assistant** and **Resolve**. Below: the field **Your name for visitors**, the reply box, **Send** and **Draft with AI**.
 
@@ -78,8 +78,10 @@ Write in the box, or press **Draft with AI** (see [below](#the-ai-draft)). Send 
 
 | When | In the chat |
 | --- | --- |
-| They press **Talk to a person** | The message set by your administrator, with a contact link if there is one. The button becomes "Request sent", and "Waiting for an operator" shows. The assistant still answers if they write. |
-| Nobody takes the request for about 2 minutes | "While you wait, you can keep asking the assistant. A person's reply will appear here." |
+| They press **Talk to a person**, or ask for one | "Do you want to talk to a person?" with **Yes, talk to a person** and **No, continue with the assistant** (unless your administrator turned this question off). After Yes: the message set by your administrator, with a contact link if there is one. The button becomes "Request sent", and "Waiting for an operator" shows above the input box, with the minutes waited and **Cancel the request**. The assistant still answers if they write. |
+| Nobody takes the request for about 2 minutes (only with a **Maximum wait** of 4 minutes or more) | "While you wait, you can keep asking the assistant. A person's reply will appear here." |
+| Nobody takes the request within the **Maximum wait** | "All operators are busy right now. You can keep writing to the assistant here.", then buttons for the office's contact page, phone and e-mail (those your administrator set). The request moves to **Resolved**, marked "Nobody joined in time"; if you take it over or reply while their chat is open, they see it as usual. |
+| They press **Cancel the request** | "You cancelled your request. You are chatting with the assistant again." The request moves to **Resolved**, marked "Cancelled by the visitor". |
 | You take over | "[name] joined the conversation". Then "You're talking to [name]", and the box says "Message [name]…" (with a long name: "Write to the support team…"). |
 | You send a reply | Your message, at once, with your name. If their chat is closed, or they moved to another page of the site, a red badge with the number of new messages shows on the chat button. |
 | You resolve | "Your request has been closed. You can keep asking the assistant." The assistant answers their next message. |
