@@ -184,7 +184,10 @@ export function recencySources(fused: { c: Pick<Candidate, "document_id" | "sour
   return [...weight].filter(([, w]) => w === top).map(([source]) => source);
 }
 
-/** The newest documents of these sources dated before `before` that the caller may read, one passage each. */
+/**
+ * The newest documents of these sources dated before `before` that the caller may read, one passage each. Documents of
+ * the same date go in the order of their address or key, as passages that rank the same do in the searches.
+ */
 function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: string[], before: string): Promise<Candidate[]> {
   return sql<Candidate[]>`
     SELECT c.id, d.id AS document_id, d.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
@@ -194,7 +197,7 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
       WHERE c.document_id = d.id AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[]) ORDER BY c.ord LIMIT 1) c
     WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
       AND d.published_at IS NOT NULL AND d.published_at < ${before}
-    ORDER BY d.published_at DESC, d.id
+    ORDER BY d.published_at DESC, d.external_id COLLATE "C", d.id
     LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
     log.warn({ err: (err as Error).message }, "recent documents search failed");
     return [] as Candidate[];
@@ -315,6 +318,10 @@ export async function retrieve(
   const { embeddings, reranker } = models;
   const minSimilarity = models.minSimilarity ?? 0;
   const tokens = queryTokens(p.query);
+  // Passages that rank the same go in the order of their document (its address or key in its source, the same however
+  // often and in whatever order the pages are read; in byte order, whatever the database's collation), then of their
+  // place in it; by id only between copies of one document in two sources. Random ids alone made the same pages read
+  // twice rank differently, and let another passage in at the cut. The vector search breaks its ties the same way.
   const keywordSearch = (tsq: string | null): Promise<Candidate[]> =>
     tsq
       ? sql<Candidate[]>`
@@ -322,7 +329,7 @@ export async function retrieve(
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
-        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
+        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, d.external_id COLLATE "C", c.ord, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
       : Promise.resolve([]);
   const keywordP = keywordSearch(toTsQuery(tokens));
@@ -363,11 +370,11 @@ export async function retrieve(
         if (support.iterativeScan) await tx`SELECT set_config('hnsw.iterative_scan', ${vs.iterativeScan}, true)`;
         // relaxed_order may return rows slightly out of order: sort the materialized result again. The index
         // orders by distance alone, and rows at the same distance come in an order that depends on the plan:
-        // break ties by id here, so a question ranks its passages the same way every time.
+        // break ties as the keyword search does, so a question ranks its passages the same way every time.
         const hits = await tx<Candidate[]>`
           WITH nearest AS MATERIALIZED (
             SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
-              EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified,
+              EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified, d.external_id, c.ord,
               c.embedding::vector(${dim}) <=> ${literal}::vector(${dim}) AS distance
             FROM chunks c JOIN documents d ON d.id = c.document_id
             WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
@@ -376,7 +383,8 @@ export async function retrieve(
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
-          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest ORDER BY distance, id`;
+          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest
+          ORDER BY distance, external_id COLLATE "C", ord, id`;
         // Asked only when the threshold left nothing and the question has word forms: whether any passage was compared.
         const offTopic =
           !hits.length &&
@@ -427,7 +435,7 @@ export async function retrieve(
   const leading = leadingSources(vector.length ? vector : keyword, new Set(described.map((d) => d.id)), (c) => scores.has(c.id));
   const topic = topicSources(described, tokens).filter((id) => leading.has(id));
   const lift = topic.length ? Math.min(TOPIC_LIFT, limit - 1) : 0;
-  // A stable sort: equal scores keep the vector search's order, then the keyword search's (each breaks its own ties by id).
+  // A stable sort: equal scores keep the vector search's order, then the keyword search's (each breaks its own ties by document and place).
   const fused = liftTopic([...scores.values()].sort((a, b) => b.score - a.score), topic, lift);
   let ranked = fused.map((x) => x.c);
   // "The latest news": neither search knows which items are newest, so the newest published ones of
