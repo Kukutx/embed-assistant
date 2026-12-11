@@ -3,7 +3,9 @@ name: Deploy
 # Upgrades your own server after each release, or by hand ("Run workflow"), over SSH with a key that can
 # only run one action there. Does nothing until the DEPLOY_HOST variable is set: see deploy/ssh-deploy.
 on:
-  workflow_run:
+  # The job runs only for a successful Release run of this repository whose commit is on main
+  # (checked below), so this trigger never runs code from a fork or a pull request.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [Release]
     types: [completed]
   workflow_dispatch:
@@ -30,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'workflow_run'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
