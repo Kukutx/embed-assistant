@@ -129,12 +129,12 @@ function server(o: { config?: Json; route?: Route; runs?: [string, Json][][]; co
     sent,
     follows,
     state,
-    /** The conversation as it is now, to every tab that follows it (and to the next reload). */
-    update(c: Json) {
+    /** The conversation as it is now, to every tab that follows it (`only`: to that one of them) and to the next reload. */
+    update(c: Json, only?: number) {
       state.conversation = conv(c);
       const id = next++;
       const frame = `id: ${id}\ndata: ${JSON.stringify({ id, conversationId: "conv_1", ts: OLD, type: "conversation.updated", data: { conversation: state.conversation } })}\n\n`;
-      for (const f of follows) if (!f.signal.aborted) f.push(frame);
+      for (const [i, f] of follows.entries()) if (!f.signal.aborted && (only === undefined || only === i)) f.push(frame);
     },
     handoffs: () => sent.filter((r) => r.path === "/v1/conversations/conv_1/handoff"),
   };
@@ -413,7 +413,11 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
       } catch {
         /* the focus is in the other one */
       }
-    s.update({ handoffRequestedAt: at, handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null });
+    // The end reaches one tab, then the other (as in two browser tabs): the second one shows it too, though the first kept it.
+    const ended = { handoffRequestedAt: at, handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null };
+    s.update(ended, 0);
+    await until(() => a.busy().length + b.busy().length === 1);
+    s.update(ended, 1);
     for (const w of [a, b]) {
       await until(() => w.busy().length === 1);
       expect(w.waitBar().hidden).toBe(true);
