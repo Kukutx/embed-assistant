@@ -422,5 +422,8 @@ describe("chunkText long paragraphs", () => {
     expect(chunkText(`Campi da mostrare. ${"parola ".repeat(227)}fine12345. ${after}`, "T").map((c) => c.content.length)).toEqual([18, 1599, 759]);
     // A piece of 200 characters or more still ends at its sentence.
     expect(chunkText(`${"a ".repeat(150)}fine. ${"parola ".repeat(185)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([305, 1300, 759]);
+    // The bound is 200 characters, the space after the piece included: 199 go with the sentence, 200 do not.
+    expect(chunkText(`${"a".repeat(197)}. ${"parola ".repeat(142)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([1198, 759]);
+    expect(chunkText(`${"a".repeat(198)}. ${"parola ".repeat(142)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([199, 1094, 664]);
   });
 });
