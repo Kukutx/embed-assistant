@@ -26,7 +26,7 @@ export const NO_BASE_URL = "https://invalid.local/";
 export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000, texts: 200_000 };
 
 /** HTML_LIMITS, as messages about a page too large to read whole give them. */
-export const HTML_LIMITS_TEXT = `more than ${HTML_LIMITS.chars / 1024 / 1024} MB (scripts, styles and comments aside), ${HTML_LIMITS.elements} elements or ${HTML_LIMITS.texts} texts`;
+export const HTML_LIMITS_TEXT = `more than ${HTML_LIMITS.chars} characters of HTML (scripts, styles, comments and noscript aside), ${HTML_LIMITS.elements} elements or ${HTML_LIMITS.texts} texts`;
 
 /** Tag names match in any case on a page that writes some in capitals (see extractPage). */
 const anyCase = (html: string) => /<\/?[A-Z]/.test(html);

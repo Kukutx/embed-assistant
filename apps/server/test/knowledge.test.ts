@@ -279,7 +279,7 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const large = new FormData();
     large.append("file", new File([`<html><body><main><h1>Albo</h1>${"<p>atto".repeat(100_001)}</main></body></html>`], "albo.html", { type: "text/html" }));
     const tooLarge = await (await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: large })).json();
-    expect(tooLarge.results).toMatchObject([{ name: "albo.html", documentId: null, code: "file_too_large", error: "the file is too large to read whole (more than 8 MB (scripts, styles and comments aside), 100000 elements or 200000 texts): split it into smaller files" }]);
+    expect(tooLarge.results).toMatchObject([{ name: "albo.html", documentId: null, code: "file_too_large", error: "the file is too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts): split it into smaller files" }]);
     expect(tooLarge.results[0].limit).toBeUndefined();
     expect(tooLarge.results[0].pageLimits).toEqual({ chars: 8 * 1024 * 1024, elements: 100_000, texts: 200_000 });
     expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toHaveLength(3);

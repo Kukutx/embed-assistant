@@ -666,7 +666,7 @@
 "This kind of file is not accepted, or its content does not match its name.": "不接受此类文件，或文件内容与文件名不符。",
 "The file is too large.": "文件太大。",
 "The file is too large (at most {0}).": "文件太大（最大 {0}）。",
-"The file is too large to read whole (at most {0} of text, scripts and styles aside, {1} elements and {2} texts between tags): split it into smaller files.": "文件太大，无法完整读取（最多 {0} 文本（不含脚本和样式）、{1} 个元素、{2} 段标签之间的文本）：请拆分为更小的文件。",
+"The file is too large to read whole (at most {0} characters of HTML, scripts, styles, comments and noscript aside, {1} elements and {2} texts between tags): split it into smaller files.": "文件太大，无法完整读取（最多 {0} 个 HTML 字符（不含脚本、样式、注释和 noscript）、{1} 个元素、{2} 段标签之间的文本）：请拆分为更小的文件。",
 "The storage for files is full. Ask whoever manages the server to raise the limit.": "文件存储空间已满。请让服务器维护人员提高上限。",
 "Files cannot be added here.": "这里不能添加文件。",
 "Some values are not valid.": "部分值无效。",

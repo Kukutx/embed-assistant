@@ -153,10 +153,10 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
     };
   }
   if (code === "pages_cut") {
-    // On a website the pages linked only from the rest of the page were not reached, and stay.
+    // On a website whose links are followed, the pages linked only from the rest of the page were not reached, and stay.
     const count = fmtNumber(params.count);
     const todo = tx("Ask whoever runs the site to split the page into smaller pages.");
-    if (type !== "website") {
+    if (!params.linked) {
       return {
         said: plural(
           params.count,
@@ -1028,7 +1028,7 @@ function uploadProblem(r) {
     case "file_too_large":
       if (r.pageLimits) {
         const { chars, elements, texts } = r.pageLimits;
-        return tx("The file is too large to read whole (at most {0} of text, scripts and styles aside, {1} elements and {2} texts between tags): split it into smaller files.", fmtBytes(chars), fmtNumber(elements), fmtNumber(texts));
+        return tx("The file is too large to read whole (at most {0} characters of HTML, scripts, styles, comments and noscript aside, {1} elements and {2} texts between tags): split it into smaller files.", fmtNumber(chars), fmtNumber(elements), fmtNumber(texts));
       }
       return r.limit ? tx("The file is too large (at most {0}).", fmtBytes(r.limit)) : tx("The file is too large.");
     default:

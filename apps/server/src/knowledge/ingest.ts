@@ -804,8 +804,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
     let skipped = 0;
-    /** Pages larger than a sync reads whole (HTML_LIMITS): only their beginning was read. */
+    /**
+     * Pages larger than a sync reads whole (HTML_LIMITS): only their beginning was read. On a website, those whose
+     * links are followed hide the pages linked only from the rest (`cutLinks`); the others only miss their own rest.
+     */
     let cut = 0;
+    let cutLinks = 0;
     /** A page was refused for being on a private network (INGEST_ALLOW_PRIVATE_NETWORKS is off). */
     let privateRefused = false;
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
@@ -824,6 +828,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       notes.push(`could not read ${partial}, so nothing was removed`);
       partialNotes.push(note);
       deps.log.warn({ sourceId, note: note.code, ...note.params }, `ingest: could not read ${partial}`);
+    };
+    /** Pages read in part that hide no other: the read still removes what is gone. */
+    const readBeginning = () => {
+      if (!cut) return;
+      notes.push(`read only the beginning of ${cut} page(s) too large to read whole (${tooLarge})`);
+      partialNotes.push({ code: "pages_cut", params: { count: cut } });
+      deps.log.warn({ sourceId, note: "pages_cut", count: cut }, "ingest: pages too large to read whole were read in part");
     };
     /** List sources: what the read listed (different items), and what it is measured against (set by judgeList). */
     let listed = null as { items: number; baseline: ListBaseline | null; scope: string; partial: string | null } | null;
@@ -950,7 +961,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         }
         // A page read in part: its stored text, and on a website the links in the rest (unless it asks that none be
         // followed), are missing.
-        if (page.truncated && (storedHash || (startUrl && !page.nofollow))) cut++;
+        if (page.truncated && startUrl && !page.nofollow) cutLinks++;
+        else if (page.truncated && storedHash) cut++;
         // Which document the page stored is always remembered (a later failure of this url keeps it);
         // its validators only for a page read without a redirect, with all its links (not one read in part).
         const links = page.links ?? [];
@@ -1092,7 +1104,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         readPart(`the pages linked only from the ${failures + closed} page(s) that could not be read`, { code: "pages_unread", params: { count: failures + closed } });
       }
       // The links in the rest of a page read in part are unknown, as those of a page that could not be read.
-      if (cut) readPart(`the rest of the ${cut} page(s) too large to read whole (${tooLarge}) and the pages linked only from there`, { code: "pages_cut", params: { count: cut } });
+      if (cutLinks) {
+        readPart(`the rest of the ${cutLinks + cut} page(s) too large to read whole (${tooLarge}) and the pages linked only from there`, {
+          code: "pages_cut",
+          params: { count: cutLinks + cut, linked: cutLinks },
+        });
+      } else readBeginning();
     } else {
       let pages: string[];
       /** sitemap and llms.txt: why the list is incomplete (null when complete). */
@@ -1125,11 +1142,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       };
       await Promise.all(Array.from({ length: 4 }, worker));
       // Pages listed one by one: a page read in part hides no other, and the read still removes what is gone.
-      if (cut) {
-        notes.push(`read only the beginning of ${cut} page(s) too large to read whole (${tooLarge})`);
-        partialNotes.push({ code: "pages_cut", params: { count: cut } });
-        deps.log.warn({ sourceId, note: "pages_cut", count: cut }, "ingest: pages too large to read whole were read in part");
-      }
+      readBeginning();
       // A sitemap or llms.txt is a list: measured and judged as an api source's, once its pages were read. Pages that
       // failed keep their documents; too many failed (as many as keep an ordinary sync from removing) leave the read
       // incomplete for an acceptance.

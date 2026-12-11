@@ -666,7 +666,7 @@
 "This kind of file is not accepted, or its content does not match its name.": "Questo tipo di file non è accettato, oppure il contenuto non corrisponde al nome.",
 "The file is too large.": "Il file è troppo grande.",
 "The file is too large (at most {0}).": "Il file è troppo grande (al massimo {0}).",
-"The file is too large to read whole (at most {0} of text, scripts and styles aside, {1} elements and {2} texts between tags): split it into smaller files.": "Il file è troppo grande per essere letto per intero (al massimo {0} di testo, script e stili esclusi, {1} elementi e {2} testi tra i tag): dividilo in file più piccoli.",
+"The file is too large to read whole (at most {0} characters of HTML, scripts, styles, comments and noscript aside, {1} elements and {2} texts between tags): split it into smaller files.": "Il file è troppo grande per essere letto per intero (al massimo {0} caratteri di HTML, script, stili, commenti e noscript esclusi, {1} elementi e {2} testi tra i tag): dividilo in file più piccoli.",
 "The storage for files is full. Ask whoever manages the server to raise the limit.": "Lo spazio per i file è pieno. Chiedi a chi gestisce il server di alzare il limite.",
 "Files cannot be added here.": "Qui non si possono aggiungere file.",
 "Some values are not valid.": "Alcuni valori non sono validi.",
