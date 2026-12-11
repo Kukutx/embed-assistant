@@ -256,9 +256,10 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
 // they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
 // name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
-// Loader, same budgets (2026-12-11, 1.0.47; measured 19,768 / 8,455 B, 235 / 120 B more than 19,533 / 8,335): the hook
-// that fetches the button styles and moving hints only for a widget that sets them, and the name of that file (a second
-// hash, counted as above). Their code is that file (launcher.<hash>.js, 12,138 / 4,893 B), with its own budget.
+// Loader, same budgets (2026-12-11, 1.0.47; measured 19,778 / 8,457 B, 245 / 122 B more than 19,533 / 8,335): the hook
+// that fetches the button styles and moving hints only for a widget that sets them, the name of that file (a second
+// hash, counted as above), and no hint while paused. Their code is that file (launcher.<hash>.js, 12,660 / 5,130 B),
+// with its own budget.
 const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024, look: 14 * 1024 };
 const HASH_GZIP = 8;
 const loaderGzip = Math.max(

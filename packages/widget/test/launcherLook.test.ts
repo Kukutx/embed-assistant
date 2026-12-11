@@ -506,6 +506,20 @@ describe("the moving image (iconUrlAnimated)", () => {
     expect(buttonImage()).toBe(STILL);
   });
 
+  it("a question alone, shown as the single hint, leaves it still after 5 s, as the loader's hint does", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    const one = { assistant: { name: "A", greeting: "", placeholder: "", disclaimer: "", suggestions: ["Orari?"] } };
+    await load({ ...avatar, teaserMode: "rotate", teaserDelay: 2 }, one);
+    loaded();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hintText()).toBe("Orari?");
+    expect(buttonImage()).toBe(MOVING);
+    await vi.advanceTimersByTimeAsync(MOTION_MS);
+    expect(hintText()).toBe("Orari?");
+    expect(buttonImage()).toBe(STILL);
+  });
+
   it("a moving image that does not load leaves the still one", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     recordingApp();

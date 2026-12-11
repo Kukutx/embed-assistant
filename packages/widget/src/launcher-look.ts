@@ -5,7 +5,7 @@
  * rules only), and shows the hint itself, except a hint shown once without hover: the loader's, as before.
  *
  * Motion ends by itself or by one control (WCAG 2.2.2): the moving image plays for 5 seconds after the button shows,
- * and longer only beside a hint that has its close button, or on hover; the hint rotates 3 rounds at most, and its line
+ * and longer only beside a rotating hint (it has its close button), or on hover; the hint rotates 3 rounds at most, and its line
  * stays while the pointer is on it or the focus in it; its close button, a press on it or opening the chat ends both
  * for the rest of the browser tab. Under reduced motion nothing moves. What shows on hover also shows on keyboard focus
  * (not when the chat gives the focus back), stays while the pointer is on it and goes with Esc (WCAG 1.4.13). A paused
@@ -146,12 +146,13 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
 
   /**
    * The moving image in place of the still one (iconUrl; none with a built-in icon) while it may move: the first 5
-   * seconds, beside a hint that shows by itself, or on hover. Each time it comes in it plays from its start: an
-   * animation that plays once (as it should, WCAG 2.2.2) would otherwise stay on its last frame.
+   * seconds, beside a rotating hint, or on hover (a single hint, a question alone too, does not prolong it, as the
+   * loader's does not). Each time it comes in it plays from its start: an animation that plays once (as it should,
+   * WCAG 2.2.2) would otherwise stay on its last frame.
    */
   function paint() {
     if (!moving) return;
-    const on = !still && canShow() && (Date.now() < until || shown == "auto" || hovered);
+    const on = !still && canShow() && (Date.now() < until || (rotate && shown == "auto") || hovered);
     if (on && !moving.isConnected) {
       rest = launcher.querySelector(".ga-look-img");
       if (rest) {
