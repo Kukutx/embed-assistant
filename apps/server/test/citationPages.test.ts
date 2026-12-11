@@ -75,7 +75,7 @@ describe("citations of one page", () => {
     expect(indexes(later)).toEqual([2, 3]);
   });
 
-  it("takes addresses that differ only in a fragment, the case of the scheme or host, a slash at the end or a default port for one page", () => {
+  it("takes addresses that differ only in a fragment, the case of the scheme or host, a slash at the end, a default port, user info or percent-encoding for one page", () => {
     for (const same of [
       "https://Comune.Example/servizi/carta-identita",
       "HTTPS://comune.example/servizi/carta-identita/",
@@ -83,6 +83,8 @@ describe("citations of one page", () => {
       "https://comune.example/servizi/carta-identita/#come-si-richiede",
       "https://comune.example:443/servizi/carta-identita",
       `  ${PAGE}  `,
+      // User info is not part of the page.
+      "https://utente@comune.example/servizi/carta-identita",
       // Percent-encoding as RFC 3986 compares it: an unreserved character encoded ("%2D" is "-", "%63" is "c").
       "https://comune.example/servizi/carta%2Didentita",
       "https://comune.example/servizi/%63arta%2didentita/",
