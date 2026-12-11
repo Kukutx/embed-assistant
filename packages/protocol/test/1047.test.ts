@@ -6,6 +6,7 @@ import {
   AnswerStyle,
   AnswerStyleUpdate,
   AssistantPatch,
+  canonicalTimeZone,
   clockMinutes,
   DEFAULT_ANSWER_LANGUAGES,
   DEFAULT_STYLE,
@@ -53,9 +54,9 @@ describe("operator hours (1.0.47)", () => {
   });
 
   it("fills the defaults: contact mode, no message, every day not given closed, no exceptions", () => {
-    expect(OperatorHours.parse({ timeZone: "Europe/Rome", weekly: {} })).toEqual({
+    expect(OperatorHours.parse({ timeZone: "Europe/Rome", weekly: { fri: [{ from: "09:00", to: "12:00" }] } })).toEqual({
       timeZone: "Europe/Rome",
-      weekly: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
+      weekly: { mon: [], tue: [], wed: [], thu: [], fri: [{ from: "09:00", to: "12:00" }], sat: [], sun: [] },
       exceptions: [],
       outsideHours: "contact",
       message: null,
@@ -66,6 +67,25 @@ describe("operator hours (1.0.47)", () => {
     expect(OperatorHours.safeParse({ ...week(), outsideHours: "queue" }).success).toBe(false);
     expect(OperatorHours.safeParse({ ...week(), message: "x".repeat(1001) }).success).toBe(false);
     expect(OperatorHours.safeParse({ ...week(), message: "   " }).success).toBe(false);
+  });
+
+  it("takes only the seven day keys, and writes the time zone as the runtime does", () => {
+    const typo = OperatorHours.safeParse({ timeZone: "Europe/Rome", weekly: { mon: [], monday: [{ from: "09:00", to: "12:00" }] } });
+    expect(typo.success).toBe(false);
+    expect(typo.error?.issues.map((i) => `${i.path.join(".")} ${i.code}`)).toEqual(["weekly unrecognized_keys", "weekly custom"]);
+    expect(OperatorHours.parse({ ...week(), timeZone: "europe/rome" }).timeZone).toBe("Europe/Rome");
+    expect(OperatorHours.parse({ ...week(), timeZone: "america/new_york" }).timeZone).toBe("America/New_York");
+    expect(OperatorHours.parse({ ...week(), timeZone: "utc" }).timeZone).toBe("UTC");
+    expect(canonicalTimeZone("Europe/Rome")).toBe("Europe/Rome");
+    expect(canonicalTimeZone("Nowhere/City")).toBe("Nowhere/City");
+  });
+
+  it("refuses a schedule that never opens (hours_never_open); exceptions alone may open it", () => {
+    expect(reasons(OperatorHours.safeParse({ timeZone: "Europe/Rome", weekly: {} }))).toEqual(["weekly hours_never_open"]);
+    expect(reasons(OperatorHours.safeParse({ timeZone: "Europe/Rome", weekly: { mon: [] }, exceptions: [{ date: "2026-12-24" }] }))).toEqual(["weekly hours_never_open"]);
+    const special = { timeZone: "Europe/Rome", weekly: {}, exceptions: [{ date: "2026-12-24", ranges: [{ from: "09:00", to: "12:00" }] }] };
+    expect(OperatorHours.safeParse(special).success).toBe(true);
+    expect(OperatorHours.safeParse(week([{ from: "23:00", to: "24:00" }])).success).toBe(true);
   });
 
   it("names the path of each refusal in a schedule", () => {

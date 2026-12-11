@@ -84,6 +84,15 @@ export function isTimeZone(tz: string): boolean {
   }
 }
 
+/** A time zone name as the runtime writes it ("europe/rome" → "Europe/Rome"); a name it does not know as given. */
+export function canonicalTimeZone(tz: string): string {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: tz }).resolvedOptions().timeZone;
+  } catch {
+    return tz;
+  }
+}
+
 const LANGUAGE_CODE = /^[a-z]{2,3}$/;
 const LANGUAGE_CODE_HINT = "a language code such as it, en or zh, lowercase and without a region";
 
@@ -137,11 +146,11 @@ export const MAX_ANSWER_LANGUAGES = 8;
 
 /**
  * The languages a widget answers in (1.0.47). `visitor`: the visitor's language, as before. `list`: only the
- * languages of `list`, in order, the first being the main one: a question in another language is answered in one of
- * them. `list` is read only in `list` mode (saved only then); it must hold the widget's main language
- * (refused with `languages_default`), and is refused empty (`languages_empty`) or with a language twice
- * (`languages_duplicate`). Any language code is accepted. `sourceNote`: under an answer that cites a passage in
- * another language than the answer's, say which language the official text is in.
+ * languages of `list`, in order: a question in another language, or one too short to tell, is answered in one of
+ * them, at the latest in the first. `list` is read only in `list` mode (saved only then); its first language must be
+ * the widget's main language (refused with `languages_default`), and it is refused empty (`languages_empty`) or with
+ * a language twice (`languages_duplicate`). Any language code is accepted. `sourceNote`: under an answer that cites
+ * a passage in another language than the answer's, say which language the official text is in.
  */
 export const AnswerLanguages = z
   .object({
@@ -258,43 +267,55 @@ export type HoursException = z.infer<typeof HoursException>;
 export const OutsideHours = z.enum(["contact", "message"]);
 export type OutsideHours = z.infer<typeof OutsideHours>;
 
+/** True when a schedule opens at some time: a range on a week day or on an exception. */
+const opensSometime = (h: { weekly: Record<string, unknown[]>; exceptions: { ranges: unknown[] }[] }) =>
+  Object.values(h.weekly).some((d) => d.length > 0) || h.exceptions.some((e) => e.ranges.length > 0);
+
 /**
  * When people of the organization answer requests for a person (1.0.47), in local time of `timeZone` (refused with
- * `time_zone` when unknown). One schedule per organization; no schedule = always open.
+ * `time_zone` when unknown, stored as the runtime writes it: Europe/Rome). One schedule per organization; no schedule
+ * = always open. `weekly` takes only the day keys mon..sun; a schedule without any range (week days and exceptions)
+ * is refused with `hours_never_open`: to stop requests for a person, turn the handoff off.
  */
-export const OperatorHours = z.object({
-  timeZone: z.string().max(64).refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone")),
-  weekly: z.object({
-    mon: DayRanges.default([]),
-    tue: DayRanges.default([]),
-    wed: DayRanges.default([]),
-    thu: DayRanges.default([]),
-    fri: DayRanges.default([]),
-    sat: DayRanges.default([]),
-    sun: DayRanges.default([]),
-  }),
-  /** Days with other hours; the same day twice (two exact dates, or two yearly ones) is refused with `hours_duplicate_date`. */
-  exceptions: z
-    .array(HoursException)
-    .max(MAX_HOURS_EXCEPTIONS)
-    .default([])
-    .superRefine((list, ctx) => {
-      const seen = new Set<string>();
-      list.forEach((e, i) => {
-        const day = exceptionDay(e);
-        if (seen.has(day)) ctx.addIssue({ code: "custom", ...because("each day once", "hours_duplicate_date"), path: [i, "date"] });
-        seen.add(day);
-      });
+export const OperatorHours = z
+  .object({
+    timeZone: z
+      .string()
+      .max(64)
+      .refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone"))
+      .overwrite(canonicalTimeZone),
+    weekly: z.strictObject({
+      mon: DayRanges.default([]),
+      tue: DayRanges.default([]),
+      wed: DayRanges.default([]),
+      thu: DayRanges.default([]),
+      fri: DayRanges.default([]),
+      sat: DayRanges.default([]),
+      sun: DayRanges.default([]),
     }),
-  outsideHours: OutsideHours.default("contact"),
-  /**
-   * `contact` mode: what the visitor reads instead of the handoff confirmation (main text: for visitors whose language
-   * has none in `messages`); null = a built-in text with the next opening. Not used in `message` mode.
-   */
-  message: z.string().trim().min(1).max(1000).nullable().default(null),
-  /** The message in other languages, by language code. Omitted: none. */
-  messages: TextByLanguage(1000).optional(),
-});
+    /** Days with other hours; the same day twice (two exact dates, or two yearly ones) is refused with `hours_duplicate_date`. */
+    exceptions: z
+      .array(HoursException)
+      .max(MAX_HOURS_EXCEPTIONS)
+      .default([])
+      .superRefine((list, ctx) => {
+        const seen = new Set<string>();
+        list.forEach((e, i) => {
+          const day = exceptionDay(e);
+          if (seen.has(day)) ctx.addIssue({ code: "custom", ...because("each day once", "hours_duplicate_date"), path: [i, "date"] });
+          seen.add(day);
+        });
+      }),
+    outsideHours: OutsideHours.default("contact"),
+    /**
+     * `contact` mode: what the visitor reads instead of the handoff confirmation (main text: for visitors whose language
+     * has none in `messages`); null = a built-in text with the next opening. Not used in `message` mode.
+     */
+    message: z.string().trim().min(1).max(1000).nullable().default(null),
+    /** The message in other languages, by language code. Omitted: none. */
+    messages: TextByLanguage(1000).optional(),
+  })
+  .refine(opensSometime, { ...because("open at least one time range, on a week day or an exception", "hours_never_open"), path: ["weekly"] });
 export type OperatorHours = z.infer<typeof OperatorHours>;
 
 /** Whether people answer now, computed by the server: `opensAt` when closed, `closesAt` when open; null = not within 400 days, or never. */
