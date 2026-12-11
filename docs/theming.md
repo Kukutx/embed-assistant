@@ -170,7 +170,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `subtitle` | A line under the title in the header (up to 80 characters). |
 | `intro` | A paragraph under the greeting (up to 300 characters). |
 | `suggestionsTitle`, `linksTitle` | Headings over the suggested questions and the links, instead of the built-in "Frequently asked questions" / "Online services" in the visitor's language (up to 60 characters). |
-| `icon`, `iconUrl` | Icon of the button and the header: `chat` (default), `help`, `support`, `sparkle`, or `brand` for the organization's logo from the console look, served by the assistant server ([api.md](api.md#widget-icon)); `iconUrl`, a square image at an `https://` address. An image that cannot be loaded shows the built-in icon. |
+| `icon`, `iconUrl` | Icon of the button and the header: `chat` (default), `help`, `support`, `sparkle`, or `brand` for the organization's logo from the console look, served by the assistant server ([api.md](api.md#widget-icon)); `iconUrl`, a square image at an `https://` address. An image that cannot be loaded shows the built-in icon. An image on another host is requested from that host on every page view, which sees the visitor's IP address; the built-in icons and the logo make no request to another host. |
 | `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
 | `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |
 | `privacyAck` | `{ enabled, texts, reaskDays, alsoBefore }`: visitors acknowledge the privacy notice before their first question or file, in a short block above the input box (not a consent); `alsoBefore` (`conversation`, `search`; none by default) asks for it before a new conversation or a search too. Needs `privacyUrl`. See [api.md](api.md#privacy-acknowledgement). |
@@ -188,7 +188,7 @@ page loads nothing more; one that sets any of them loads one small extra file ne
 |---|---|
 | `launcherStyle` | `icon`: round, the button text only names it. `pill`: the icon and the button text (without one, the built-in name in the visitor's language). `avatar`: the image (`iconUrl`) fills a round button, with a ring in the accent colour. `avatar-capsule`: the round image with the button text in a bubble beside it; the hint shows in that bubble's place. Absent: as before, round, or a pill when there is a button text. |
 | `launcherSize` | `56` (as without it), `64` or `72` px. Sets `--ga-launcher-size`. |
-| `teaserMode` | `once` (as without it): the hint message once per tab. `rotate`: the hint message, then the assistant's suggested questions in the visitor's language (at most 6; while only quotes answer, those the sources answer), 4 seconds each, then 8 seconds without, at most three rounds per page. A click on the hint message opens the chat; a click on a question asks it, as `MAiA.ask()`. Without suggested questions, the hint shows once. |
+| `teaserMode` | `once` (as without it): the hint message once per tab. `rotate`: the hint message, then the assistant's suggested questions in the visitor's language (at most 6; while only quotes answer, those the sources answer), 4 seconds each, then 8 seconds without, at most three rounds per page; a line stays while the pointer is on the hint or the focus is in it. A click on the hint message opens the chat; a click on a question asks it, as `MAiA.ask()`; either way the hint goes at once, for the rest of the tab. With fewer than two lines nothing rotates: the one line shows once, as with `once` (the hint message, or a question alone without one). A widget for signed-in people only shows the hint message alone. |
 | `teaserOnHover` | `true`: the hint message also shows while the pointer is on the button or the button has keyboard focus, and goes a second after the pointer leaves the button and the hint, or with Esc. A touch does not show it. |
 | `iconUrlAnimated` | The same picture as `iconUrl`, moving (an `https://` address, for example an animated WebP that plays once). Shown in place of the still image for the first 5 seconds after the page loads, while a hint shows by itself and on hover; the still image otherwise. Without `iconUrl` it is not used. |
 
@@ -196,7 +196,8 @@ Motion stops by itself or with one action ([WCAG 2.2.2](https://www.w3.org/WAI/W
 the hint's × (or Esc while the focus is in the widget) and opening the chat end the rotation and the moving image for
 the rest of the tab. With the system setting to reduce motion, nothing moves: the hint message shows once, still, and
 the moving image is never loaded. A rotating hint is not announced to screen readers line by line; the single hint of
-`once` is, as before.
+`once` is, as before. While the widget is paused, no hint shows, with these settings or without them: it would invite
+a question the chat does not answer.
 
 ## Languages
 
