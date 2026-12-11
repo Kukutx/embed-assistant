@@ -3,6 +3,8 @@ import postgres from "postgres";
 export type Sql = postgres.Sql<{}>;
 
 export function createSql(url: string, max: number): Sql {
+  // The driver reads a missing or other address as the local PostgreSQL (127.0.0.1:5432): never connect there by mistake.
+  if (typeof url !== "string" || !/^postgres(ql)?:\/\//i.test(url.trim())) throw new Error("createSql needs a postgres:// or postgresql:// address");
   return postgres(url, {
     max,
     idle_timeout: 30,
