@@ -14,7 +14,8 @@ import type { Context, Hono } from "hono";
 import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, DraftQuery, ErrorCode, Message, ReleaseRequest } from "@m-ai-a/protocol";
 import type { Actor } from "../../auth/permissions.js";
 import type { Sql } from "../../db/pool.js";
-import { adminGetConversation, getAssistant, handoffEnded, insertMessage, toAdminConversation, toConversation, toMessage, type ConversationRow } from "../../db/store.js";
+import { adminGetConversation, getAssistant, handoffEnded, insertMessage, toAdminConversation, toConversation, toMessage, waitExpiry, type ConversationRow } from "../../db/store.js";
+import { endWait } from "../../runs/handoffWaits.js";
 import { draftReply, DraftUnavailable } from "../../runs/draft.js";
 import { operatorName } from "../../runs/handoff.js";
 import { preferredLanguage } from "../../i18n/messages.js";
@@ -97,6 +98,8 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
         assignee_key_at = CASE WHEN ${keyId}::text IS NULL THEN NULL ELSE now() END, assignee_name = ${name},
         handoff_at = coalesce(handoff_at, now()), handoff_resolved_at = NULL, handoff_released_at = NULL
       WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} RETURNING *, ${tx.unsafe(COUNT)}`;
+    // Joined before the limit: the wait ends here, so it cannot end at the limit as well.
+    await endWait(tx, conv.id);
     return row!;
   }
 
@@ -110,7 +113,7 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, { method: "get", path: "/v1/admin/conversations/{id}", tag: A, summary: "Get a conversation (handoff state, assignee)", auth: "admin", response: { status: 200, schema: AdminConversation } },
     async (c) => {
       const [row] = await sql<(ConversationRow & { message_count: string })[]>`
-        SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+        SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count, ${waitExpiry(sql, "c")}
         FROM conversations c WHERE c.tenant_id = ${c.get("tenantId")} AND c.id = ${param(c, "id")}`;
       if (!row) throw notFound("conversation");
       return c.json(toAdminConversation(row));
@@ -202,6 +205,8 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
           UPDATE conversations SET mode = 'assistant', assignee_id = NULL, assignee_key_id = NULL, assignee_key_at = NULL, assignee_name = NULL, assigned_at = NULL,
             handoff_resolved_at = ${body.resolve ? tx`now()` : null}, handoff_released_at = ${body.resolve ? null : tx`now()`}
           WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} RETURNING *, ${tx.unsafe(COUNT)}`;
+        // The visitor no longer waits (closed, or handed back): no limit runs on.
+        await endWait(tx, conv.id);
         return { conv, row };
       });
       // Also when nobody had joined: the visitor is no longer waiting.

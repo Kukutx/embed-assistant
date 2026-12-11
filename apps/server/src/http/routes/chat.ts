@@ -54,6 +54,7 @@ import { budgetUsedUp as usedUp } from "../../lib/rateLimit.js";
 import { lostRunMessage, pausedRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
+import { cancelRequest } from "../../runs/handoffWaits.js";
 import {
   claimAttachments,
   cleanName,
@@ -891,7 +892,10 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "(the place in the queue) and reason, and notifies the team again at most every 10 minutes. After a hand-back it keeps the " +
         "hand-back time and the first reason and notifies the team; after a resolve it is a new request. " +
         "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`). " +
-        "While the widget is paused a request is still taken (a person can help), and the webhook's `summary` is null (no model is called).",
+        "While the widget is paused a request is still taken (a person can help), and the webhook's `summary` is null (no model is called). " +
+        "1.0.47: `proposalId` accepts the assistant's offer of a person (a message with `handoffProposed`; 400 for any other message): " +
+        "the request takes its reason. A new wait (a new request, or back in the queue) ends at `expiresAt` unless a person joins, and " +
+        "every open tab gets `conversation.updated`.",
       auth: "session",
       body: HandoffRequest,
       response: { status: 200, schema: HandoffResult },
@@ -904,19 +908,47 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (!assistant?.handoff.enabled) throw badRequest("human handoff is not enabled for this assistant");
       requireAck(c, conv);
       await s.limiter.hit(`handoff:sub:${sess.widgetId}:${sess.subjectId}`, 10, 3600);
+      // An offer of the assistant the visitor accepts: asked during an answer, as without a confirmation, with its reason.
+      let proposal: { reason: string | null } | null = null;
+      if (body.proposalId) {
+        const [m] = await sql<{ handoff_proposal: { reason: string | null } | null }[]>`
+          SELECT handoff_proposal FROM messages
+          WHERE tenant_id = ${conv.tenant_id} AND conversation_id = ${conv.id} AND id = ${body.proposalId} AND role = 'assistant'`;
+        if (!m?.handoff_proposal) throw badRequest("proposalId is not an offer of a person in this conversation");
+        proposal = m.handoff_proposal;
+      }
       const result = await requestHandoff(
-        { sql, models: s.models, log: s.log },
+        { sql, models: s.models, log: s.log, bus: s.bus },
         {
           tenantId: conv.tenant_id,
           conversationId: conv.id,
           assistant,
-          reason: body.reason ? (assistant.redact_pii ? redactPii(body.reason) : body.reason) : null,
-          trigger: "visitor",
+          reason: body.reason ? (assistant.redact_pii ? redactPii(body.reason) : body.reason) : (proposal?.reason ?? null),
+          trigger: proposal ? "assistant" : "visitor",
           subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
           locales: [sess.locale, widget.default_locale],
         },
       );
       return c.json(result);
+    },
+  );
+  route(
+    app,
+    {
+      method: "post",
+      path: "/v1/conversations/{id}/handoff/cancel",
+      tag: "Chat",
+      summary: "Cancel my request for a human",
+      description:
+        "1.0.47. Ends the open request for a person: the conversation's `handoffEnded` becomes `cancelled`, every open tab gets " +
+        "`conversation.updated`, and the team gets the `handoff.cancelled` webhook (the inbox lists it as closed). Without an open " +
+        "request (none, already ended, or a person joined) nothing changes. Returns the conversation as it is then.",
+      auth: "session",
+      response: { status: 200, schema: Conversation },
+    },
+    async (c) => {
+      const conv = await ownedConversationOr404(c, param(c, "id"));
+      return c.json(toConversation(await cancelRequest({ sql, bus: s.bus, log: s.log }, conv)));
     },
   );
   route(

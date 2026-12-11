@@ -6,7 +6,7 @@
  */
 import type { Citation, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
-import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
+import { guardrailsOf, handoffOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
 import { coversPassage, keptApart, parallelSections, retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { queryTokens } from "../knowledge/tokenize.js";
@@ -17,7 +17,7 @@ import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "..
 import { auxAlias, contextualQuery, helperModels, quotesQueryOf, turnPassages } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, trimHistory, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
-import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
+import { HANDOFF_TOOL, handoffResult, handoffToolFor, proposalResult, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { answerLanguage, handoffForeign, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage } from "../i18n/messages.js";
@@ -165,16 +165,20 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const canUseTools = deps.models.hasLanguageModel(a.model_alias);
   // Playbooks only read text, so they run here too (evaluations test them).
   const playbooks = canUseTools && a.playbook_ids.length ? (await listPlaybooks(deps.sql, p.tenantId, a.playbook_ids)).filter((r) => r.enabled) : [];
+  // As in a widget run: with `confirm` the tool only offers a person (the card), and nothing is recorded but the call.
+  const confirm = handoffOf(a.handoff).confirm!;
+  const handoffTool = handoffToolFor(confirm);
   const tools = [
     ...(canUseTools && a.agentic_search && a.source_ids.length ? [searchToolDef] : []),
-    ...(canUseTools && a.handoff.enabled ? [handoffToolDef] : []),
+    ...(canUseTools && a.handoff.enabled ? [handoffTool] : []),
     ...(playbooks.length ? [playbookToolDef(playbooks)] : []),
   ];
   const system = buildSystemPrompt({
     assistantName: a.name,
     instructions: a.instructions,
     groundedOnly: a.grounded_only,
-    tools: tools.length ? { search: tools.includes(searchToolDef), handoff: tools.includes(handoffToolDef), actions: false } : undefined,
+    tools: tools.length ? { search: tools.includes(searchToolDef), handoff: tools.includes(handoffTool), actions: false } : undefined,
+    handoffConfirm: confirm,
     style: styleOf(a),
     playbooks,
     masked: placeholdersGiven(visitor.masked, { history, memory: undefined, files: undefined, page: undefined }),
@@ -233,7 +237,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       if (call.name === SEARCH_TOOL) content = withAnswerLanguage((await search(String(call.input.query ?? ""))).text, answerIn);
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = handoffResult({ message: confirmation, url: a.handoff.url }, answerIn, handoffForeign(a, spoken, confirmation));
+        content = confirm ? proposalResult(answerIn) : handoffResult({ message: confirmation, url: a.handoff.url }, answerIn, handoffForeign(a, spoken, confirmation));
       } else if (call.name === PLAYBOOK_TOOL) content = withAnswerLanguage(openPlaybook(playbooks, String(call.input.name ?? "")).content, answerIn);
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });
@@ -245,8 +249,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     return result({ answer: ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, model, handoff });
   }
   if (refused && !text.trim()) text = messages(language).refusal;
-  // The widget shows the handoff confirmation on its own; here the answer is all there is.
-  else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
+  // The widget shows the card or the handoff confirmation on its own; here the answer is all there is.
+  else if (handoff && !text.trim()) text = confirm ? messages(spoken.language).handoffCard.question : a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
   // As a widget answer is stored: loose numbers as markers, without markers that name no citation.
   const { text: answer, citations } = citedAnswer(text, cited ?? sources, !refused);

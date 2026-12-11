@@ -71,6 +71,37 @@ export const handoffToolDef: ToolDef = {
   },
 };
 
+/**
+ * The handoff tool of an assistant that asks the visitor first (1.0.47, `handoff.confirm`): it only offers a person,
+ * on a card where the visitor chooses (see proposalResult). Same name and input as handoffToolDef.
+ */
+export const proposeToolDef: ToolDef = {
+  name: HANDOFF_TOOL,
+  description:
+    "Offer the user a person from the team: the chat shows them a card where they choose, and nothing reaches the team unless they accept. " +
+    "Use it right away when the user asks for a person, and when they ask for an office or you cannot solve their problem and a person could. " +
+    "Do not ask them yourself whether they want a person, and do not write the card's question. " +
+    "Afterwards, answer only what else the user asked, if anything, in the language of their question.",
+  parameters: handoffToolDef.parameters,
+};
+
+/** The handoff tool for an assistant: offering a person when it asks the visitor first, else handing over. */
+export const handoffToolFor = (confirm: boolean): ToolDef => (confirm ? proposeToolDef : handoffToolDef);
+
+/**
+ * The result of proposeToolDef: the user sees the card (its question and buttons, in their language); nothing was sent
+ * to the team, so the model must not say so, nor repeat the question. Anything else it writes is in the question's
+ * language (`answerIn`, when known).
+ */
+export function proposalResult(answerIn: string | undefined): string {
+  const language = answerIn ? `in ${answerIn}, the language of their question` : "in the language of their question";
+  return (
+    "The user now sees a card in the chat asking whether they want to talk to a person from the team. Nothing has been sent to the team: " +
+    "do not say that the team was notified or that someone will reply, and do not repeat the card's question. " +
+    `If the user asked only for a person, write nothing more. If they also asked something else, answer only that, ${language}.`
+  );
+}
+
 /** What the handoff tool's result reads of a request for a person (see HandoffResult). */
 export type HandoffOutcome = Pick<HandoffResult, "message" | "url" | "available" | "recorded" | "opensAt">;
 

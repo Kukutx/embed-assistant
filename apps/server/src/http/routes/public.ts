@@ -10,7 +10,8 @@ import {
   Session,
 } from "@m-ai-a/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
-import { answerLanguagesOf, getAssistant, pauseOf, styleOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { answerLanguagesOf, getAssistant, handoffOf, pauseOf, styleOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { messages } from "../../i18n/messages.js";
 import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
@@ -84,6 +85,11 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const address = styleOf(assistant).address;
       const answerLanguages = answerLanguagesOf(widget);
+      // With handoff on (1.0.47): asking first, the limit on a wait and what follows it, and the card's texts per language.
+      const handoff = handoffOf(assistant.handoff);
+      const languages = handoff.enabled
+        ? Object.fromEntries(Object.entries(local.languages).map(([l, v]) => [l, { ...v, handoff: messages(l).handoffCard }]))
+        : local.languages;
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
@@ -99,7 +105,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         defaultLocale: widgetLocaleOf(widget),
         mainLocale: local.mainLocale,
         texts: lists.texts,
-        languages: local.languages,
+        languages,
         ...(answerLanguages.mode === "list" ? { answerLanguages: answerLanguages.list } : {}),
         ...(quotes ? { answerMode: "quotes" as const } : {}),
         features: {
@@ -113,7 +119,14 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         signInUrl: widget.sign_in_url,
         signInMessage: widget.sign_in_message || null,
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
-        handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: local.assistant.handoffLabel },
+        handoff: {
+          enabled: handoff.enabled,
+          url: handoff.url,
+          label: local.assistant.handoffLabel,
+          ...(handoff.enabled
+            ? { confirm: handoff.confirm!, waitMinutes: handoff.waitMinutes!, afterWait: handoff.afterWait!, phone: handoff.phone ?? null, email: handoff.email ?? null }
+            : {}),
+        },
         privacyAck: publicAck(privacyAckOf(widget)),
         // What visitors see while paused; never when or by whom.
         paused: pause && { mode: pause.mode },

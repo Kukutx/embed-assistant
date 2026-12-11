@@ -37,6 +37,13 @@ export interface Messages {
    * the sources, not a written summary. Sent to clients in the public config (`languages[L].quotesNotice`).
    */
   quotesModeNotice: string;
+  /**
+   * Asking before passing the visitor to a person (1.0.47): the card's question, its line on what "yes" leads to (true in
+   * every case: no promise of a reply), its two buttons, the button that cancels a waiting request, and the line shown
+   * when nobody joined within the limit. Sent to clients in the public config (`languages[L].handoff`) and with the
+   * `handoff.proposed` run event.
+   */
+  handoffCard: { question: string; line: string; yes: string; no: string; cancel: string; busy: string };
   /** Operator hours (1.0.47): a request for a person outside them, when it is not recorded. */
   handoffUnavailable: string;
   /** When the team is back: `{when}` is the opening, from `when.at` (i18n/phrases.ts whenText). */

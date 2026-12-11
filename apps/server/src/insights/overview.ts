@@ -10,7 +10,7 @@ import { pauseOf, type WidgetRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 import { availabilityOf, dayOf } from "../models/expiry.js";
-import { unansweredRun } from "./unanswered.js";
+import { countedRun, unansweredRun } from "./unanswered.js";
 
 /**
  * True for an IANA zone name (or UTC); otherwise the caller falls back to UTC. UTC offsets are refused:
@@ -39,10 +39,10 @@ export async function databaseTimeZone(sql: Sql, tz: string): Promise<boolean> {
 /** Per-conversation outcome flags, with the same "resolved" rule as Insights (the usage export counts with it too). */
 export const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date) => sql`
   SELECT cv.id, cv.created_at, cv.assistant_id, cv.widget_id, cv.handoff_at IS NOT NULL AS handed,
-    EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
+    EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}) AS engaged,
     EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
     coalesce((SELECT ${unansweredRun(sql)} FROM runs r
-              WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
+              WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)} ORDER BY r.created_at DESC LIMIT 1), false) AS gap
   FROM conversations cv
   WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from} AND cv.created_at < ${to}`;
 
@@ -57,7 +57,7 @@ async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise
       FROM c`,
     () => sql<{ questions: number; unanswered: number }[]>`
       SELECT count(*)::int AS questions, count(*) FILTER (WHERE ${unansweredRun(sql)})::int AS unanswered
-      FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.created_at < ${to}`,
+      FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.created_at < ${to} AND ${countedRun(sql)}`,
     () => sql<{ up: number; down: number }[]>`
       SELECT count(*) FILTER (WHERE feedback = 'up')::int AS up, count(*) FILTER (WHERE feedback = 'down')::int AS down
       FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to} AND feedback IS NOT NULL`,

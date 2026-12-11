@@ -32,6 +32,7 @@ import {
   baseLanguage,
   DEFAULT_ANSWER_LANGUAGES,
   DEFAULT_GUARDRAILS,
+  DEFAULT_HANDOFF_WAIT_MINUTES,
   DEFAULT_STYLE,
   GuardrailConfig,
   LanguageCode,
@@ -266,6 +267,11 @@ export interface ConversationRow {
   handoff_outside_at?: Date | null;
   /** 056: when the visitor was told the widget answers only in its languages. */
   language_note_at?: Date | null;
+  /** 057: the latest request ended at the wait limit / was cancelled by the visitor, while equal to handoff_resolved_at. */
+  handoff_expired_at?: Date | null;
+  handoff_cancelled_at?: Date | null;
+  /** When the wait ends if nobody joins (handoff_waits, read with waitExpiry); null: no limit. Absent where not read. */
+  handoff_expires_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -287,6 +293,8 @@ export interface MessageRow {
   run_id?: string | null;
   /** Why the answer is made of quotes only (1.0.42); null for a normal answer. */
   answer_mode?: AnswerMode | null;
+  /** 057: the message offers the visitor a person (the yes/no card), with the request's reason; null otherwise. */
+  handoff_proposal?: { reason: string | null } | null;
   created_at: Date;
 }
 
@@ -349,7 +357,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   groundedOnly: r.grounded_only,
   actionIds: r.action_ids,
   mcpServerIds: r.mcp_server_ids,
-  handoff: { ...r.handoff, agentName: r.handoff.agentName ?? null, messages: r.handoff.messages ?? {} },
+  handoff: handoffOf(r.handoff),
   followUps: r.follow_ups,
   queryRewrite: r.query_rewrite,
   agenticSearch: r.agentic_search,
@@ -395,10 +403,34 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   updatedAt: iso(r.updated_at),
 });
 
-/** How the latest request for a person ended, while the assistant answers: closed, or handed back by the team. */
-export function handoffEnded(r: Pick<ConversationRow, "mode" | "handoff_at" | "handoff_resolved_at" | "handoff_released_at">): "resolved" | "released" | null {
+/** An assistant's handoff settings with the defaults of what it does not hold (saved before 1.0.47, or by older clients). */
+export function handoffOf(h: HandoffConfig): Assistant["handoff"] {
+  return {
+    ...h,
+    agentName: h.agentName ?? null,
+    messages: h.messages ?? {},
+    confirm: h.confirm ?? true,
+    waitMinutes: h.waitMinutes ?? DEFAULT_HANDOFF_WAIT_MINUTES,
+    afterWait: h.afterWait ?? "contacts",
+    phone: h.phone ?? null,
+    email: h.email ?? null,
+  };
+}
+
+type EndedFields = "mode" | "handoff_at" | "handoff_resolved_at" | "handoff_released_at" | "handoff_expired_at" | "handoff_cancelled_at";
+
+/**
+ * How the latest request for a person ended, while the assistant answers: closed by the team, handed back by the
+ * team, ended at the wait limit, or cancelled by the visitor (the last two close it, at the same time).
+ */
+export function handoffEnded(r: Pick<ConversationRow, EndedFields>): "resolved" | "released" | "expired" | "cancelled" | null {
   if (r.mode === "human" || !r.handoff_at) return null;
-  if (r.handoff_resolved_at) return "resolved";
+  if (r.handoff_resolved_at) {
+    const closed = r.handoff_resolved_at.getTime();
+    if (r.handoff_expired_at?.getTime() === closed) return "expired";
+    if (r.handoff_cancelled_at?.getTime() === closed) return "cancelled";
+    return "resolved";
+  }
   // Only a hand-back after the request counts (older releases do not clear it on a new request).
   return r.handoff_released_at && r.handoff_released_at >= r.handoff_at ? "released" : null;
 }
@@ -409,11 +441,22 @@ export function waitingSince(r: Pick<ConversationRow, "mode" | "handoff_at" | "h
   return r.handoff_released_at && r.handoff_released_at >= r.handoff_at ? r.handoff_released_at : r.handoff_at;
 }
 
+/** Since when the visitor waits for a person, as the visitor sees it: null once the team closed or handed it back, or someone joined. */
+export function visitorWaitingSince(r: Pick<ConversationRow, EndedFields>): Date | null {
+  return r.mode === "human" || handoffEnded(r) !== null ? null : waitingSince(r);
+}
+
+/** SQL: the wait limit of the conversation `table` names (an alias or the table), as handoff_expires_at. */
+export const waitExpiry = (sql: Tx, table = "conversations") =>
+  sql.unsafe(`(SELECT w.expires_at FROM handoff_waits w WHERE w.conversation_id = ${table}.id) AS handoff_expires_at`);
+
 export const toConversation = (r: ConversationRow): Conversation => ({
   id: r.id,
   title: r.title,
   handoffRequestedAt: isoOrNull(r.handoff_at),
   handoffEnded: handoffEnded(r),
+  handoffWaitingSince: isoOrNull(visitorWaitingSince(r)),
+  handoffExpiresAt: visitorWaitingSince(r) ? isoOrNull(r.handoff_expires_at ?? null) : null,
   mode: r.mode ?? "assistant",
   agentName: r.mode === "human" ? (r.assignee_name ?? null) : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
@@ -432,6 +475,7 @@ export const toMessage = (r: MessageRow): Message => ({
   ...(r.role === "assistant" ? { suggestions: r.suggestions ?? [], author: r.author_name ? { type: "human" as const, name: r.author_name } : null } : {}),
   ...(r.role === "user" && r.attachments?.length ? { attachments: r.attachments } : {}),
   ...(r.role === "assistant" && r.answer_mode ? { mode: r.answer_mode } : {}),
+  ...(r.role === "assistant" && r.handoff_proposal ? { handoffProposed: true as const } : {}),
   ...(r.role === "assistant" && r.run_id ? { runId: r.run_id } : {}),
   createdAt: iso(r.created_at),
 });
@@ -565,6 +609,10 @@ async function recordVersion(sql: Tx, r: AssistantRow, meta: ChangeMeta): Promis
     ON CONFLICT DO NOTHING`;
 }
 
+/** The fields of `current` that `patch` leaves out (undefined), so an update keeps them. */
+const kept = <T extends object, K extends keyof T>(patch: T, current: T, keys: K[]): Partial<Pick<T, K>> =>
+  Object.fromEntries(keys.filter((k) => patch[k] === undefined && current[k] !== undefined).map((k) => [k, current[k]])) as Partial<Pick<T, K>>;
+
 /** Built-in and template texts are stored in English: each visitor gets theirs (see localizedDefault). */
 const storedHandoff = <H extends { message: string }>(h: H): H => ({ ...h, message: storedText(h.message, "handoff") });
 const storedGuardrails = (g: GuardrailConfig): GuardrailConfig => ({
@@ -624,12 +672,13 @@ export async function updateAssistant(
     groundedOnly: patch.groundedOnly ?? current.grounded_only,
     actionIds: patch.actionIds ?? current.action_ids,
     mcpServerIds: patch.mcpServerIds ?? current.mcp_server_ids,
-    // A handoff without agentName or messages (older clients) keeps the current ones.
+    // A handoff without agentName, messages or the 1.0.47 fields (older clients) keeps the current ones.
     handoff: patch.handoff
       ? storedHandoff({
           ...patch.handoff,
           agentName: patch.handoff.agentName !== undefined ? patch.handoff.agentName : (current.handoff.agentName ?? null),
           messages: patch.handoff.messages ?? current.handoff.messages ?? {},
+          ...kept(patch.handoff, current.handoff, ["confirm", "waitMinutes", "afterWait", "phone", "email"]),
         })
       : current.handoff,
     followUps: patch.followUps ?? current.follow_ups,
@@ -887,7 +936,7 @@ export async function createConversation(
 /** Only the owning subject (same tenant + widget + subject) can see a conversation. */
 export async function getOwnedConversation(sql: Tx, owner: Owner, id: string): Promise<ConversationRow | null> {
   const rows = await sql<ConversationRow[]>`
-    SELECT * FROM conversations
+    SELECT *, ${waitExpiry(sql)} FROM conversations
     WHERE id = ${id} AND tenant_id = ${owner.tenantId} AND widget_id = ${owner.widgetId}
       AND subject_id = ${owner.subjectId} AND deleted_at IS NULL`;
   return rows[0] ?? null;
@@ -900,7 +949,7 @@ export async function listOwnedConversations(
   before: string | null,
 ): Promise<ConversationRow[]> {
   return sql<ConversationRow[]>`
-    SELECT * FROM conversations
+    SELECT *, ${waitExpiry(sql)} FROM conversations
     WHERE tenant_id = ${owner.tenantId} AND widget_id = ${owner.widgetId}
       AND subject_id = ${owner.subjectId} AND deleted_at IS NULL
       ${before ? sql`AND (updated_at, id) < (SELECT updated_at, id FROM conversations WHERE id = ${before})` : sql``}
@@ -960,9 +1009,12 @@ export async function finishMessage(
   citations: Citation[],
   status: Message["status"],
   mode: AnswerMode | null = null,
+  /** The answer offers the visitor a person (1.0.47): the request's reason, for when they accept. */
+  proposal: { reason: string | null } | null = null,
 ): Promise<MessageRow> {
   const rows = await sql<MessageRow[]>`
-    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}, answer_mode = ${mode}
+    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}, answer_mode = ${mode},
+      handoff_proposal = ${proposal ? sql.json(proposal as never) : null}
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   return rows[0]!;
@@ -1003,6 +1055,8 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   handoffReleasedAt: isoOrNull(r.handoff_released_at ?? null),
   waitingSince: isoOrNull(waitingSince(r)),
   ...(r.handoff_outside_at ? { handoffOutsideHours: true } : {}),
+  handoffEnded: handoffEnded(r),
+  handoffExpiresAt: visitorWaitingSince(r) ? isoOrNull(r.handoff_expires_at ?? null) : null,
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
@@ -1026,7 +1080,7 @@ export async function adminListConversations(
       ? sql`AND (GREATEST(c.handoff_at, c.handoff_released_at), c.id) > (SELECT GREATEST(handoff_at, handoff_released_at), id FROM conversations WHERE tenant_id = ${tenantId} AND id = ${before})`
       : sql`AND (c.updated_at, c.id) < (SELECT updated_at, id FROM conversations WHERE id = ${before})`;
   const rows = await sql<(ConversationRow & { message_count: string })[]>`
-    SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+    SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count, ${waitExpiry(sql, "c")}
     FROM conversations c
     WHERE c.tenant_id = ${tenantId}
       ${page}
@@ -1041,7 +1095,7 @@ export async function adminListConversations(
 }
 
 export async function adminGetConversation(sql: Tx, tenantId: string, id: string): Promise<ConversationRow | null> {
-  const rows = await sql<ConversationRow[]>`SELECT * FROM conversations WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  const rows = await sql<ConversationRow[]>`SELECT *, ${waitExpiry(sql)} FROM conversations WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return rows[0] ?? null;
 }
 
