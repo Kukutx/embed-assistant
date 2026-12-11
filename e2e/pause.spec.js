@@ -374,7 +374,8 @@ test("the Resume confirmation shows a notice that stays on the start screen, and
     const question = confirm.locator(".confirm > p");
     const stays = confirm.locator(".notice-stays");
     const ask = (name) => `Resume "${name}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`;
-    const shown = 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00;…';
+    // Cut at its last whole word within 80 characters, without the semicolon it ends on.
+    const shown = 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00…';
     /** The notice in its box as text (no element made of its markup), with the lead above it and where to remove it. */
     const expectNotice = async (where) => {
       await expect(stays.locator("strong")).toHaveText("This notice stays after resuming too, on the start screen:");
