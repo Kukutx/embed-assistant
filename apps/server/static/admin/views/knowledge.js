@@ -212,10 +212,10 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
 /** The last sync read the source only in part: a reason other than the pages found gone it removed (as Overview counts). */
 const readInPart = (s) => (s.syncNotes ?? []).some((n) => n.code !== "gone_removed");
 
-/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 /** A label before an address, if any; a full-width colon (Chinese) carries its own space. */
 const addressLabel = (label) => (label ? `${label}${label.endsWith("：") ? "" : " "}` : null);
 
+/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 function syncNotes(s) {
   const notes = s.syncNotes ?? [];
   const goneRemoved = notes.some((n) => n.code === "gone_removed");
