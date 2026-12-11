@@ -20,6 +20,7 @@ import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { collectQuestions } from "../src/insights/topics.js";
 import { answerOnce } from "../src/runs/answer.js";
 import { requestHandoff } from "../src/runs/handoff.js";
 import { expireWaits } from "../src/runs/handoffWaits.js";
@@ -360,6 +361,16 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(after.questions).toBe(before.questions);
       expect(after.unanswered).toBe(before.unanswered);
       expect(after.resolution).toEqual(before.resolution);
+
+      // The topic report: the offer is no question; a handoff after it counts for the question before it.
+      const conv = await conversation(token);
+      await ask(token, conv, "Come rinnovo il contrassegno disabili?");
+      const offer = await ask(token, conv, "operatore per favore");
+      await handoff(token, conv, { proposalId: offer.of("message.started")!.data.messageId });
+      const period = { tenant_id: tenantId, assistant_id: sites.main!.assistantId, period_from: new Date(Date.now() - 3_600_000), period_to: new Date(Date.now() + 60_000) };
+      const { questions } = await collectQuestions(sql, period as unknown as Parameters<typeof collectQuestions>[1], s.models);
+      expect(questions.filter((q) => q.conversations.has(conv)).map((q) => q.text)).toEqual(["Come rinnovo il contrassegno disabili?"]);
+      expect(questions.find((q) => q.text === "Come rinnovo il contrassegno disabili?")).toMatchObject({ count: 1, handoffs: 1 });
     });
   });
 
