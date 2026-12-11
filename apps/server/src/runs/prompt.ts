@@ -581,7 +581,10 @@ function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassa
   const lead = new Map<string, Citation>();
   const to = new Map<number, number>();
   const rows = new Map<number, Citation[]>();
-  for (const c of [...found].sort((a, b) => first.get(a.index)! - first.get(b.index)!)) {
+  // Read as extractCitations reads them, so every citation has its place (a number in a link's text too); any other
+  // would go last, by number.
+  const at = (n: number) => first.get(n) ?? first.size + n;
+  for (const c of [...found].sort((a, b) => at(a.index) - at(b.index))) {
     const keys = [`document ${c.documentId}`, ...(c.url ? [`address ${pageAddress(c.url)}`] : [])];
     const page = pinned.has(c.index) ? undefined : keys.map((k) => lead.get(k)).find(Boolean);
     if (page) {

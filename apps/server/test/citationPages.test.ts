@@ -152,6 +152,21 @@ describe("citations of one page", () => {
     const r = citedAnswer("Il [modulo][1] serve [2].\n\n[1]: https://comune.example/modulo", card);
     expect(r.text).toBe("Il [modulo][1] serve [1].\n\n[1]: https://comune.example/modulo");
     expect(indexes(r)).toEqual([1]);
+    // A page whose first number is only in a link's text or a label: that number leads, the others become it.
+    const page = [1, 2, 4].map((index) => ({ ...card[0]!, index, heading: `Sezione ${index}`, content: `Testo ${index}.` }));
+    const three = [...page, { ...card[2]!, index: 3 }];
+    for (const [answer, text, rows] of [
+      ["Vedi [[2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].", "Vedi [[2]](https://comune.example/servizi/cie) e il costo [2]. Anche [2].", [2]],
+      ["Il [modulo][2] e il costo [1]; SPID [3]. Anche [4].", "Il [modulo][2] e il costo [2]; SPID [3]. Anche [2].", [2, 3]],
+      ["Vedi [la scheda [2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].", "Vedi [la scheda [2]](https://comune.example/servizi/cie) e il costo [2]. Anche [2].", [2]],
+      // Later in the answer: it keeps its own row, and the page's other numbers go to its first one.
+      ["Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [4].", "Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [1].", [1, 2]],
+    ] as const) {
+      const r = citedAnswer(answer, three);
+      expect(r.text, answer).toBe(text);
+      expect(indexes(r), answer).toEqual(rows);
+      expect(r.citations[0]!.snippet, answer).toBe(`Testo ${rows[0]}.`);
+    }
   });
 
   it("never merges citations of different pages and keeps every character that is not a source number", () => {
