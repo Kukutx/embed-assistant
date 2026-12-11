@@ -66,9 +66,14 @@ const repeats = (name: string, ...others: (string | null)[]): boolean => {
 export async function modelsInWords(sql: Sql, tenantId: string, ids: string[], d: TraceModels): Promise<Map<string, TraceModel>> {
   const out = new Map<string, TraceModel>();
   if (!ids.length) return out;
+  // All of the tenant's connections, disabled ones too (an answer may come from one turned off since), to see which are alike.
   const rows = await sql<{ id: string; name: string; provider: string; base_url: string | null; model: string }[]>`
-    SELECT id, name, provider, base_url, model FROM model_connections WHERE tenant_id = ${tenantId} AND id = ANY(${ids})`;
+    SELECT id, name, provider, base_url, model FROM model_connections WHERE tenant_id = ${tenantId}`;
   const connections = new Map(rows.map((r) => [r.id, r]));
+  // The same model on the same service, or on none known (two servers of the team's own look alike too).
+  const sameAs = (r: { provider: string; base_url: string | null; model: string }) => `${serviceName({ provider: r.provider, baseUrl: r.base_url }) ?? ""}\n${r.model.toLowerCase()}`;
+  const alike = new Map<string, number>();
+  for (const r of rows) alike.set(sameAs(r), (alike.get(sameAs(r)) ?? 0) + 1);
   for (const id of ids) {
     const c = connections.get(id);
     const target = c ? { provider: c.provider, baseUrl: c.base_url, model: c.model } : d.models.serverDeployment(id);
@@ -78,8 +83,9 @@ export async function modelsInWords(sql: Sql, tenantId: string, ids: string[], d
     else {
       const service = serviceName(target);
       const provider = service && service.toLowerCase() !== target.model.toLowerCase() ? service : null;
-      // Two connections to one service and model (two keys, one the other's failover) differ by their names.
-      const connection = c && !repeats(c.name, service, target.model) ? c.name : null;
+      // Its name, where it says more than the model and the service, or where another connection has both (two keys,
+      // one the other's failover): there the names are what tells them apart.
+      const connection = c && (alike.get(sameAs(c))! > 1 || !repeats(c.name, service, target.model)) ? c.name : null;
       out.set(id, { name: target.model, provider, connection, kind });
     }
   }

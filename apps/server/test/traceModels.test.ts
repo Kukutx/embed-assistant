@@ -144,12 +144,13 @@ describe.skipIf(!DB)("trace models in words (postgres)", () => {
     expect((await traced(office.id)).model).toEqual({ name: "local-small", provider: null, connection: "Office GPU (old)", kind: "local" });
   });
 
-  it("leaves out a connection's name that only repeats its service or its model", async () => {
-    // The console's own name for a new Claude connection, the service alone, the model alone (any case or punctuation).
+  it("leaves out the name of a connection alone with its model that only repeats its service or its model", async () => {
+    // The console's own name for a new Claude connection, the service alone, the model alone (any case or punctuation),
+    // each the organization's only connection to its model.
     for (const [name, model] of [
-      ["Anthropic (Claude)", "claude-haiku-5-5"],
-      ["anthropic", "claude-haiku-5-5"],
-      ["Claude Haiku 5.5", "claude-haiku-5-5"],
+      ["Anthropic (Claude)", "claude-sonnet-4-5"],
+      ["anthropic", "claude-haiku-4-5"],
+      ["Claude 3.5 Haiku", "claude-3-5-haiku"],
     ] as const) {
       const c = await connect(keyA, { name, provider: "anthropic", model, apiKey: KEY });
       expect((await traced(c.id)).model, name).toEqual({ name: model, provider: "Anthropic", connection: null, kind: "cloud" });
@@ -159,9 +160,34 @@ describe.skipIf(!DB)("trace models in words (postgres)", () => {
     // Nor is the service named where it would only repeat the model's name.
     const echo = await connect(keyA, { name: "Office", provider: "anthropic", model: "anthropic", apiKey: KEY });
     expect((await traced(echo.id)).model).toEqual({ name: "anthropic", provider: null, connection: "Office", kind: "cloud" });
-    // One more word is something to tell it by.
-    const more = await connect(keyA, { name: "Anthropic (Claude) 2", provider: "anthropic", model: "claude-haiku-5-5", apiKey: KEY });
-    expect((await traced(more.id)).model).toEqual({ name: "claude-haiku-5-5", provider: "Anthropic", connection: "Anthropic (Claude) 2", kind: "cloud" });
+    // One more word, in any script, is something to tell it by.
+    for (const [name, model] of [
+      ["Anthropic (Claude) 2", "claude-opus-4-1"],
+      ["备用密钥", "claude-opus-4-5"],
+      ["Резервный ключ", "claude-sonnet-4-6"],
+    ] as const) {
+      const c = await connect(keyA, { name, provider: "anthropic", model, apiKey: KEY });
+      expect((await traced(c.id)).model, name).toEqual({ name: model, provider: "Anthropic", connection: name, kind: "cloud" });
+    }
+  });
+
+  it("names each of the organization's connections to one model on one service, even by a name that only repeats them", async () => {
+    // Alone, «Claude» says nothing more than claude-opus-5-5 on Anthropic.
+    const first = await connect(keyA, { name: "Claude", provider: "anthropic", model: "claude-opus-5-5", apiKey: KEY });
+    const alone = { name: "claude-opus-5-5", provider: "Anthropic", connection: null, kind: "cloud" };
+    expect((await traced(first.id)).model).toEqual(alone);
+    // With a second (the model written in other case), each shows its name, whatever words they share.
+    const second = await connect(keyA, { name: "Claude Opus", provider: "anthropic", model: "Claude-Opus-5-5", apiKey: KEY });
+    expect((await traced(first.id)).model).toEqual({ ...alone, connection: "Claude" });
+    expect((await traced(second.id)).model).toEqual({ name: "Claude-Opus-5-5", provider: "Anthropic", connection: "Claude Opus", kind: "cloud" });
+    // Also once the second is turned off: answers it gave before still need telling apart.
+    await admin(keyA, "PATCH", `/model-connections/${second.id}`, { enabled: false }, 200);
+    expect((await traced(first.id)).model).toEqual({ ...alone, connection: "Claude" });
+    // The same model elsewhere is not the same; with the second deleted, the first is alone again.
+    const elsewhere = await connect(keyA, { name: "Opus", provider: "openai-compatible", baseUrl: "https://llm.example.com/v1", model: "claude-opus-5-5" });
+    expect((await traced(elsewhere.id)).model).toEqual({ name: "claude-opus-5-5", provider: null, connection: null, kind: "cloud" });
+    await admin(keyA, "DELETE", `/model-connections/${second.id}`, undefined, 204);
+    expect((await traced(first.id)).model).toEqual(alone);
   });
 
   it("falls back to the id, as no longer configured, once the connection is deleted", async () => {

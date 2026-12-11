@@ -1498,7 +1498,7 @@ test("names the model of an answer in words, keeps long values inside their card
   const connName = "Server <b>del</b> Comune & Co";
   const created = await request.post("/v1/admin/model-connections", {
     headers,
-    data: { name: connName, provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "big-model-instruct", aliases: ["details"] },
+    data: { name: connName, provider: "anthropic", model: "claude-haiku-5-5", apiKey: "sk-ant-e2e-not-a-real-key-0123456789", aliases: ["details"] },
   });
   expect(created.status()).toBe(201);
   const conn = await created.json();
@@ -1562,11 +1562,11 @@ test("names the model of an answer in words, keeps long values inside their card
     await page.keyboard.press("Escape");
   };
   try {
-    // The model by its name and where it runs; the alias and the deployment's id only in the tooltip.
+    // The model by its name, then its service and the connection's name; the alias and the deployment's id only in the tooltip.
     const cards = await open();
     expect(cards.filter((c) => c.sideways)).toEqual([]);
     const model = cards.find((c) => c.text.startsWith("Modello"));
-    expect(model?.text).toBe(`Modello | big-model-instruct | ${connName}`);
+    expect(model?.text).toBe(`Modello | claude-haiku-5-5 | Anthropic · ${connName}`);
     await expect(modelCard.locator("b")).toHaveCount(0);
     // The tooltip is the whole card's, label and padding included.
     await expect(modelCard).toHaveAttribute("title", `standard → ${conn.id}`);
