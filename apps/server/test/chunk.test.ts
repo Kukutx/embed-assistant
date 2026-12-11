@@ -153,6 +153,67 @@ describe("chunkText on large documents", () => {
   });
 });
 
+describe("chunkText on long paragraphs of many links and icon characters", () => {
+  it("cuts them in time proportional to their length, by words and by sentences", () => {
+    // Each piece is a stretch of the paragraph, measured as it grows. Measuring the whole piece again at each word or
+    // sentence added took about 30-60 times longer, the most on characters that are a word each (U+E000, an icon
+    // font's): 0.4 MB by words about 9 s against 0.15 s, 2 MB by sentences about 11 s against 0.4 s. 2 s leaves room
+    // for a slower machine, and the slower way is more than 4 times over it.
+    for (const [unit, length] of [["\uE000 ", 400_000], ["\uE000. ", 2_000_000]] as const) {
+      const text = unit.repeat(length / unit.length);
+      let fastest = Infinity;
+      let passages: string[] = [];
+      // The fastest of two runs: a pause of a busy machine hits one run, not both.
+      for (let i = 0; i < 2 && fastest >= 2000; i++) {
+        const t = performance.now();
+        passages = chunkText(text, "T").map((c) => c.content);
+        fastest = Math.min(fastest, performance.now() - t);
+      }
+      expect(fastest, unit).toBeLessThan(2000);
+      // Cut at spaces only, each passage one piece of the paragraph, filled up to the length of a passage but the last.
+      expect(passages.join(" ")).toBe(text.trim());
+      for (const p of passages) expect(p.length).toBeLessThanOrEqual(1100);
+      for (const p of passages.slice(0, -1)) expect(p.length).toBeGreaterThan(1090);
+    }
+  }, 120_000);
+});
+
+describe("chunkText on a paragraph of millions of characters", () => {
+  it("cuts any paragraph up to 20 MB, whatever its shape", () => {
+    // A pattern that repeats a group ran out of stack on a sentence or a link's address of about 9 million characters,
+    // and a list of every piece filled the memory on millions of tiny ones: the file or page then failed to be read.
+    const N = 20_000_000;
+    const fill = (unit: string) => unit.repeat(Math.ceil(N / unit.length)).slice(0, N);
+    const lines: string[] = [];
+    for (let i = 0, length = 0; length < N; i++) {
+      lines.push(`${i};Comune di Esempio;via Roma ${i};12.3`);
+      length += lines.at(-1)!.length + 1;
+    }
+    for (const [shape, text] of [
+      ["lines of a table, no blank line", lines.join("\n")],
+      ["words, no sentence end", fill("parola ")],
+      ["numbers, no space", fill("1.5,")],
+      ["CJK text, no mark", fill("服务时间直接办理")],
+      ["a link to an address of 20 MB", `Vedi [il file](https://comune.example.it/${"a".repeat(N)}) e altro.`],
+      ["short links", fill("[](b) ")],
+      ["icon characters", fill("\uE000")],
+      ["icon characters and spaces", fill("\uE001 ")],
+    ] as const) {
+      const passages = chunkText(text, "T").map((c) => c.content);
+      // The text in order, with only spaces between passages; each of a passage's length, but a link, kept whole.
+      let at = 0;
+      let inOrder = true;
+      for (const p of passages) {
+        const i = text.indexOf(p, at);
+        inOrder &&= i >= at && !text.slice(at, i).trim();
+        at = i + p.length;
+      }
+      expect(inOrder && !text.slice(at).trim(), shape).toBe(true);
+      expect(passages.filter((p) => p.length > 1600 && !p.startsWith("[il file](")), shape).toEqual([]);
+    }
+  }, 120_000);
+});
+
 describe("chunkText headings without text", () => {
   const passages = (text: string, title = "Doc") => chunkText(text, title).map((c) => [c.heading, c.content]);
   /** No passage is its own heading alone. */
@@ -285,7 +346,7 @@ describe("chunkText long paragraphs", () => {
     const chunks = chunkText(text, "T");
     expect(chunks.filter((c) => c.content === long)).toHaveLength(1);
     for (const c of chunks) expect(c.content.replace(long, "")).not.toMatch(/Modulo|https/);
-    // Text that happens to hold the characters links stand in for comes back as it was, beside a link too.
+    // Text that holds the characters U+E000 and U+E001 (an icon font's) comes back as it was, beside a link too.
     const words = (n: number) => Array.from({ length: n }, (_, i) => `parola${i % 10}`).join(" ");
     const short = "[Prenota](https://comune.example.it/prenota?ufficio=12)";
     for (const odd of [`\uE0007\uE001 ${"parola ".repeat(300)}`, `\uE0000\uE001 ${words(150)} ${short} ${words(150)}`, `${words(150)} pre\uE000post ${words(150)}`, `${words(150)} pre\uE001post \uE000 ${words(150)}`]) {
@@ -294,5 +355,49 @@ describe("chunkText long paragraphs", () => {
     }
     // A code of 3,000 characters without spaces: cut by length, as before.
     for (const c of chunkText("x".repeat(3000), "T")) expect(c.content.length).toBeLessThanOrEqual(1100);
+  });
+
+  it("reads where a sentence ends and what is a link as before", () => {
+    // Sentences of 100 characters: cut after a sentence when its mark is followed by a space (as `\s` reads it), else
+    // at a space between words.
+    const cut = (after: string) => chunkText(`${"a ".repeat(48)}a.${after}`.repeat(30), "T")[0]!.content;
+    for (const space of [" ", "\t", "\u00a0", "\u200a", "\u3000", "\u2028", "\ufeff"]) expect(cut(space), JSON.stringify(space)).toMatch(/\.$/);
+    for (const other of ["\u200b", "\u180e", "\u0085", "x", ","]) expect(cut(other), JSON.stringify(other)).toMatch(/ a$/);
+    // The spaces after a sentence stay with it, however many.
+    expect(chunkText(`${"a".repeat(97)}.  `.repeat(10) + `${"a".repeat(97)}.     `.repeat(20), "T").map((c) => c.content.length)).toEqual([998, 1025, 1025]);
+    // CJK marks end a sentence, together however many there are; marks with nothing before them are a sentence too.
+    expect(chunkText(`${"字".repeat(97)}。！？`.repeat(30), "T")[0]!.content).toBe(`${"字".repeat(97)}。！？`.repeat(11));
+    // Two characters more in front: the first sentence after them no longer fits, and is not cut after its first mark.
+    expect(chunkText(`字。${`${"字".repeat(97)}。！？`.repeat(30)}`, "T")[0]!.content).toBe(`字。${`${"字".repeat(97)}。！？`.repeat(10)}`);
+    expect(chunkText(`${"字".repeat(98)}。. ？`.repeat(30), "T")[0]!.content).toBe(`${"字".repeat(98)}。. ？`.repeat(10));
+    // Marks with nothing before them stay together, CJK and Latin alike.
+    expect(chunkText(`${"a".repeat(97)}. 。.`.repeat(30), "T").map((c) => c.content.length)).toEqual([1010, 1010, 1010]);
+    // A long link text is kept whole only in a link: an address without spaces, with one level of parentheses.
+    const words = "parola ".repeat(300).trim();
+    const whole = (link: string) => chunkText(`Vedi ${link} e altro testo.`, "T").some((c) => c.content === link);
+    for (const address of ["b", "b(c)d", "(b)", "b()"]) expect(whole(`[${words}](${address})`), address).toBe(true);
+    for (const address of ["", "b c", "b(c d)e", "b(c(d)e)", "b(c(d)e", "b(c", "b\nc"]) expect(whole(`[${words}](${address})`), address).toBe(false);
+    expect(whole(`[${words}\n](b)`)).toBe(false);
+    // A sentence mark inside a link ends no sentence.
+    const marked = `Si legge [qui. Altro](https://comune.example.it/a) e poi ${"a ".repeat(30)}fine. `.repeat(30);
+    expect(chunkText(marked, "T").map((c) => c.content.length)).toEqual([983, 983, 983, 737]);
+    // A link's text holds no «[»: in «[x[text](b)» the link starts at the second.
+    expect(chunkText(`Vedi [x[${words}](b) e altro testo.`, "T").map((c) => c.content)).toEqual(["Vedi [x", `[${words}](b)`, "e altro testo."]);
+    // The characters U+E000 and U+E001 (an icon font's) are a word each.
+    for (const icon of ["\uE000", "\uE001"]) expect(chunkText(`${"a".repeat(1000)}${icon}${"a".repeat(1000)} fine`, "T").map((c) => c.content.length)).toEqual([1001, 1005]);
+  });
+
+  it("measures a sentence with its links put back, and fills each passage up to its length exactly", () => {
+    // Three links of 716 characters in one sentence: longer than a passage once put back, so cut at the spaces.
+    const links = Array.from({ length: 3 }, (_, i) => `[link ${i}](https://comune.example.it/${"p".repeat(680)})`);
+    expect(chunkText(links.join(" "), "T").map((c) => c.content)).toEqual(links);
+    // A piece is cut when the next word or sentence would make it longer than 1,100 characters, not when it would
+    // reach 1,100.
+    expect(chunkText("ab ".repeat(1000), "T").map((c) => c.content.length)).toEqual([1100, 1100, 797]);
+    expect(chunkText(`${"a".repeat(98)}. `.repeat(30), "T").map((c) => c.content.length)).toEqual([1099, 1099, 799]);
+    // A sentence of up to 1,600 characters is kept whole.
+    expect(chunkText(`${"a ".repeat(798)}aa. Fine.`, "T").map((c) => c.content.length)).toEqual([1599, 5]);
+    // After a run without spaces, cut by length, the next piece starts at the next word.
+    expect(chunkText(`${"x".repeat(2500)} ${"ab ".repeat(1000)}`, "T").map((c) => c.content.length)).toEqual([1100, 1100, 300, 1100, 1100, 797]);
   });
 });
