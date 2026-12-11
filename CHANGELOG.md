@@ -2,7 +2,7 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
-## 1.0.46 (Unreleased)
+## 1.0.46
 
 ### Before you upgrade
 
