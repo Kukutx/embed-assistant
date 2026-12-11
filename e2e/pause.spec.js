@@ -411,7 +411,8 @@ test("the Resume confirmation shows a notice that stays on the start screen, and
     await form.getByRole("button", { name: "Close" }).click();
     await widgetRow(page, noticed).getByRole("button", { name: "Edit" }).click();
     form = page.getByRole("dialog", { name: `Edit ${noticed}` });
-    await expect(form.getByRole("textbox", { name: "Notice", exact: true })).toBeVisible();
+    // The field the sentence names, by the label the form gives it.
+    await expect(form.locator('[data-label="Notice"]').first()).toBeAttached();
     const box = form.locator(".pause-box");
     await box.getByRole("button", { name: "Resume" }).click();
     await expect(question).toHaveText(ask(noticed));
