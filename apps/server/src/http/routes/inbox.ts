@@ -14,7 +14,7 @@ import type { Context, Hono } from "hono";
 import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, DraftQuery, ErrorCode, Message, ReleaseRequest } from "@m-ai-a/protocol";
 import type { Actor } from "../../auth/permissions.js";
 import type { Sql } from "../../db/pool.js";
-import { adminGetConversation, getAssistant, handoffEnded, insertMessage, toAdminConversation, toConversation, toMessage, waitExpiry, type ConversationRow } from "../../db/store.js";
+import { adminGetConversation, getAssistant, handoffEnded, insertMessage, toAdminConversation, toConversation, toMessage, VISITOR_WAITING, waitExpiry, type ConversationRow } from "../../db/store.js";
 import { endWait } from "../../runs/handoffWaits.js";
 import { draftReply, DraftUnavailable } from "../../runs/draft.js";
 import { operatorName } from "../../runs/handoff.js";
@@ -96,7 +96,8 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
     const [row] = await tx<ConversationRow[]>`
       UPDATE conversations SET mode = 'human', assignee_id = ${userId}, assignee_key_id = ${keyId}, assigned_at = now(),
         assignee_key_at = CASE WHEN ${keyId}::text IS NULL THEN NULL ELSE now() END, assignee_name = ${name},
-        handoff_at = coalesce(handoff_at, now()), handoff_resolved_at = NULL, handoff_released_at = NULL
+        handoff_at = coalesce(handoff_at, now()), handoff_resolved_at = NULL, handoff_released_at = NULL,
+        handoff_wait_ended_at = CASE WHEN ${tx.unsafe(VISITOR_WAITING)} THEN now() ELSE handoff_wait_ended_at END
       WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} RETURNING *, ${tx.unsafe(COUNT)}`;
     // Joined before the limit: the wait ends here, so it cannot end at the limit as well.
     await endWait(tx, conv.id);
@@ -203,7 +204,8 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
       const { conv, row } = await locked(c, async (tx, conv) => {
         const [row] = await tx<ConversationRow[]>`
           UPDATE conversations SET mode = 'assistant', assignee_id = NULL, assignee_key_id = NULL, assignee_key_at = NULL, assignee_name = NULL, assigned_at = NULL,
-            handoff_resolved_at = ${body.resolve ? tx`now()` : null}, handoff_released_at = ${body.resolve ? null : tx`now()`}
+            handoff_resolved_at = ${body.resolve ? tx`now()` : null}, handoff_released_at = ${body.resolve ? null : tx`now()`},
+            handoff_wait_ended_at = CASE WHEN ${tx.unsafe(VISITOR_WAITING)} THEN now() ELSE handoff_wait_ended_at END
           WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} RETURNING *, ${tx.unsafe(COUNT)}`;
         // The visitor no longer waits (closed, or handed back): no limit runs on.
         await endWait(tx, conv.id);

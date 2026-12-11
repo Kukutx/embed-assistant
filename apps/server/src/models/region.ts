@@ -79,6 +79,20 @@ export function defaultRegion(t: RegionTarget, hostingCountry: string | null | u
   return "unknown";
 }
 
+/**
+ * The name of the known cloud service at a model's address (Anthropic, OpenAI…), for people to read: its family without
+ * the note in brackets (which endpoint of it); null for any other address.
+ */
+export function serviceName(t: RegionTarget, families: readonly EndpointFamily[] = ENDPOINT_FAMILIES): string | null {
+  const address = t.baseUrl || (t.provider === "anthropic" ? ANTHROPIC_API_URL : null);
+  if (!address) return null;
+  try {
+    return familyOf(new URL(address).hostname.toLowerCase(), families)?.f.family.split(" (")[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** A stored region (an admin's or the operator's setting), or null when it is none of the known values. */
 export const storedRegion = (value: unknown): Region | null => {
   const r = Region.safeParse(value);

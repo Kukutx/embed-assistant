@@ -14,12 +14,13 @@ import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { MIGRATIONS_DIR, migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, getAssistant, insertAdminKey, toAdminConversation, toConversation, waitExpiry, type ConversationRow } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { requestHandoff } from "../src/runs/handoff.js";
 import { expireWaits } from "../src/runs/handoffWaits.js";
 import { noteFailover, noteHelperUsage } from "../src/runs/timings.js";
 import { HANDOFF_TOOL } from "../src/runs/tools.js";
@@ -276,6 +277,8 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       // History and the console: marked as an offer, not an answer.
       const stored = (await json(req("GET", `/v1/conversations/${conv}/messages`, { token }), 200)).items as { role: string; handoffProposed?: true }[];
       expect(stored.map((m) => [m.role, m.handoffProposed ?? null])).toEqual([["user", null], ["assistant", true]]);
+      const transcript = (await admin("GET", `/conversations/${conv}/messages`, undefined, 200)).items as { role: string; handoffProposed?: true }[];
+      expect(transcript.map((m) => [m.role, m.handoffProposed ?? null])).toEqual([["user", null], ["assistant", true]]);
       const trace = (await admin("GET", `/conversations/${conv}/runs`, undefined, 200)).items[0];
       expect(trace).toMatchObject({ handoff: false, handoffProposed: true });
 
@@ -344,6 +347,8 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       const conv = await conversation(token);
       const yes = await handoff(token, conv);
       expect(yes.expiresAt).toEqual(expect.any(String));
+      // The person button's card: asked by the visitor.
+      expect((await hooks("handoff.requested")).find((h) => h.data.conversation.id === conv)!.data.trigger).toBe("visitor");
       // A reload during the wait shows it, with the same limit.
       expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: null, handoffExpiresAt: yes.expiresAt, handoffWaitingSince: yes.requestedAt });
       const expired = (e: { type: string; data: Record<string, any> }) => e.type === "conversation.updated" && e.data.conversation?.handoffEnded === "expired";
@@ -389,9 +394,10 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
     });
 
     it("ends each wait once when two servers run their rounds at the same time", async () => {
-      const token = await session("main");
       const convs: string[] = [];
       for (let i = 0; i < 24; i++) {
+        // A visitor each: one may ask for a person 10 times an hour.
+        const token = await session("main");
         const c = await conversation(token);
         await handoff(token, c);
         convs.push(c);
@@ -467,6 +473,60 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       await admin("POST", `/conversations/${conv2}/assign`, { displayName: "Giulia" }, 200);
       expect(await json(req("POST", `/v1/conversations/${conv2}/handoff/cancel`, { token }), 200)).toMatchObject({ mode: "human", handoffEnded: null });
     });
+
+    it("tells the console how long the visitor waited, as the webhooks do, once the wait ended", async () => {
+      const token = await session("main");
+      const inbox = (c: string) => admin("GET", `/conversations/${c}`, undefined, 200);
+      /** The request was made `secs` seconds earlier. */
+      const askedAgo = async (c: string, secs: number) => {
+        await sql`UPDATE conversations SET handoff_at = handoff_at - make_interval(secs => ${secs}) WHERE id = ${c}`;
+        await sql`UPDATE handoff_waits SET requested_at = requested_at - make_interval(secs => ${secs}) WHERE conversation_id = ${c}`;
+      };
+      // Never asked.
+      expect((await inbox(await conversation(token))).handoffWaitedSeconds).toBeNull();
+
+      // Ended at the limit: null while waiting, then the webhook's number.
+      const expired = await conversation(token);
+      await handoff(token, expired);
+      await askedAgo(expired, 95);
+      expect((await inbox(expired)).handoffWaitedSeconds).toBeNull();
+      await dueNow(expired);
+      await round();
+      const atLimit = (await hooks("handoff.expired")).find((h) => h.data.conversation.id === expired)!.data;
+      expect(atLimit.waitedSeconds).toBeGreaterThanOrEqual(95);
+      expect(await inbox(expired)).toMatchObject({ handoffEnded: "expired", handoffWaitedSeconds: atLimit.waitedSeconds });
+
+      // Cancelled by the visitor.
+      const cancelled = await conversation(token);
+      await handoff(token, cancelled);
+      await askedAgo(cancelled, 40);
+      await json(req("POST", `/v1/conversations/${cancelled}/handoff/cancel`, { token }), 200);
+      const byVisitor = (await hooks("handoff.cancelled")).find((h) => h.data.conversation.id === cancelled)!.data;
+      expect(byVisitor.waitedSeconds).toBeGreaterThanOrEqual(40);
+      expect(await inbox(cancelled)).toMatchObject({ handoffEnded: "cancelled", handoffWaitedSeconds: byVisitor.waitedSeconds });
+
+      // A person joined: until they joined, also after they close it.
+      const joined = await conversation(token);
+      await handoff(token, joined);
+      await askedAgo(joined, 60);
+      await admin("POST", `/conversations/${joined}/assign`, { displayName: "Giulia" }, 200);
+      const untilJoined = (await inbox(joined)).handoffWaitedSeconds as number;
+      expect(untilJoined).toBeGreaterThanOrEqual(60);
+      expect(untilJoined).toBeLessThan(70);
+      await admin("POST", `/conversations/${joined}/release`, { resolve: true }, 200);
+      expect(await inbox(joined)).toMatchObject({ handoffEnded: "resolved", handoffWaitedSeconds: untilJoined });
+
+      // Closed from the queue, nobody joined; asked again: waiting, so null.
+      const closed = await conversation(token);
+      await handoff(token, closed);
+      await askedAgo(closed, 30);
+      await admin("POST", `/conversations/${closed}/release`, { resolve: true }, 200);
+      const untilClosed = (await inbox(closed)).handoffWaitedSeconds as number;
+      expect(untilClosed).toBeGreaterThanOrEqual(30);
+      expect(untilClosed).toBeLessThan(40);
+      await handoff(token, closed);
+      expect(await inbox(closed)).toMatchObject({ handoffEnded: null, handoffWaitedSeconds: null });
+    });
   });
 });
 
@@ -487,15 +547,32 @@ describe.skipIf(!DB)("upgrading with requests already waiting (postgres)", () =>
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  it("gives them no limit, so none ends at the upgrade", async () => {
+  it("gives them no limit, so none ends at the upgrade, also when the visitor asks again", async () => {
     await sql`INSERT INTO tenants (id, name) VALUES ('ten_1', 'T')`;
-    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, handoff_at)
-              VALUES ('cnv_old', 'ten_1', 'ast_1', 'wgt_1', 'anon:x', 'anonymous', now() - interval '3 hours')`;
+    await sql`INSERT INTO assistants (id, tenant_id, name, greeting, handoff)
+              VALUES ('ast_1', 'ten_1', 'A', 'Ciao', ${sql.json({ enabled: true, message: "Un operatore ti risponderà.", url: null, label: null })})`;
+    await sql`INSERT INTO widgets (id, tenant_id, assistant_id, name, identity_secret, features, theme)
+              VALUES ('wgt_1', 'ten_1', 'ast_1', 'W', 'x', '{}', '{}')`;
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, handoff_at, handoff_notified_at)
+              VALUES ('cnv_old', 'ten_1', 'ast_1', 'wgt_1', 'anon:x', 'anonymous', now() - interval '3 hours', now() - interval '3 hours')`;
     await migrate(sql);
     expect(await sql`SELECT 1 FROM handoff_waits`).toHaveLength(0);
-    const ended = await expireWaits({ sql, bus: { appendConversation: async () => 0 }, log: createLogger("silent") });
-    expect(ended).toBe(0);
-    const [c] = await sql<{ handoff_resolved_at: Date | null; handoff_expired_at: Date | null }[]>`SELECT handoff_resolved_at, handoff_expired_at FROM conversations WHERE id = 'cnv_old'`;
-    expect(c).toEqual({ handoff_resolved_at: null, handoff_expired_at: null });
+    const log = createLogger("silent");
+    const round = () => expireWaits({ sql, bus: { appendConversation: async () => 0 }, log });
+    expect(await round()).toBe(0);
+    // The visitor asks again after the upgrade: the open request keeps its place and has no limit still.
+    const assistant = (await getAssistant(sql, "ten_1", "ast_1"))!;
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    const again = await requestHandoff(
+      { sql, models, log },
+      { tenantId: "ten_1", conversationId: "cnv_old", assistant, reason: null, trigger: "visitor", subject: { id: "anon:x", kind: "anonymous", name: null }, locales: ["it"] },
+    );
+    expect(again.expiresAt).toBeNull();
+    expect(await sql`SELECT 1 FROM handoff_waits`).toHaveLength(0);
+    expect(await round()).toBe(0);
+    const [c] = await sql<ConversationRow[]>`SELECT *, ${waitExpiry(sql)} FROM conversations WHERE id = 'cnv_old'`;
+    expect(c).toMatchObject({ handoff_resolved_at: null, handoff_expired_at: null });
+    expect(toConversation(c!)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null, handoffWaitingSince: c!.handoff_at!.toISOString() });
+    expect(toAdminConversation(c!)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null, handoffWaitedSeconds: null, waitingSince: c!.handoff_at!.toISOString() });
   });
 });

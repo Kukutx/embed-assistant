@@ -270,6 +270,8 @@ export interface ConversationRow {
   /** 057: the latest request ended at the wait limit / was cancelled by the visitor, while equal to handoff_resolved_at. */
   handoff_expired_at?: Date | null;
   handoff_cancelled_at?: Date | null;
+  /** 057: when the visitor stopped waiting for the latest request (see waitedSeconds); null while waiting or unknown. */
+  handoff_wait_ended_at?: Date | null;
   /** When the wait ends if nobody joins (handoff_waits, read with waitExpiry); null: no limit. Absent where not read. */
   handoff_expires_at?: Date | null;
   created_at: Date;
@@ -444,6 +446,24 @@ export function waitingSince(r: Pick<ConversationRow, "mode" | "handoff_at" | "h
 /** Since when the visitor waits for a person, as the visitor sees it: null once the team closed or handed it back, or someone joined. */
 export function visitorWaitingSince(r: Pick<ConversationRow, EndedFields>): Date | null {
   return r.mode === "human" || handoffEnded(r) !== null ? null : waitingSince(r);
+}
+
+/** SQL on a conversations row, before an UPDATE changes it: the visitor waits for a person (as visitorWaitingSince). */
+export const VISITOR_WAITING =
+  "mode = 'assistant' AND handoff_at IS NOT NULL AND handoff_resolved_at IS NULL AND (handoff_released_at IS NULL OR handoff_released_at < handoff_at)";
+
+/** Whole seconds from `from` to `to`, never below 0: how long a visitor waited (the webhooks' `waitedSeconds`). */
+export const secondsBetween = (from: Date, to: Date): number => Math.max(0, Math.round((to.getTime() - from.getTime()) / 1000));
+
+/**
+ * How long the visitor waited for the latest request that ended (a person joined, it ended at the limit, was cancelled,
+ * closed or handed back): the `waitedSeconds` of the webhooks. null while waiting, without a request, and for a request
+ * whose wait ended before 1.0.47 (not recorded then).
+ */
+export function waitedSeconds(r: Pick<ConversationRow, EndedFields | "handoff_wait_ended_at">): number | null {
+  const ended = r.handoff_wait_ended_at;
+  if (!ended || !r.handoff_at || ended < r.handoff_at || visitorWaitingSince(r)) return null;
+  return secondsBetween(r.handoff_at, ended);
 }
 
 /** SQL: the wait limit of the conversation `table` names (an alias or the table), as handoff_expires_at. */
@@ -1057,6 +1077,7 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   ...(r.handoff_outside_at ? { handoffOutsideHours: true } : {}),
   handoffEnded: handoffEnded(r),
   handoffExpiresAt: visitorWaitingSince(r) ? isoOrNull(r.handoff_expires_at ?? null) : null,
+  handoffWaitedSeconds: waitedSeconds(r),
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
