@@ -1,6 +1,7 @@
 /**
  * Words of a question that carry no topic, per language: articles, prepositions, pronouns and
- * possessives, auxiliary and modal verbs, question words, greetings and fillers ("information").
+ * possessives, auxiliary and modal verbs, question words, greetings and fillers ("information", and in a
+ * follow-up "invece", "allora", "instead": "e lunedì invece?" asks about Monday).
  * Judging how well a passage fits a question (answers that only quote passages) leaves them out, so
  * "voglio iscrivere mio figlio alla mensa" counts "iscrivere", "figlio" and "mensa". All languages
  * apply to every question (its language is not known there): a word that is a topic in one of them
@@ -27,6 +28,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "ciao", "salve", "buongiorno", "buonasera", "grazie", "prego", "scusi", "scusate", "favore", "gentilmente", "cortesemente",
     "qualche", "qualcosa", "tutto", "tutti", "tutta", "tutte", "molto", "più", "già", "ancora", "solo", "non", "no", "sì", "ecco",
     "stesso", "stessa", "altro", "altra", "altri", "altre", "ogni", "info", "informazione", "informazioni",
+    "invece", "allora", "poi", "dunque", "comunque",
   ],
   en: [
     "a", "an", "the", "and", "or", "but", "if", "then", "so", "as", "at", "by", "for", "from", "in", "into", "of", "on", "to",
@@ -37,6 +39,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "is", "are", "was", "were", "be", "been", "am", "do", "does", "did", "have", "has", "had",
     "can", "could", "will", "would", "shall", "should", "might", "must", "need", "want", "like", "get", "make", "know", "tell", "find", "help",
     "please", "thanks", "thank", "hello", "hi", "hey", "any", "some", "all", "each", "every", "no", "not", "yes", "ok", "okay", "info", "information",
+    "instead",
   ],
   es: [
     "el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "de", "del", "al", "en", "con", "por", "para", "sin", "sobre", "entre", "hasta", "desde",
@@ -48,6 +51,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "mi", "mis", "tu", "tus", "su", "sus", "nuestro", "nuestra", "nuestros", "nuestras", "me", "te", "se", "nos", "os", "le", "les",
     "yo", "tú", "usted", "ustedes", "él", "ella", "ellos", "ellas", "este", "esta", "estos", "estas", "ese", "esa", "esos", "esas",
     "aquí", "allí", "ahí", "muy", "también", "sólo", "ya", "no", "sí", "hola", "gracias", "buenos", "buenas", "favor", "algo", "información",
+    "entonces", "pues",
   ],
   fr: [
     "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "en", "dans", "par", "pour", "sur", "sous", "avec", "sans", "chez", "entre",
@@ -58,7 +62,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles", "me", "te", "se", "moi", "toi", "lui", "leur", "leurs",
     "mon", "ma", "ton", "ta", "tes", "sa", "ses", "notre", "nos", "votre", "vos", "ce", "cet", "cette", "ces", "ceci", "cela", "ça",
     "ici", "là", "très", "aussi", "seulement", "déjà", "encore", "ne", "pas", "plus", "non", "oui", "bonjour", "bonsoir", "merci", "svp", "plaît",
-    "information", "informations",
+    "information", "informations", "alors", "plutôt",
   ],
   de: [
     "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines", "und", "oder", "aber", "wenn", "dann", "als",
@@ -70,7 +74,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "mein", "meine", "meinen", "meinem", "meiner", "dein", "deine", "seine", "ihre", "unser", "unsere", "euer", "eure",
     "zu", "zum", "zur", "im", "am", "an", "auf", "aus", "bei", "mit", "nach", "von", "vor", "für", "über", "unter", "durch", "ohne", "um", "bis", "seit",
     "nicht", "kein", "keine", "keinen", "ja", "nein", "auch", "nur", "noch", "schon", "sehr", "hier", "dort", "da", "jetzt",
-    "bitte", "danke", "hallo", "guten", "info", "infos", "information", "informationen",
+    "bitte", "danke", "hallo", "guten", "info", "infos", "information", "informationen", "stattdessen",
   ],
   pt: [
     "o", "os", "as", "um", "uma", "uns", "umas", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "num", "numa", "ao", "aos", "à", "às",
@@ -82,7 +86,7 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "meu", "minha", "meus", "minhas", "teu", "tua", "seu", "sua", "seus", "suas", "nosso", "nossa", "me", "te", "se", "lhe", "lhes",
     "eu", "tu", "você", "vocês", "ele", "ela", "eles", "elas", "este", "esta", "estes", "estas", "esse", "essa", "esses", "essas", "isto", "isso",
     "aqui", "ali", "lá", "muito", "também", "só", "já", "não", "sim", "olá", "obrigado", "obrigada", "bom", "boa", "algum", "alguma",
-    "informação", "informações",
+    "informação", "informações", "então",
   ],
 };
 
