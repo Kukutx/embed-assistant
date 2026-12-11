@@ -163,6 +163,11 @@ export const PublicLanguage = z.object({
    * written summary. Absent on older servers.
    */
   quotesNotice: z.string().optional(),
+  /**
+   * Whether someone from the team can be reached, in this language (1.0.47), for the start screen and the handoff
+   * button: when closed, when they are back; when closing soon, until when. Only with operator hours and handoff on.
+   */
+  availability: z.string().optional(),
 });
 export type PublicLanguage = z.infer<typeof PublicLanguage>;
 
@@ -185,6 +190,8 @@ export const PublicWidgetConfig = z.object({
     suggestionsQuotesReady: z.array(z.boolean()).max(6).optional(),
     placeholder: z.string().nullable(),
     disclaimer: z.string().nullable(),
+    /** The assistant's form of address (1.0.47), only when not `default`: the client uses its texts in that form, where it has them. */
+    address: z.enum(["formal", "informal"]).optional(),
   }),
   theme: WidgetTheme,
   /** The widget's language as saved (its language alone: `pt-BR` saved before 1.0.43 reads `pt`); null = auto. */
@@ -202,6 +209,11 @@ export const PublicWidgetConfig = z.object({
   texts: z.record(z.string(), PublicTextVersion).optional(),
   /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.43). Absent on older servers. */
   languages: z.record(z.string(), PublicLanguage).optional(),
+  /**
+   * The only languages the widget answers in, in order, the first being the main one (1.0.47); absent = the
+   * visitor's language. A client offers only these, and the server answers only in them.
+   */
+  answerLanguages: z.array(z.string()).optional(),
   /**
    * `"quotes"` while no language model answers for this widget (1.0.43): every model of the assistant's alias is
    * failing or cannot be called, none is set up, or the widget's daily token budget is used up. Answers are then
@@ -242,6 +254,12 @@ export const PublicWidgetConfig = z.object({
       /** Optional contact page shown with the handoff message. */
       url: z.string().nullable(),
       label: z.string().nullable(),
+      /**
+       * Whether someone from the team answers now (1.0.47), only when the organization set operator hours: `opensAt`
+       * when closed, `closesAt` when open (absent or null: not within 400 days). Read when the config is (up to a
+       * minute late): pressing the button always asks the server.
+       */
+      availability: z.object({ open: z.boolean(), opensAt: Timestamp.nullable().optional(), closesAt: Timestamp.nullable().optional() }).optional(),
     })
     .optional(),
   /**
@@ -607,12 +625,25 @@ const HandoffParts = {
   lead: z.object({ text: z.string(), lang: z.string() }).optional(),
 };
 
+/**
+ * A request for a person and the operator hours (1.0.47), all absent when the organization set none. `recorded`:
+ * whether the request was passed on to the team (false: outside hours, nothing recorded; the message says how to reach
+ * the team). `available`: whether someone answers now. `opensAt`: when they are back, while closed (null: not within
+ * 400 days).
+ */
+const HandoffAvailability = {
+  available: z.boolean().optional(),
+  recorded: z.boolean().optional(),
+  opensAt: Timestamp.nullable().optional(),
+};
+
 export const HandoffResult = z.object({
   /** Text to show the visitor (configured per assistant). */
   message: z.string(),
   url: z.string().nullable(),
   requestedAt: Timestamp,
   ...HandoffParts,
+  ...HandoffAvailability,
 });
 export type HandoffResult = z.infer<typeof HandoffResult>;
 
@@ -662,8 +693,8 @@ export const RunEvent = z.discriminatedUnion("type", [
       message: Message,
       /**
        * How this answer was written (1.0.43): `quotes` (only passages of the sources, also a request for a person
-       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal). A client's
-       * start screen follows it; null changes nothing. Absent on older servers.
+       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal, a request for a person
+       * handed over at once). A client's start screen follows it; null changes nothing. Absent on older servers.
        */
       answerMode: z.enum(["quotes", "model"]).nullable().optional(),
     }),
@@ -725,7 +756,7 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("handoff.requested"),
-    data: z.object({ message: z.string(), url: z.string().nullable(), ...HandoffParts }),
+    data: z.object({ message: z.string(), url: z.string().nullable(), ...HandoffParts, ...HandoffAvailability }),
   }),
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;

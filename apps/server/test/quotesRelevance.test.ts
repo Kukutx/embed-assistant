@@ -660,3 +660,50 @@ describe.skipIf(!DB)("quotes-only relevance in runs, with no quotes-only model l
     expect(r.source_count).toBe(0);
   });
 });
+
+/** A helper model that rewrites a follow-up as `rewrites` says (a rewrite's prompt ends with the latest message). */
+class Rewriter implements ChatModel {
+  readonly id = "rewriter";
+  readonly provider = "test";
+  readonly model = "rewriter";
+  constructor(private readonly rewrites: Record<string, string>) {}
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    const latest = /Latest message: (.*)$/u.exec(req.question)?.[1] ?? "";
+    yield { type: "text", text: this.rewrites[latest] ?? latest };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+
+/** A library's pages next to the registry office's. */
+const LIBRARY = [
+  { title: "Biblioteca comunale", content: "La biblioteca comunale è aperta dal martedì al sabato, dalle 9 alle 18; il lunedì è chiusa." },
+  { title: "Biblioteca: iscrizione", content: "L'iscrizione alla biblioteca comunale è gratuita: basta un documento d'identità allo sportello della biblioteca." },
+  { title: "Biblioteca: prestito", content: "La biblioteca comunale presta fino a tre libri per volta, per trenta giorni, rinnovabili una volta." },
+  { title: "Ufficio Anagrafe", content: "L'Ufficio Anagrafe apre alle 8:30 dal lunedì al venerdì; domani apre alle 8:30 e chiude alle 12:30." },
+];
+
+describe.skipIf(!DB)("quotes-only answers to a rewritten short follow-up (postgres)", () => {
+  const { h, admin, run } = runsHarness((sql) => {
+    const s = createServices(loadConfig(ENV), { sql, log: createLogger("silent") });
+    s.models.register(new Rewriter({ "e la biblioteca?": "biblioteca comunale" }), ["fast"]);
+    return s;
+  });
+
+  it("judges the passages against the rewrite, which names the new topic, not with the previous question", async () => {
+    const library = (await admin("POST", "/sources", { name: "Biblioteca", type: "manual" }, 201)).id;
+    for (const p of LIBRARY) await admin("PUT", `/sources/${library}/documents`, p, 200);
+    const a = await admin("POST", "/assistants", { name: "Riscritto", sourceIds: [library], followUps: false, queryRewrite: true, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const r = await run(a.id, ["a che ora apre l'anagrafe domani?", "e la biblioteca?"]);
+    const [row] = await h.sql<{ retrieval_query: string }[]>`SELECT retrieval_query FROM runs ORDER BY created_at DESC LIMIT 1`;
+    expect(row!.retrieval_query).toBe("biblioteca comunale | a che ora apre l'anagrafe domani? e la biblioteca?");
+    const pages = ["Biblioteca comunale", "Biblioteca: iscrizione", "Biblioteca: prestito"];
+    expect(r.citations?.map((c) => c.title)).toEqual(pages);
+    // The preview (and the evaluations) too.
+    const history = [{ role: "user", content: "a che ora apre l'anagrafe domani?" }, { role: "assistant", content: "Ecco cosa ho trovato." }];
+    const preview = await admin("POST", "/assistants/preview", { assistantId: a.id, question: "e la biblioteca?", history }, 200);
+    expect(preview.citations.map((c: { title: string }) => c.title)).toEqual(pages);
+  });
+});

@@ -103,11 +103,11 @@ describe("unexpected database errors at start-up", () => {
   it("print the message with a hint, the stack only with LOG_LEVEL=debug, and no password", () => {
     const sql = createSql(url, 1);
     pools.push(sql);
-    const odd = Object.assign(new Error("relation \"x\" is locked by secret-pw"), { name: "PostgresError", severity: "ERROR", code: "55P03" });
+    const odd = Object.assign(new Error("relation \"x\" is locked by secret-pw"), { name: "PostgresError", severity: "ERROR", code: "40P01" });
     const problem = startupProblem(odd, targetOf(sql, url));
     expect(problem).toBeInstanceOf(DatabaseStartupError);
     expect(problem.message).toMatch(/^The database could not be prepared: check DATABASE_URL .*LOG_LEVEL=debug prints the full error/);
-    expect(problem.detail).toBe('relation "x" is locked by *** [SQLSTATE 55P03]');
+    expect(problem.detail).toBe('relation "x" is locked by *** [SQLSTATE 40P01]');
     expect(startupProblem(problem, targetOf(sql, url))).toBe(problem);
 
     const quiet = captured(() => exitOnDatabaseProblem(problem));
@@ -122,12 +122,12 @@ describe("unexpected database errors at start-up", () => {
   it("come out of prepareDatabase as such a problem, not as the driver's error", async () => {
     const sql = createSql(url, 1);
     pools.push(sql);
-    const odd = Object.assign(new Error("relation \"x\" is locked by secret-pw"), { name: "PostgresError", severity: "ERROR", code: "55P03" });
+    const odd = Object.assign(new Error("relation \"x\" is locked by secret-pw"), { name: "PostgresError", severity: "ERROR", code: "40P01" });
     // A pool whose every query fails that way (it never connects).
     const failing = Object.assign(() => Promise.reject(odd), { options: sql.options }) as unknown as Sql;
     const err = await prepareDatabase(failing, url, () => {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DatabaseStartupError);
-    expect(err).toMatchObject({ message: expect.stringMatching(/^The database could not be prepared: /), detail: 'relation "x" is locked by *** [SQLSTATE 55P03]' });
+    expect(err).toMatchObject({ message: expect.stringMatching(/^The database could not be prepared: /), detail: 'relation "x" is locked by *** [SQLSTATE 40P01]' });
   });
 });
 

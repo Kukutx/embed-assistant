@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "Português",
   englishName: "Portuguese",
+  address: { default: "informal" },
   messages: {
     extractiveIntro: "Veja o que encontrei na documentação:",
     extractiveNothing:
@@ -28,6 +29,21 @@ export default {
     draftFailed: "O modelo não retornou um rascunho. Tente novamente ou verifique o modelo em Modelos de IA.",
     teamName: "Equipe de atendimento",
     quotesModeNotice: "O assistente responde com trechos das suas fontes, sem escrever um resumo.",
+    handoffUnavailable: "No momento, não há ninguém da equipe disponível.",
+    nextAvailable: "A equipe volta {when}.",
+    availableUntil: "Há alguém da equipe disponível até as {time}.",
+    handoffRecorded: "Encaminhei sua solicitação à equipe. No momento, não há ninguém disponível: alguém vai responder aqui {when}.",
+    when: {
+      at: { today: "hoje às {time}", tomorrow: "amanhã às {time}", weekday: "{weekday} às {time}", date: "{weekday}, {date}, às {time}" },
+      from: { today: "a partir das {time} de hoje", tomorrow: "a partir de amanhã às {time}", weekday: "a partir de {weekday} às {time}", date: "a partir de {weekday}, {date}, às {time}" },
+      atOne: { today: "hoje à {time}", tomorrow: "amanhã à {time}", weekday: "{weekday} à {time}", date: "{weekday}, {date}, à {time}" },
+      fromOne: { today: "a partir da {time} de hoje", tomorrow: "a partir de amanhã à {time}", weekday: "a partir de {weekday} à {time}", date: "a partir de {weekday}, {date}, à {time}" },
+      untilOne: "Há alguém da equipe disponível até a {time}.",
+      firstDay: "1º",
+    },
+    answersOnlyIn: "Respondo apenas em {languages}.",
+    languageInList: "{language}",
+    officialIn: "Texto oficial em {language}: {refs}",
   },
   newAssistant: {
     greeting: "Olá! Como posso ajudar?",

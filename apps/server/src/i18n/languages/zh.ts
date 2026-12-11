@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "中文",
   englishName: "Chinese",
+  address: { default: "informal" },
   messages: {
     extractiveIntro: "以下是我在文档中找到的内容：",
     extractiveNothing: "在我能查阅的文档中没有找到相关内容。请换一种方式提问，或联系客服团队。",
@@ -26,6 +27,17 @@ export default {
     draftFailed: "模型没有返回草稿。请重试，或在“AI 模型”中检查模型。",
     teamName: "人工客服",
     quotesModeNotice: "助手直接引用资料来源中的段落作答，不另写摘要。",
+    handoffUnavailable: "目前没有工作人员在线。",
+    nextAvailable: "工作人员将于{when}回来。",
+    availableUntil: "工作人员在线至{time}。",
+    handoffRecorded: "已将你的请求转给工作人员。目前没有人在线，工作人员将于{when}在这里回复你。",
+    when: {
+      at: { today: "今天{time}", tomorrow: "明天{time}", weekday: "{weekday}{time}", date: "{date}（{weekday}）{time}" },
+      from: { today: "今天{time}起", tomorrow: "明天{time}起", weekday: "{weekday}{time}起", date: "{date}（{weekday}）{time}起" },
+    },
+    answersOnlyIn: "我只用{languages}回答。",
+    languageInList: "{language}",
+    officialIn: "{refs}的官方原文为{language}。",
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",

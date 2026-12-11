@@ -3,6 +3,7 @@
  * so a bug in a route cannot read across tenants by forgetting a WHERE clause.
  */
 import type {
+  AnswerLanguages,
   AnswerStyleUpdate,
   ApiSourceSettings,
   Attachment,
@@ -17,6 +18,7 @@ import type {
   KnowledgeDocument,
   KnowledgeSource,
   Message,
+  OperatorHours as OperatorHoursValue,
   PauseMode,
   SuggestionFeedSettings,
   SuggestionSources,
@@ -28,11 +30,14 @@ import {
   AnswerStyle,
   AssistantTextVersion as AssistantTextVersionSchema,
   baseLanguage,
+  DEFAULT_ANSWER_LANGUAGES,
   DEFAULT_GUARDRAILS,
   DEFAULT_STYLE,
   GuardrailConfig,
   LanguageCode,
+  MAX_ANSWER_LANGUAGES,
   MAX_TEXT_LANGUAGES,
+  OperatorHours,
   SuggestionSources as SuggestionSourcesSchema,
   WidgetTextVersion as WidgetTextVersionSchema,
 } from "@m-ai-a/protocol";
@@ -149,18 +154,29 @@ export const widgetLocaleOf = (r: Pick<WidgetRow, "default_locale">): string | n
 const withoutEmpty = <V extends object>(texts: Record<string, V>): Record<string, V> =>
   Object.fromEntries(Object.entries(texts).filter(([, v]) => Object.values(v).some((x) => x !== undefined)));
 
-/** Answer style with defaults filled in (older rows store `{}`; an invalid time zone becomes null). */
-export function styleOf(r: Pick<AssistantRow, "style">): AnswerStyle {
-  const parsed = AnswerStyle.safeParse(r.style ?? {});
-  if (parsed.success) return parsed.data;
-  // A time zone no longer accepted (a UTC offset saved before 1.0.42): the rest of the style still applies.
-  const rest = AnswerStyle.safeParse({ ...r.style, timeZone: null });
-  return rest.success ? rest.data : { ...DEFAULT_STYLE };
+/** A style without the form of address when it is the default: one way to write each style (responses, versions). */
+function withAddress<T extends { address?: AnswerStyle["address"] }>(style: T, address: AnswerStyle["address"]): T {
+  const { address: _left, ...rest } = style;
+  return (address && address !== "default" ? { ...rest, address } : rest) as T;
 }
 
-/** A style sent on update over the saved one: without quotesMinRelevance (older clients) the saved floor stays. */
+/**
+ * Answer style with defaults filled in (older rows store `{}`). A time zone no longer accepted (a UTC offset saved
+ * before 1.0.42) becomes null, and a form of address this version does not know `default`: the rest still applies.
+ */
+export function styleOf(r: Pick<AssistantRow, "style">): AnswerStyle {
+  const saved = r.style ?? {};
+  for (const style of [saved, { ...saved, timeZone: null }, { ...saved, address: undefined }, { ...saved, timeZone: null, address: undefined }]) {
+    const parsed = AnswerStyle.safeParse(style);
+    if (parsed.success) return withAddress(parsed.data, parsed.data.address);
+  }
+  return { ...DEFAULT_STYLE };
+}
+
+/** A style sent on update over the saved one: without quotesMinRelevance or address (older clients) the saved ones stay. */
 export function updatedStyle(next: AnswerStyleUpdate, saved: AnswerStyle): AnswerStyle {
-  return { ...next, quotesMinRelevance: next.quotesMinRelevance === undefined ? saved.quotesMinRelevance : next.quotesMinRelevance };
+  const style = { ...next, quotesMinRelevance: next.quotesMinRelevance === undefined ? saved.quotesMinRelevance : next.quotesMinRelevance };
+  return withAddress(style, next.address ?? saved.address);
 }
 
 export function guardrailsOf(r: Pick<AssistantRow, "guardrails">): GuardrailConfig {
@@ -184,6 +200,9 @@ export interface WidgetRow {
   sign_in_message: string | null;
   /** Visitor texts per language (1.0.43); read through widgetTextsOf(). */
   texts?: Record<string, WidgetTextVersion> | null;
+  /** 056: the only languages it answers in, in order (null = the visitor's); read through answerLanguagesOf(). Absent on rows built by older code. */
+  answer_languages?: string[] | null;
+  source_language_note?: boolean | null;
   /** 046: paused since (null = it runs), by whom, and what visitors see; read through pauseOf(). Absent on rows built by older code. */
   paused_at?: Date | null;
   paused_by?: string | null;
@@ -191,6 +210,28 @@ export interface WidgetRow {
   created_at: Date;
   updated_at: Date;
 }
+
+/**
+ * A widget's answer languages (1.0.47): no list = the visitor's. A stored list is read code by code: codes that are not
+ * language codes, or come again, are left out (logged), at most MAX_ANSWER_LANGUAGES; none left = the visitor's.
+ */
+export function answerLanguagesOf(r: Pick<WidgetRow, "id" | "answer_languages" | "source_language_note">): AnswerLanguages {
+  const sourceNote = r.source_language_note ?? false;
+  const saved = Array.isArray(r.answer_languages) ? r.answer_languages : [];
+  const list = [...new Set(saved.filter((c) => LanguageCode.safeParse(c).success))].slice(0, MAX_ANSWER_LANGUAGES);
+  if (list.length !== saved.length || (r.answer_languages != null && !Array.isArray(r.answer_languages))) unreadable({ table: "widgets", id: r.id, column: "answer_languages" });
+  return list.length ? { mode: "list", list, sourceNote } : { mode: "visitor", list: [], sourceNote };
+}
+
+/** A widget's answer languages (see answerLanguagesOf), read by its id; null when there is no such widget. */
+export async function widgetAnswerLanguages(sql: Tx, widgetId: string): Promise<AnswerLanguages | null> {
+  const [w] = await sql<Pick<WidgetRow, "id" | "answer_languages" | "source_language_note">[]>`
+    SELECT id, answer_languages, source_language_note FROM widgets WHERE id = ${widgetId}`;
+  return w ? answerLanguagesOf(w) : null;
+}
+
+/** What the columns of a widget's answer languages hold: the list only in list mode. */
+const answerLanguageColumns = (a: AnswerLanguages) => ({ list: a.mode === "list" && a.list.length ? a.list : null, note: a.sourceNote });
 
 /** A widget's pause, or null while it runs. A mode this version does not know reads as `notice` (the chat stays, says it is paused). */
 export function pauseOf(r: Pick<WidgetRow, "paused_at" | "paused_by" | "pause_mode">): { at: Date; by: string | null; mode: PauseMode } | null {
@@ -221,6 +262,10 @@ export interface ConversationRow {
   /** The visitor's acknowledgement of the privacy notice (1.0.43): when, and which version. */
   privacy_ack_at?: Date | null;
   privacy_ack_version?: string | null;
+  /** 056: the open request for a person was recorded outside the operator hours (null: within them, or none). */
+  handoff_outside_at?: Date | null;
+  /** 056: when the visitor was told the widget answers only in its languages. */
+  language_note_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -343,6 +388,7 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   signInUrl: r.sign_in_url,
   signInMessage: r.sign_in_message,
   texts: widgetTextsOf(r),
+  answerLanguages: answerLanguagesOf(r),
   identitySecretUnreadable: isUnreadable(key, r.identity_secret),
   paused: pausedOf(r),
   createdAt: iso(r.created_at),
@@ -415,6 +461,29 @@ export const toSource = (r: SourceRow, key: Buffer, whole = true): KnowledgeSour
 // ---------------------------------------------------------------------------
 // Tenants and admin keys
 // ---------------------------------------------------------------------------
+
+/**
+ * A tenant's operator hours (1.0.47): null = always open. A stored value that does not parse reads as null (always
+ * open, as before 1.0.47), logged.
+ */
+export function operatorHoursOf(r: { id: string; operator_hours?: unknown }): OperatorHoursValue | null {
+  if (r.operator_hours == null) return null;
+  const parsed = OperatorHours.safeParse(r.operator_hours);
+  if (!parsed.success) unreadable({ table: "tenants", id: r.id, column: "operator_hours" });
+  return parsed.success ? parsed.data : null;
+}
+
+/** A tenant's operator hours (see operatorHoursOf); null for none, or no such tenant. */
+export async function tenantOperatorHours(sql: Tx, tenantId: string): Promise<OperatorHoursValue | null> {
+  const [t] = await sql<{ id: string; operator_hours: unknown }[]>`SELECT id, operator_hours FROM tenants WHERE id = ${tenantId}`;
+  return t ? operatorHoursOf(t) : null;
+}
+
+/** Saves a tenant's operator hours, as parsed by OperatorHours (null = always open). False when there is no such tenant. */
+export async function saveOperatorHours(sql: Tx, tenantId: string, hours: OperatorHoursValue | null): Promise<boolean> {
+  const rows = await sql`UPDATE tenants SET operator_hours = ${hours === null ? null : sql.json(hours as never)} WHERE id = ${tenantId} RETURNING id`;
+  return rows.length > 0;
+}
 
 export async function createTenant(sql: Tx, name: string): Promise<string> {
   const id = newId("ten");
@@ -689,28 +758,37 @@ export async function createWidget(
   encryptedSecret: string,
 ): Promise<WidgetRow> {
   const id = newId("wgt");
+  const answer = answerLanguageColumns(input.answerLanguages ?? DEFAULT_ANSWER_LANGUAGES);
   const rows = await sql<WidgetRow[]>`
     INSERT INTO widgets (id, tenant_id, assistant_id, name, allowed_origins, theme, default_locale,
-                         features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message, texts)
+                         features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message, texts,
+                         answer_languages, source_language_note)
     VALUES (${id}, ${tenantId}, ${input.assistantId}, ${input.name}, ${input.allowedOrigins},
             ${sql.json(input.theme)}, ${input.defaultLocale}, ${sql.json(input.features)},
             ${input.dailyTokenBudget}, ${encryptedSecret}, ${input.access}, ${input.signInUrl}, ${input.signInMessage},
-            ${sql.json(withoutEmpty(input.texts ?? {}) as never)})
+            ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${answer.list}, ${answer.note})
     RETURNING *`;
   return rows[0]!;
 }
 
+/**
+ * `check` sees the saved row under the lock, before anything is written: it throws to refuse the patch (checks that
+ * need the saved values, such as answer languages against the widget's language).
+ */
 export async function updateWidget(
   sql: Tx,
   tenantId: string,
   id: string,
   patch: Partial<WidgetInput>,
+  check?: (saved: WidgetRow) => void,
 ): Promise<WidgetRow | null> {
   // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one. NO KEY
   // UPDATE (the id never changes): new conversations of the widget, which lock it FOR KEY SHARE, need not wait.
-  if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateWidget(tx, tenantId, id, patch));
+  if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateWidget(tx, tenantId, id, patch, check));
   const [c] = await sql<WidgetRow[]>`SELECT * FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
   if (!c) return null;
+  check?.(c);
+  const answer = patch.answerLanguages ? answerLanguageColumns(patch.answerLanguages) : { list: c.answer_languages ?? null, note: c.source_language_note ?? false };
   const rows = await sql<WidgetRow[]>`
     UPDATE widgets SET
       assistant_id = ${patch.assistantId ?? c.assistant_id},
@@ -724,6 +802,8 @@ export async function updateWidget(
       sign_in_url = ${patch.signInUrl !== undefined ? patch.signInUrl : c.sign_in_url},
       sign_in_message = ${patch.signInMessage !== undefined ? patch.signInMessage : c.sign_in_message},
       texts = ${sql.json((patch.texts ? withoutEmpty(patch.texts) : (c.texts ?? {})) as never)},
+      answer_languages = ${answer.list},
+      source_language_note = ${answer.note},
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
@@ -922,6 +1002,7 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   handoffResolvedAt: isoOrNull(r.handoff_resolved_at ?? null),
   handoffReleasedAt: isoOrNull(r.handoff_released_at ?? null),
   waitingSince: isoOrNull(waitingSince(r)),
+  ...(r.handoff_outside_at ? { handoffOutsideHours: true } : {}),
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),

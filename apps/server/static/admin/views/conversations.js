@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtNumber, getKey, h, headRow, maskedText, modal, notice, safely, showError } from "../lib/ui.js";
-import { correctButton, csvFile } from "./answers.js";
+import { correctButton, csvFile, handedOver } from "./answers.js";
 import { saveFile } from "./evals.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
@@ -142,9 +142,9 @@ async function transcript(c) {
             m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
             state ? [" ", h("span", { class: "badge warn", text: answerState(state, t) })] : null,
             traceButton(t),
-            correctButton(page.items, i, c.assistantId),
+            correctButton(page.items, i, c.assistantId, t),
           ),
-          h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
+          messageBody(m, t),
           attachmentThumbs(c.id, m),
           m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
         );
@@ -153,6 +153,15 @@ async function transcript(c) {
   } catch (err) {
     body.replaceChildren(notice(errorText(err), true));
   }
+}
+
+/**
+ * A message's text. An answer without text whose run handed the conversation to a person (the visitor saw only the
+ * handoff message) says so, instead of an empty bubble.
+ */
+export function messageBody(m, trace) {
+  if (handedOver(m, trace)) return h("div", { class: "body muted", text: tx("Handed off to a person.") });
+  return h("div", { class: "body", dir: "auto", text: maskedText(m.content) });
 }
 
 /** Images and files a visitor attached, fetched with the admin key (an <img src> or a plain link cannot send it). */
