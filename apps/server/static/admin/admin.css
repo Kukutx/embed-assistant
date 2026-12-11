@@ -457,6 +457,13 @@ details.fold.box{border:1px solid var(--border);border-radius:10px;padding:12px}
 dialog.narrow{width:min(460px,calc(100vw - 32px))}
 .row.end{justify-content:flex-end}
 .confirm p{margin:4px 0 18px;line-height:1.5}
+/* Under the Resume question: what stays on the start screen (a lead, the notice in a box, other languages' notices),
+   then where to remove it; the usual gap above the buttons. */
+.notice-stays{margin-bottom:18px}
+.notice-stays>strong{display:block;margin-bottom:4px}
+.notice-stays>p{margin:6px 0 0}
+/* A web address or another run without spaces wraps inside the box, even on a phone. */
+.notice-stays>.tool-text{overflow-wrap:anywhere}
 .notice.pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .btn.danger-solid{background:var(--danger);border-color:var(--danger);color:var(--danger-fg)}
 .btn.danger-solid:hover{background:color-mix(in srgb,var(--danger) 85%,#000)}

@@ -2245,5 +2245,17 @@
 "Source read only in part: {0}. Knowledge says why and what to do.": "Fonte letta solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
 "Sources read only in part: {0}. Knowledge says why and what to do.": "Fonti lette solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
 "Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "Elenchi molto più corti attendono di essere accettati: {0}. Accetta ciascuno in Base di conoscenza solo se la sua fonte ora elenca davvero meno.",
-"Your access has been deactivated: ask an owner or administrator.": "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore."
+"Your access has been deactivated: ask an owner or administrator.": "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore.",
+"This notice stays after resuming too, on the start screen:": "Questo avviso resta anche dopo la ripresa, nella schermata iniziale:",
+"The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.": "L'avviso per chi usa la chat in {0} resta anche dopo la ripresa, nella schermata iniziale.",
+"If it is no longer needed, remove it with Edit.": "Se non serve più, toglilo con «Modifica».",
+"If it is no longer needed, remove it from the Notice field of this form.": "Se non serve più, toglilo dal campo «Avviso» di questo modulo.",
+"If it is no longer needed, remove it from the Notice field in that language's tab of this form.": "Se non serve più, toglilo dal campo «Avviso» nella scheda di quella lingua, in questo modulo.",
+"The notices for visitors who use the chat in {0} stay after resuming too, on the start screen.": "Gli avvisi per chi usa la chat in {0} restano anche dopo la ripresa, nella schermata iniziale.",
+"The notice for visitors who use the chat in {0} stays too.": "Resta anche l'avviso per chi usa la chat in {0}.",
+"The notices for visitors who use the chat in {0} stay too.": "Restano anche gli avvisi per chi usa la chat in {0}.",
+"If they are no longer needed, remove them with Edit.": "Se non servono più, toglili con «Modifica».",
+"If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form.": "Se non servono più, toglili dal campo «Avviso» nella scheda di ciascuna di quelle lingue, in questo modulo.",
+"If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab.": "Se non servono più, toglili dal campo «Avviso» di questo modulo e da quello nella scheda di quella lingua.",
+"If they are no longer needed, remove them from the Notice field of this form and from the one in each of those languages' tabs.": "Se non servono più, toglili dal campo «Avviso» di questo modulo e da quello nella scheda di ciascuna di quelle lingue."
 }

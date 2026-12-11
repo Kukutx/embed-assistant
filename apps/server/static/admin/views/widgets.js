@@ -2,7 +2,7 @@ import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, fmtDate, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, notice, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
-import { onlyIn, pausedExtras, pauseText, readinessBox, showReadinessIfOpen, sentences } from "../lib/readiness.js";
+import { noticeAfterResume, onlyIn, pausedExtras, pauseText, readinessBox, showReadinessIfOpen, sentences } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
@@ -122,9 +122,10 @@ async function backToToggle(id) {
 /**
  * Pause or Resume (config:write), each asked first; acts at once, apart from the widget's form (the API keeps the pause
  * out of PATCH). `done(widget)`: the widget as it is after the change. `addTexts()`: opens where its notice is written,
- * after "Pause and add a notice" in the pause dialog of a widget whose main texts have none (it pauses first).
+ * after "Pause and add a notice" in the pause dialog of a widget whose main texts have none (it pauses first). `inForm`:
+ * in the widget's form, where Resume points to its fields rather than to Edit.
  */
-function pauseButton(w, done, addTexts = null) {
+function pauseButton(w, done, addTexts = null, inForm = false) {
   if (w.paused) {
     return h("button", {
       class: "btn",
@@ -134,7 +135,8 @@ function pauseButton(w, done, addTexts = null) {
       text: tx("Resume"),
       onclick: safely(async () => {
         const ask = tx("Resume \"{0}\"? Visitors can ask the assistant again at once; pages show the chat again within a minute.", w.name);
-        if (!(await confirmAction(ask, tx("Resume"), { danger: false }))) return;
+        // A notice stays once resumed (see noticeAfterResume): shown under the question, so a "closed" notice is not forgotten.
+        if (!(await confirmAction(ask, tx("Resume"), { danger: false, details: noticeAfterResume(w, inForm) }))) return;
         done(await api("POST", `/widgets/${w.id}/resume`));
       }),
     });
@@ -323,10 +325,10 @@ function pauseBox(w, changed, addTexts = null) {
                   }),
                 })
               : null,
-            canWrite ? pauseButton(now, after, addTexts) : null,
+            canWrite ? pauseButton(now, after, addTexts, true) : null,
           )
         : canWrite
-          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after, addTexts))
+          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to refuse new questions at once, for example during an incident.") }), pauseButton(now, after, addTexts, true))
           : "",
     );
     if (had) (box.querySelector(`[data-focus-key="${had}"]`) ?? box.querySelector('[data-focus-key="pause"]'))?.focus();
