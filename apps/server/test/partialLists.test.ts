@@ -657,6 +657,10 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(begun.syncNotes[0]!.params).not.toHaveProperty("linked");
     expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
     expect(await text("a1")).toContain("grown too large to read whole");
+    // With another whose links are followed, both count, and nothing is removed.
+    site.bigWebsite = ["a0", "a1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 2, linked: 1 } }] });
+    expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
     site.bigFollowNone = [];
     site.bigWebsite = [];
     expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });

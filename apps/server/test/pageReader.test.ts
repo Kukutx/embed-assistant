@@ -483,8 +483,11 @@ describe("page reader", () => {
     const heads = `<h2 id="h0">A <span><h2 id="h1">B <span><h2 id="h2">C <span>`;
     const label = (body: string) => readMain(body).split("\n\n").at(-1);
     expect(label(`<p><a href="#h0">Uno</a></p><p><a href="#h1">Due</a></p><p><a href="#h2">Tre</a></p>${heads} due tre uno&eacute${"x".repeat(3000)} ${lorem(600)}`)).toBe("Tre");
-    // A capital sigma before "." and a capital letter is no final sigma in a text read in parts either ("ⓧ" is cased).
-    expect(label(`<p><a href="#h1">Uno</a></p><p><a href="#h2">Due</a></p><p><a href="#h0">Οδός</a></p>${heads} uno due ${"x".repeat(5000)}ⓧΟΔΟΣ.ΑΒΓ ${lorem(600)}`)).toBe("Οδός");
+    // A capital sigma before "." (written or as a reference) and a capital letter is no final sigma in a text read in
+    // parts either ("ⓧ" is cased).
+    for (const dot of [".", "&#46;"]) {
+      expect(label(`<p><a href="#h1">Uno</a></p><p><a href="#h2">Due</a></p><p><a href="#h0">Οδός</a></p>${heads} uno due ${"x".repeat(5000)}ⓧΟΔΟΣ${dot}ΑΒΓ ${lorem(600)}`)).toBe("Οδός");
+    }
     // Parts end before a "#" or ";" that no reference holds, and before an "&" that stands for no letter, even as far as
     // a heading that ends inside the reference reads it.
     const named = (word: string, rest: string) =>
@@ -649,9 +652,9 @@ describe("reading time", () => {
     // Words joined by a reference to a space: every heading holds the links' word, and the links go.
     expect(ms(() => (text = extractPage(html(200, "Registro&nbsp;".repeat(75000)), `${site}/p`).text))).toBeLessThan(2000);
     expect(text.startsWith("## RegistroRegistro")).toBe(true);
-    // Words parted only by "&", "#" or ";", or one word of character references.
+    // Words parted only by "&", "#" or ";", or one long word of letters (read shortened) or of character references.
     const spaced = (fill: string) => page(`${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${fill.repeat(2 ** 20 / fill.length)}`);
-    for (const fill of ["12;", "x&", "x#", "&#1234567890", "caff&egrave;"]) {
+    for (const fill of ["12;", "x&", "x#", "&#1234567890", "abcdefgh", "caff&egrave;"]) {
       expect(ms(() => (text = extractPage(spaced(fill), `${site}/p`).text))).toBeLessThan(2000);
       if (fill !== "caff&egrave;") expect(text.startsWith("## Registro")).toBe(true);
     }
