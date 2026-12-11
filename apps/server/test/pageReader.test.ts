@@ -637,9 +637,10 @@ describe("reading time", () => {
     const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
     expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
     expect(text.endsWith("w)\n\n## T")).toBe(true);
-    // Many pieces of text under the chain: each element writes them once.
-    const pieces = page(`${"<div>".repeat(1000)}${"x<b>y</b> ".repeat(100_000)}<h2>T</h2>${"</div>".repeat(1000)}`);
-    expect(ms(() => (text = extractPage(pieces, `${site}/p`).text))).toBeLessThan(3500);
+    // Many pieces of text under a deeper chain (within the depth the reader's walk can go): each element writes
+    // them once.
+    const pieces = page(`${"<div>".repeat(2000)}${"x<b>y</b> ".repeat(100_000)}<h2>T</h2>${"</div>".repeat(2000)}`);
+    expect(ms(() => (text = extractPage(pieces, `${site}/p`).text))).toBeLessThan(3000);
     expect(text.endsWith("xy\n\n## T")).toBe(true);
   });
 

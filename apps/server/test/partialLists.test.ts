@@ -181,7 +181,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         rs
           .writeHead(200, { "content-type": "text/html" })
           .end(`<!doctype html><html><head><title>${title}</title>${canonical ? `<link rel="canonical" href="${canonical}">` : ""}</head><body><main><h1>${title}</h1>${body}</main></body></html>`);
-      const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}/p/${n}</loc></url>`).join("")}</urlset>`;
+      // A name that starts with "/" is listed as that path (such as /r/<name>, a redirect to /p/<name>).
+      const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/p/${n}`}</loc></url>`).join("")}</urlset>`;
       const websiteUrlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/w/${n}`}</loc></url>`).join("")}</urlset>`;
       if (u.pathname === "/sm.xml") return xml(urlset(site.sitemap));
       if (u.pathname === "/robots.txt") {
@@ -199,6 +200,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       const file = /^\/f\/([\w-]+)\.xml$/.exec(u.pathname);
       if (file) return file[1] === site.failFile ? void rs.writeHead(500).end("down") : xml(urlset([file[1]!]));
       if (u.pathname === "/llms.txt") return void rs.writeHead(200, { "content-type": "text/plain" }).end(`# Site\n\n${site.llms.map((n) => `- [Page ${n}](/p/${n})`).join("\n")}\n`);
+      const moved = /^\/r\/([\w-]+)$/.exec(u.pathname);
+      if (moved) return void rs.writeHead(301, { location: `/p/${moved[1]}` }).end();
       const page = /^\/p\/([\w-]+)$/.exec(u.pathname);
       if (page && site.failPages.includes(page[1]!)) return void rs.writeHead(500).end("down");
       if (page && site.gonePages.includes(page[1]!)) return void rs.writeHead(404).end("not found");
@@ -637,7 +640,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       const big = await sync(id);
       // The note names the page read in part, as the site's own address.
       expect(big).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1, url: `${base}/w/a1` } }] });
-      expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts) and the pages linked only from there, so nothing was removed");
+      expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts) and the pages linked only from there, so nothing was removed");
       expect(await docs(id)).toEqual(all);
     }
     expect(await text("a1")).toContain("grown too large to read whole");
@@ -652,7 +655,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const begun = await sync(id);
     expect(begun).toMatchObject({
       status: "succeeded",
-      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts)",
+      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts)",
       syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/w/a1` } }],
     });
     expect(begun.syncNotes[0]!.params).not.toHaveProperty("linked");
@@ -680,13 +683,14 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     site.sitemap = range(1, 4);
     const list = await create("Sitemap with a large page", "sitemap", `${base}/sm.xml`, { maxPages: 50 });
     expect(await docs(list)).toEqual(range(1, 4));
-    site.sitemap = range(1, 3);
-    // Page 3 asks not to be indexed: it stores nothing, so nothing of it is missing.
+    // Page 2 is listed through a redirect: the note names the address it ends at. Page 3 asks not to be indexed: it
+    // stores nothing, so nothing of it is missing.
+    site.sitemap = ["1", "/r/2", "3"];
     site.bigPages = ["2", "3"];
     site.bigNoindex = ["3"];
     expect(await sync(list)).toMatchObject({
       status: "succeeded",
-      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts)",
+      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts)",
       syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/p/2` } }],
     });
     expect(await docs(list)).toEqual(["1", "2"]);

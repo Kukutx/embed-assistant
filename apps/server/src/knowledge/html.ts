@@ -25,8 +25,11 @@ export const NO_BASE_URL = "https://invalid.local/";
  */
 export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000, texts: 200_000 };
 
+/** A whole number with thousands separators (8,388,608), the same on every runtime. */
+const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+
 /** HTML_LIMITS, as messages about a page too large to read whole give them. */
-export const HTML_LIMITS_TEXT = `more than ${HTML_LIMITS.chars} characters of HTML (scripts, styles, comments and noscript aside), ${HTML_LIMITS.elements} elements or ${HTML_LIMITS.texts} texts`;
+export const HTML_LIMITS_TEXT = `more than ${thousands(HTML_LIMITS.chars)} characters of HTML (scripts, styles, comments and noscript aside), ${thousands(HTML_LIMITS.elements)} elements or ${thousands(HTML_LIMITS.texts)} texts`;
 
 /** Tag names match in any case on a page that writes some in capitals (see extractPage). */
 const anyCase = (html: string) => /<\/?[A-Z]/.test(html);
