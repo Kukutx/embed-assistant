@@ -618,6 +618,51 @@ function decodeXml(s: string): string {
 export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] } {
   const isIndex = /<sitemapindex[\s>]/i.test(xml);
   // A CDATA section is read the same way: generators escape "&" in it too, as 1.0.45 read them.
-  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*?))\s*<\/loc>/gi)].map((m) => decodeXml(m[1] ?? m[2]!).trim());
+  const locs = sitemapLocs(xml).map((raw) => decodeXml(raw).trim());
   return isIndex ? { urls: [], sitemaps: locs } : { urls: locs, sitemaps: [] };
+}
+
+/**
+ * What each `<loc>` holds, tags in any case: text up to the `</loc>` with no tag in between, or a CDATA section
+ * that ends where only spaces are left before `</loc>`. A scan, linear in the file: a pattern that backtracks
+ * would take minutes on a malformed file.
+ */
+function sitemapLocs(xml: string): string[] {
+  const open = /<loc>/gi;
+  const space = /\s*/y;
+  const cdata = /<!\[CDATA\[/iy;
+  const close = /\s*<\/loc>/iy;
+  const closesAt = (i: number) => {
+    close.lastIndex = i;
+    return close.test(xml) ? close.lastIndex : -1;
+  };
+  const locs: string[] = [];
+  // From here on no CDATA section has an end before </loc>: found once, not searched again.
+  let noCdataEnd = Infinity;
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const start = open.lastIndex;
+    space.lastIndex = start;
+    space.test(xml);
+    cdata.lastIndex = space.lastIndex;
+    if (cdata.test(xml)) {
+      const from = cdata.lastIndex;
+      if (from >= noCdataEnd) continue;
+      let e = xml.indexOf("]]>", from);
+      let after = -1;
+      while (e !== -1 && (after = closesAt(e + 3)) === -1) e = xml.indexOf("]]>", e + 1);
+      if (e === -1) {
+        noCdataEnd = from;
+        continue;
+      }
+      locs.push(xml.slice(from, e));
+      open.lastIndex = after;
+      continue;
+    }
+    const tag = xml.indexOf("<", start);
+    const after = tag === -1 ? -1 : closesAt(tag);
+    if (after === -1) continue;
+    locs.push(xml.slice(start, tag));
+    open.lastIndex = after;
+  }
+  return locs;
 }

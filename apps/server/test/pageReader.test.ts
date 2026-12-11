@@ -371,6 +371,19 @@ describe("page reader", () => {
     ]);
   });
 
+  it("reads <loc> in any case, CDATA with spaces around it, and character references, after an unclosed <loc>", () => {
+    const xml = `<?xml version="1.0"?><URLSET>
+      <URL><LOC> https://example.com/a?x=1&amp;y=2 </LOC></URL>
+      <url><Loc>
+        <![CDATA[ https://example.com/b?x=1&amp;y=2 ]]>
+      </lOC></url>
+      <url><loc><![cdata[https://example.com/c]]></loc></url>
+      <url><loc>broken <loc>https://example.com/d&#x2F;e</loc></url>
+    </URLSET>`;
+    expect(parseSitemap(xml)).toEqual({ urls: ["https://example.com/a?x=1&y=2", "https://example.com/b?x=1&y=2", "https://example.com/c", "https://example.com/d/e"], sitemaps: [] });
+    expect(parseSitemap(`<SITEMAPINDEX><sitemap><LOC>https://example.com/s1.xml</LOC></sitemap></SITEMAPINDEX>`)).toEqual({ urls: [], sitemaps: ["https://example.com/s1.xml"] });
+  });
+
   it("decodes every named character reference of HTML5, once", () => {
     const page = extractPage(
       `<html><head><title>Attivit&agrave; &amp;amp; Co &ndash; Comune</title><meta property="og:site_name" content="Comune"></head><body><main>
@@ -384,4 +397,25 @@ describe("page reader", () => {
     expect(extractPage(`<html><head><meta property="og:title" content="Tari &amp;amp; Tasi"></head><body><main><p>x</p></main></body></html>`, `${site}/t`).title).toBe("Tari &amp; Tasi");
   });
 
+});
+
+/**
+ * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
+ * Each test took over 10 seconds on the code before (quadratic or worse); the bound leaves room for a busy machine.
+ */
+describe("reading time", () => {
+  const ms = (read: () => void) => {
+    const t = performance.now();
+    read();
+    return performance.now() - t;
+  };
+
+  it("reads a malformed sitemap", () => {
+    // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
+    for (const xml of [`<urlset><loc>${" ".repeat(6000)}x</lo`, `<urlset>${"<loc>a".repeat(200000)}`, `<urlset>${"<loc><![CDATA[a]]".repeat(60000)}</loc></urlset>`]) {
+      let urls: string[] = [];
+      expect(ms(() => (urls = parseSitemap(xml).urls))).toBeLessThan(2000);
+      expect(urls).toEqual([]);
+    }
+  });
 });
