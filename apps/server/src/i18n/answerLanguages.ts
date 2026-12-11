@@ -107,8 +107,9 @@ export interface AnswerLanguagesProblem {
 /**
  * Why a widget's answer languages cannot be saved with its language, or null. In list mode the first language must
  * be the widget's main language (its `defaultLocale`'s language, else `fallback`, DEFAULT_LANGUAGE: as
- * widgetLanguage): its interface and main texts are in it, and questions too short to tell are answered in it. An
- * empty list and a language twice are refused by the schema.
+ * widgetLanguage): its interface and main texts are in it, and answers are in it when neither the messages nor the
+ * page or session point to a listed language (see chooseLanguage). An empty list and a language twice are refused by
+ * the schema.
  */
 export function answerLanguagesProblem(widget: { answerLanguages: AnswerLanguages; defaultLocale: string | null }, fallback: string): AnswerLanguagesProblem | null {
   const a = widget.answerLanguages;

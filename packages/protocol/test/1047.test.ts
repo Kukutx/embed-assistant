@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AdminConversation,
   AdminDefaults,
@@ -6,10 +6,10 @@ import {
   AnswerStyle,
   AnswerStyleUpdate,
   AssistantPatch,
-  canonicalTimeZone,
   clockMinutes,
   DEFAULT_ANSWER_LANGUAGES,
   DEFAULT_STYLE,
+  fixTimeZoneCase,
   HandoffResult,
   isCalendarDate,
   MAX_ANSWER_LANGUAGES,
@@ -69,15 +69,53 @@ describe("operator hours (1.0.47)", () => {
     expect(OperatorHours.safeParse({ ...week(), message: "   " }).success).toBe(false);
   });
 
-  it("takes only the seven day keys, and writes the time zone as the runtime does", () => {
+  it("takes only the seven day keys", () => {
     const typo = OperatorHours.safeParse({ timeZone: "Europe/Rome", weekly: { mon: [], monday: [{ from: "09:00", to: "12:00" }] } });
     expect(typo.success).toBe(false);
     expect(typo.error?.issues.map((i) => `${i.path.join(".")} ${i.code}`)).toEqual(["weekly unrecognized_keys", "weekly custom"]);
-    expect(OperatorHours.parse({ ...week(), timeZone: "europe/rome" }).timeZone).toBe("Europe/Rome");
-    expect(OperatorHours.parse({ ...week(), timeZone: "america/new_york" }).timeZone).toBe("America/New_York");
-    expect(OperatorHours.parse({ ...week(), timeZone: "utc" }).timeZone).toBe("UTC");
-    expect(canonicalTimeZone("Europe/Rome")).toBe("Europe/Rome");
-    expect(canonicalTimeZone("Nowhere/City")).toBe("Nowhere/City");
+  });
+
+  it("refuses unknown keys in the schedule and in an exception, instead of dropping them", () => {
+    const codes = (r: ReturnType<typeof OperatorHours.safeParse>) => r.error?.issues.map((i) => `${i.path.join(".")} ${i.code}`);
+    const misspelt = OperatorHours.safeParse({ ...week(), exceptions: [{ date: "2026-12-24", range: [{ from: "09:00", to: "12:00" }] }] });
+    expect(misspelt.success).toBe(false);
+    expect(codes(misspelt)).toEqual(["exceptions.0 unrecognized_keys"]);
+    const single = OperatorHours.safeParse({ ...week(), exception: [{ date: "2026-12-25" }] });
+    expect(single.success).toBe(false);
+    expect(codes(single)).toEqual([" unrecognized_keys"]);
+    expect(OperatorHours.parse({ ...week(), exceptions: [{ date: "2026-12-24", ranges: [{ from: "09:00", to: "12:00" }] }] }).exceptions[0]!.ranges).toHaveLength(1);
+  });
+
+  it("keeps the time zone name given and corrects only its letter case", () => {
+    const zone = (timeZone: string) => OperatorHours.parse({ ...week(), timeZone }).timeZone;
+    expect(zone("europe/rome")).toBe("Europe/Rome");
+    expect(zone("america/new_york")).toBe("America/New_York");
+    expect(zone("utc")).toBe("UTC");
+    // Aliases stay as given: the runtime's own name for them (Asia/Calcutta, America/Los_Angeles) differs between versions.
+    for (const alias of ["Asia/Kolkata", "Asia/Calcutta", "US/Pacific", "EST", "Europe/Rome", "UTC"]) expect(zone(alias)).toBe(alias);
+    expect(reasons(OperatorHours.safeParse({ ...week(), timeZone: "Europe/Atlantis" }))).toEqual(["timeZone time_zone"]);
+    expect(fixTimeZoneCase("Nowhere/City")).toBe("Nowhere/City");
+  });
+
+  it.runIf(typeof (globalThis as { Temporal?: unknown }).Temporal === "object")("corrects the case of an alias too where the runtime has Temporal", () => {
+    expect(fixTimeZoneCase("asia/kolkata")).toBe("Asia/Kolkata");
+    expect(fixTimeZoneCase("us/pacific")).toBe("US/Pacific");
+    expect(fixTimeZoneCase("est")).toBe("EST");
+  });
+
+  it("without Temporal, or with one that renames aliases, keeps an alias whose case it cannot tell as given", () => {
+    try {
+      vi.stubGlobal("Temporal", undefined);
+      expect(fixTimeZoneCase("europe/rome")).toBe("Europe/Rome");
+      expect(fixTimeZoneCase("utc")).toBe("UTC");
+      expect(fixTimeZoneCase("Asia/Kolkata")).toBe("Asia/Kolkata");
+      expect(fixTimeZoneCase("asia/kolkata")).toBe("asia/kolkata");
+      // A Temporal that answers with another zone's name is not followed.
+      vi.stubGlobal("Temporal", { ZonedDateTime: class { timeZoneId = "Asia/Calcutta"; } });
+      expect(fixTimeZoneCase("Asia/Kolkata")).toBe("Asia/Kolkata");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses a schedule that never opens (hours_never_open); exceptions alone may open it", () => {

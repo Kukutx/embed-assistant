@@ -1,10 +1,12 @@
 -- 1.0.47: operator hours, and the languages a widget answers in. Additive: older versions ignore the new columns (a
 -- rollback loses the hours, so requests for a person are taken at any time again, and the language lists, so every
 -- widget answers in the visitor's language again).
--- Adding a column takes each table's strongest lock for a moment, and reads of the table wait behind it while it
--- waits for open transactions. So this waits at most 5 s per table (then nothing is changed and the server stops, to
--- be started again), and takes conversations, where transactions are longest, before widgets and tenants, which every
--- request reads: those are held only from then to the end of the migration.
+-- Adding a column takes the table's strongest lock, once every open transaction that used the table has ended, and
+-- keeps it until the migration run commits. While it waits, new reads and writes of that table wait behind it, and so
+-- do those of the tables this run has already changed. So each wait stops after 5 s (then nothing is changed and the
+-- server stops, to be started again): reads and writes may wait up to 15 s on conversations, 10 s on widgets and 5 s
+-- on tenants, plus the run's own short time. Conversations, where transactions are longest, go first; widgets and
+-- tenants, which every request reads, after it.
 SET LOCAL lock_timeout = '5s';
 -- The open request for a person was recorded outside the operator hours; deleted with its conversation.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_outside_at timestamptz;

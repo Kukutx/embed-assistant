@@ -84,12 +84,33 @@ export function isTimeZone(tz: string): boolean {
   }
 }
 
-/** A time zone name as the runtime writes it ("europe/rome" → "Europe/Rome"); a name it does not know as given. */
-export function canonicalTimeZone(tz: string): string {
+/**
+ * A time zone name as given, with only its letter case corrected ("europe/rome" → "Europe/Rome"). An alias stays itself
+ * (Asia/Kolkata is not rewritten as Asia/Calcutta, nor US/Pacific as America/Los_Angeles). As given when the runtime
+ * does not know the name or cannot tell its case.
+ */
+export function fixTimeZoneCase(tz: string): string {
+  const lower = tz.toLowerCase();
+  const sameName = (name: string | undefined) => (name?.toLowerCase() === lower ? name : undefined);
+  return sameName(temporalZoneName(tz)) ?? sameName(resolvedZoneName(tz)) ?? tz;
+}
+
+/** The name Temporal gives a time zone: the one given, in its own case (runtimes with Temporal only). */
+function temporalZoneName(tz: string): string | undefined {
+  const temporal = (globalThis as { Temporal?: { ZonedDateTime: new (ns: bigint, tz: string) => { timeZoneId: string } } }).Temporal;
+  try {
+    return temporal ? new temporal.ZonedDateTime(BigInt(0), tz).timeZoneId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The name Intl gives a time zone; for an alias it may be another zone's name. */
+function resolvedZoneName(tz: string): string | undefined {
   try {
     return new Intl.DateTimeFormat("en", { timeZone: tz }).resolvedOptions().timeZone;
   } catch {
-    return tz;
+    return undefined;
   }
 }
 
@@ -253,7 +274,7 @@ const exceptionDay = (e: { date: string; yearly: boolean }) => (e.yearly ? `year
  * `ranges` empty = closed all day. On a day with both, an exact date wins over a yearly one.
  */
 export const HoursException = z
-  .object({
+  .strictObject({
     date: z.string(),
     yearly: z.boolean().default(false),
     ranges: DayRanges.default([]),
@@ -273,17 +294,18 @@ const opensSometime = (h: { weekly: Record<string, unknown[]>; exceptions: { ran
 
 /**
  * When people of the organization answer requests for a person (1.0.47), in local time of `timeZone` (refused with
- * `time_zone` when unknown, stored as the runtime writes it: Europe/Rome). One schedule per organization; no schedule
- * = always open. `weekly` takes only the day keys mon..sun; a schedule without any range (week days and exceptions)
- * is refused with `hours_never_open`: to stop requests for a person, turn the handoff off.
+ * `time_zone` when unknown, stored as given with its letter case corrected: Europe/Rome). One schedule per organization;
+ * no schedule = always open. Unknown keys are refused, here, in `weekly` (only mon..sun) and in each exception; a
+ * schedule without any range (week days and exceptions) is refused with `hours_never_open`: to stop requests for a
+ * person, turn the handoff off.
  */
 export const OperatorHours = z
-  .object({
+  .strictObject({
     timeZone: z
       .string()
       .max(64)
       .refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone"))
-      .overwrite(canonicalTimeZone),
+      .overwrite(fixTimeZoneCase),
     weekly: z.strictObject({
       mon: DayRanges.default([]),
       tue: DayRanges.default([]),
