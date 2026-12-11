@@ -496,6 +496,7 @@ describe("page reader", () => {
     expect(named("Caffè", "caff&egrave;")).toBe(true);
     expect(named("Caffè", "caff&egrave;ria")).toBe(false);
     expect(named("Οδός", "ΟΔΟ&#x3A3</span></h2>abcdef")).toBe(true);
+    for (const zeros of [58, 59]) expect(named("Οδός", `ΟΔΟ&#x${"0".repeat(zeros)}3A3</span></h2>abcdef`)).toBe(true);
     // Nor before the ";" of a numeric reference, nor before a reference with digits in its name or read only with ";".
     expect(named("Noabc", "no&#97;bc")).toBe(true);
     expect(named("Nošbc", "no&scaron;bc")).toBe(true);
@@ -675,11 +676,19 @@ describe("reading time", () => {
     }
   });
 
-  it("reads links to a heading of one long run of letters", () => {
+  it("reads links to a heading of one long run of letters, marks, punctuation or spaces", () => {
     const links = repeat(3, () => `<p><a href="#h0">Registro</a></p>`);
-    let text = "";
-    expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${"中".repeat(6_000_000)}<h3>x</h3></span></h2>`), `${site}/p`).text))).toBeLessThan(2000);
-    expect(text).toContain("中中中");
+    const run = (char: string) => char.repeat(6_000_000);
+    for (const inside of [`${run("中")}<h3>x</h3>`, `a${run("\u0301")}<h3>x</h3>`, run("。"), `${run("\u3000")}x`]) {
+      let text = "";
+      expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${inside}</span></h2>`), `${site}/p`).text))).toBeLessThan(2000);
+      expect(text).toContain("## Registro");
+    }
+  });
+
+  it("reads an in-page index in time wherever its headings are", () => {
+    const body = `<bR>${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${"lorem ipsum ".repeat(87000)}`;
+    expect(ms(() => extractPage(page(body), `${site}/p`))).toBeLessThan(2000);
   });
 
   it("reads a long run of spaces with no line end after it", () => {

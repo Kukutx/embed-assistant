@@ -723,10 +723,10 @@ function sectionHeading(tree: PageTree, target: number): number {
 }
 
 /**
- * Words of three letters or more, case and accents aside (split between them: a pattern of a whole run could overflow
- * the stack).
+ * Words of three letters or more, case and accents aside (split at each other character: a pattern of a whole run
+ * could overflow the stack).
  */
-const words = (s: string) => stripAccents(s.toLowerCase()).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+const words = (s: string) => stripAccents(s.toLowerCase()).split(/[^\p{L}\p{N}]/u).filter((w) => w.length >= 3);
 
 /** Every word of `label` is a word of the heading (`there`). */
 function repeats(label: string, there: (word: string) => boolean): boolean {
@@ -746,7 +746,10 @@ const CUT_CHAR = /^[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}]$/u;
 const CUT_CHAR_NO_SIGMA = /^[^\p{L}\p{N}\p{M}\p{Cased}]$/u;
 /** All the decoder may read as one character reference from an "&", whatever follows. */
 const REFERENCE = /&(?:#[xX][0-9a-fA-F]*;?|#[0-9]*;?|[0-9A-Za-z]*;?)/y;
-/** What the ends of headings may read in all beyond twice the page's text; past it they add no word. */
+/**
+ * What headings may read in all (their ends, or the whole of one in no range) beyond twice the page's text; past it
+ * they add no word.
+ */
 const READ_MORE = 8 * 1024 * 1024;
 /** The longest beginning of a character reference read where a heading ends inside it; a longer one is no cut. */
 const SHORT_REFERENCE = 64;
@@ -785,7 +788,7 @@ class HeadingWords {
   private readonly runEnds: number[] = [];
   private readonly runDigits: number[] = [];
   private readonly longest: number;
-  /** What the ends of headings may still read. */
+  /** What headings may still read. */
   private budget = 0;
 
   constructor(main: HTMLElement, wanted: Set<string>) {
@@ -883,7 +886,7 @@ class HeadingWords {
 
   /** `word` is a word of the heading's text (`words(heading.text)`). */
   has(heading: HTMLElement, word: string): boolean {
-    // A heading in no range (inside a <br>) is read whole.
+    // A heading in no range (inside a <br>) is read whole, within the budget.
     const [start, end] = this.range.get(heading) ?? [0, -1];
     const { cuts } = this;
     // The pieces whole within the range, from `first` to `last`.
@@ -893,7 +896,7 @@ class HeadingWords {
     if (!ends) {
       ends = new Set(
         end === -1
-          ? words(heading.text).filter((w) => this.wanted.has(w))
+          ? this.whole(heading)
           : first > last
             ? this.part(start, end)
             : [...this.part(start, cuts[first]!), ...this.part(cuts[last + 1]!, end)],
@@ -925,6 +928,18 @@ class HeadingWords {
       this.parts.set(key, found);
     }
     return found;
+  }
+
+  /** The words looked for in the whole text of a heading in no range, within the same budget. */
+  private whole(heading: HTMLElement): string[] {
+    if (this.budget <= 0) return [];
+    const text = heading.text;
+    if (text.length > this.budget) {
+      this.budget = 0;
+      return [];
+    }
+    this.budget -= text.length;
+    return words(text).filter((w) => this.wanted.has(w));
   }
 
   /**
@@ -977,7 +992,7 @@ function upperBound(list: number[], value: number): number {
   return lo;
 }
 
-const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
+const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "");
 
 function isPageIndex(tree: PageTree, at: number): boolean {
   if (tree.elements[at]!.getAttribute("role") === "tablist") return false;
