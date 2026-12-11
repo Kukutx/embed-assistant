@@ -1,7 +1,8 @@
 /**
  * Console: an answer without text whose run handed the conversation to a person (the visitor saw only the handoff
  * message) reads "Handed off to a person." in the Inbox and the conversation views instead of an empty bubble, and
- * offers no "Correct this answer" (1.0.47). The console modules run on a small stand-in for the browser's DOM, in English.
+ * offers no "Correct this answer" (1.0.47); an offer of a person (the Yes/No card) is not an answer either, and the wait
+ * of a request reads in words. The console modules run on a small stand-in for the browser's DOM, in English.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -69,9 +70,10 @@ class El {
   focus() {}
 }
 
-type Message = { role: string; content: string; status: string; author?: { name: string } | null; citations: unknown[] };
+type Message = { role: string; content: string; status: string; author?: { name: string } | null; citations: unknown[]; handoffProposed?: boolean };
 let messageBody: (m: Message, trace?: { handoff: boolean }) => El;
 let correctButton: (msgs: Message[], i: number, assistantId: string) => El | null;
+let waitState: (c: Record<string, unknown>) => string;
 
 beforeAll(async () => {
   const g = globalThis as Record<string, unknown>;
@@ -109,7 +111,7 @@ beforeAll(async () => {
   const auth = await import("../static/admin/lib/auth.js");
   await auth.signedIn();
   // @ts-expect-error plain browser module without types
-  ({ messageBody } = await import("../static/admin/views/conversations.js"));
+  ({ messageBody, waitState } = await import("../static/admin/views/conversations.js"));
   // @ts-expect-error plain browser module without types
   ({ correctButton } = await import("../static/admin/views/answers.js"));
 });
@@ -142,5 +144,33 @@ describe("console: a turn that only handed the conversation over", () => {
     // A model may end without text after a tool: that answer can still be corrected.
     expect(correctButton([question, handedOff], 1, "ast_1", { handoff: false })?.textContent).toBe("Correct this answer");
     expect(correctButton([question, handedOff], 1, "ast_1")?.textContent).toBe("Correct this answer");
+  });
+});
+
+describe("console: an offer of a person and the wait (1.0.47)", () => {
+  const offer: Message = { role: "assistant", content: "", status: "complete", citations: [], handoffProposed: true };
+  const said = "Per questa pratica posso metterti in contatto con l'ufficio.";
+
+  it("an offer of a person is not an answer: no correction, and it says what the visitor was asked", () => {
+    expect(correctButton([question, offer], 1, "ast_1")).toBeNull();
+    expect(correctButton([question, { ...offer, content: said }], 1, "ast_1")).toBeNull();
+    expect(messageBody(offer).textContent).toBe("Asked the visitor whether they want to talk to a person.");
+    // The model's words, then what it asked.
+    expect(messageBody({ ...offer, content: said }).textContent).toBe(`${said}Asked the visitor whether they want to talk to a person.`);
+    // Any other answer, and a person's reply, as before.
+    expect(correctButton([question, { ...answered, handoffProposed: false }], 1, "ast_1")?.textContent).toBe("Correct this answer");
+    expect(messageBody({ ...offer, content: said, author: { name: "Maria" } }).textContent).toBe(said);
+  });
+
+  it("the wait in words: so far and until when, or how it ended and how long the visitor waited", () => {
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const waiting = waitState({ mode: "assistant", waitingSince: at(-125_000), handoffExpiresAt: at(55_000) });
+    expect(waiting).toMatch(/^waiting for 2 min · ends at .+ if nobody joins$/);
+    expect(waitState({ mode: "assistant", waitingSince: at(-125_000), handoffExpiresAt: null })).toBe("waiting for 2 min");
+    expect(waitState({ mode: "assistant", handoffEnded: "expired", handoffWaitedSeconds: 180 })).toBe("Nobody joined in time · waited 3 min");
+    expect(waitState({ mode: "assistant", handoffEnded: "cancelled", handoffWaitedSeconds: 20 })).toBe("Cancelled by the visitor · waited less than a minute");
+    // A person joined: how long the visitor waited for them; a wait that ended before 1.0.47 is not known.
+    expect(waitState({ mode: "human", waitingSince: null, handoffEnded: null, handoffWaitedSeconds: 75 })).toBe("waited 1 min");
+    expect(waitState({ mode: "assistant", handoffEnded: "resolved", handoffWaitedSeconds: null })).toBe("");
   });
 });

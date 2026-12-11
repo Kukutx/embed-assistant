@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
-import { tx } from "../lib/i18n.js";
-import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtNumber, getKey, h, headRow, maskedText, modal, notice, safely, showError } from "../lib/ui.js";
-import { correctButton, csvFile, handedOver } from "./answers.js";
+import { LANG, tx } from "../lib/i18n.js";
+import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtElapsed, fmtNumber, getKey, h, headRow, maskedText, modal, notice, safely, showError } from "../lib/ui.js";
+import { correctButton, csvFile, handedOver, offeredPerson } from "./answers.js";
 import { saveFile } from "./evals.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
@@ -10,6 +10,22 @@ const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
 const MESSAGE_STATUS = { streaming: tx("in progress"), failed: tx("error"), cancelled: tx("stopped") };
 /** An answer's (or a run's) state; one stopped by a pause of the widget (its run's code) says so, apart from one the visitor stopped. */
 const answerState = (status, t) => (status === "cancelled" && t?.error?.code === "widget_paused" ? tx("stopped by the pause") : (MESSAGE_STATUS[status] ?? status));
+
+/** How the latest request for a person ended without one (1.0.47), in words; null otherwise. */
+export const endedText = (c) => ({ expired: tx("Nobody joined in time"), cancelled: tx("Cancelled by the visitor") })[c.handoffEnded] ?? null;
+
+/** How long the visitor waited for the latest request that ended (1.0.47); null while waiting or when not known. */
+export const waitedText = (c) =>
+  typeof c.handoffWaitedSeconds === "number" ? tx("waited {0}", c.handoffWaitedSeconds < 60 ? tx("less than a minute") : fmtElapsed(c.handoffWaitedSeconds * 1000)) : null;
+
+/** The wait of the latest request in words (1.0.47): how long so far and when it ends, else how it ended and how long it took. */
+export function waitState(c) {
+  if (c.waitingSince && c.mode !== "human") {
+    const ends = c.handoffExpiresAt ? tx("ends at {0} if nobody joins", new Date(c.handoffExpiresAt).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" })) : null;
+    return [tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(c.waitingSince))), ends].filter(Boolean).join(" · ");
+  }
+  return [endedText(c), waitedText(c)].filter(Boolean).join(" · ");
+}
 /** Periods of the "Last activity" filter, in days (1 = since midnight). */
 const PERIODS = () => [["", tx("Any time")], ["1", tx("Today")], ["7", tx("Last 7 days")], ["30", tx("Last 30 days")]];
 const DAY = 86_400_000;
@@ -53,7 +69,7 @@ export async function conversations(main) {
         "td",
         { "data-label": tx("Conversation") },
         h("button", { class: "btn cell-btn", type: "button", title: c.title ? maskedText(c.title).slice(0, 500) : undefined, onclick: () => transcript(c) }, h("span", { class: "clamp", dir: "auto", text: c.title ? maskedText(c.title) : tx("(untitled)") })),
-        c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: tx("Handoff requested") })] : null,
+        c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: endedText(c) ?? tx("Handoff requested") })] : null,
       ),
       h("td", { "data-label": tx("Visitor") }, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted ellipsis", title: c.subjectId, dir: "ltr", text: c.subjectId })),
       h("td", { "data-label": tx("Messages"), text: fmtNumber(c.messageCount) }),
@@ -127,7 +143,9 @@ async function transcript(c) {
   try {
     const [page, traces] = await Promise.all([api("GET", `/conversations/${c.id}/messages?limit=200`), runTraces(c.id, true)]);
     if (!page.items.length) return body.replaceChildren(h("p", { class: "muted", text: tx("This conversation has no messages.") }));
+    const wait = waitState(c);
     body.replaceChildren(
+      wait ? h("p", { class: "small muted", text: `${tx("Request for a person")}: ${wait}` }) : "",
       ...page.items.map((m, i) => {
         // An answer's trace; on a visitor's message, its question's when that ended without an answer.
         const t = traces.get(m.id);
@@ -157,10 +175,15 @@ async function transcript(c) {
 
 /**
  * A message's text. An answer without text whose run handed the conversation to a person (the visitor saw only the
- * handoff message) says so, instead of an empty bubble.
+ * handoff message) says so, instead of an empty bubble; an offer of a person (1.0.47) says what the visitor was asked,
+ * after the assistant's words if it wrote any.
  */
 export function messageBody(m, trace) {
   if (handedOver(m, trace)) return h("div", { class: "body muted", text: tx("Handed off to a person.") });
+  if (offeredPerson(m)) {
+    const asked = h("div", { class: "muted", text: tx("Asked the visitor whether they want to talk to a person.") });
+    return h("div", { class: "body", dir: "auto" }, m.content.trim() ? h("div", { text: maskedText(m.content) }) : null, asked);
+  }
   return h("div", { class: "body", dir: "auto", text: maskedText(m.content) });
 }
 
@@ -261,6 +284,7 @@ function traceDialog(t) {
             : "",
       t.guardrail ? notice(tx("Stopped by a guardrail: {0}{1}", GUARDRAIL_LABELS[t.guardrail.kind] ?? t.guardrail.kind, t.guardrail.detail ? ` (${t.guardrail.detail})` : "")) : "",
       t.handoff ? notice(tx("Handed off to a person.")) : "",
+      t.handoffProposed ? notice(tx("Asked the visitor whether they want to talk to a person: nothing reached the team before their Yes.")) : "",
       section(
         tx("Knowledge used"),
         h(

@@ -5,7 +5,7 @@ import { announce, api, busy, busySubmit, confirmAction, errorText, field, fmtDa
 import { refreshLater, route } from "../lib/nav.js";
 import { alertSettings, checkWaitingNow, chime, saveAlertSettings } from "../lib/waiting.js";
 import { correctButton } from "./answers.js";
-import { attachmentThumbs, messageBody, runTraces, traceButton } from "./conversations.js";
+import { attachmentThumbs, endedText, messageBody, runTraces, traceButton, waitedText, waitState } from "./conversations.js";
 
 const INBOX_TABS = [
   ["waiting", tx("Waiting")],
@@ -105,15 +105,23 @@ export async function inbox(main) {
     if (c.id === openId) el.setAttribute("aria-current", "true");
     else el.removeAttribute("aria-current");
     // In Waiting, how long the visitor has been waiting (since the request, or the last hand-back); elsewhere, the last activity.
+    // Elsewhere also how long the visitor waited, and a request that ended without a person (1.0.47).
     const since = tab === "waiting" ? c.waitingSince : null;
-    const when = since ? tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(since))) : fmtDate(c.updatedAt);
-    const key = JSON.stringify([c.title, c.handoffReason, c.subjectId, c.mode, c.assignee?.name, when]);
+    const when = since ? tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(since))) : [waitedText(c), fmtDate(c.updatedAt)].filter(Boolean).join(" · ");
+    const ended = since ? null : endedText(c);
+    const key = JSON.stringify([c.title, c.handoffReason, c.subjectId, c.mode, c.assignee?.name, when, ended]);
     if (el.dataset.key !== key) {
       el.dataset.key = key;
       el.replaceChildren(
         h("strong", { dir: "auto", text: maskedText(c.title) || tx("(untitled)") }),
         h("span", { class: "small muted", dir: "auto", title: c.subjectId, text: c.handoffReason ? maskedText(c.handoffReason) : subjectText(c) }),
-        h("span", { class: "small muted", title: since ? fmtDate(since) : "" }, c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? tx("person") }) : null, ` ${when}`),
+        h(
+          "span",
+          { class: "small muted", title: since ? fmtDate(since) : "" },
+          c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? tx("person") }) : null,
+          ended ? h("span", { class: "badge warn", text: ended }) : null,
+          ` ${when}`,
+        ),
       );
     }
     return el;
@@ -163,7 +171,7 @@ export async function inbox(main) {
   }
 
   // Refresh the queue while the page is open, without redrawing what someone is using.
-  const stateOf = (c) => JSON.stringify([c.mode ?? null, c.assignee?.id ?? null, c.assignee?.name ?? null, c.handoffRequestedAt ?? null, c.handoffResolvedAt ?? null, c.handoffReleasedAt ?? null]);
+  const stateOf = (c) => JSON.stringify([c.mode ?? null, c.assignee?.id ?? null, c.assignee?.name ?? null, c.handoffRequestedAt ?? null, c.handoffResolvedAt ?? null, c.handoffReleasedAt ?? null, c.handoffEnded ?? null]);
   let stale = null;
   const tick = async () => {
     if (!list.isConnected) return;
@@ -192,7 +200,10 @@ export async function inbox(main) {
         if (stateOf(now) !== stateOf(conv)) {
           const active = document.activeElement;
           if (!active || active === document.body || active === main || !main.contains(active)) return route();
-          stale = h("div", { class: "notice warn row", role: "status" }, h("span", { text: tx("This conversation changed meanwhile: someone took it over, handed it back or resolved it.") }), h("button", { class: "btn", type: "button", text: tx("Show the latest"), onclick: () => route() }));
+          // Ended without a person (1.0.47): a reply still reaches the visitor while their chat is open.
+          const ended = now.handoffEnded !== conv.handoffEnded && endedText(now);
+          const said = ended ? tx("The request ended meanwhile without a person. A reply still reaches the visitor while their chat is open.") : tx("This conversation changed meanwhile: someone took it over, handed it back or resolved it.");
+          stale = h("div", { class: "notice warn row", role: "status" }, h("span", { text: said }), h("button", { class: "btn", type: "button", text: tx("Show the latest"), onclick: () => route() }));
           pane.prepend(stale);
         }
       }
@@ -276,7 +287,14 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
     }
   };
   header.append(...present(
-    h("div", {}, h("h2", { style: "margin:0", dir: "auto", text: maskedText(state?.title) || tx("Conversation") }), h("div", { class: "small muted", dir: "auto", title: state?.subjectId, text: state ? `${subjectText(state)}${state.handoffReason ? ` · ${maskedText(state.handoffReason)}` : ""}` : "" })),
+    h(
+      "div",
+      {},
+      h("h2", { style: "margin:0", dir: "auto", text: maskedText(state?.title) || tx("Conversation") }),
+      h("div", { class: "small muted", dir: "auto", title: state?.subjectId, text: state ? `${subjectText(state)}${state.handoffReason ? ` · ${maskedText(state.handoffReason)}` : ""}` : "" }),
+      // The request's wait (1.0.47): so far and until when, or how it ended and how long the visitor waited.
+      state && waitState(state) ? h("div", { class: "small muted", text: waitState(state) }) : null,
+    ),
     canReply
       ? h(
           "div",
