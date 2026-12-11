@@ -551,23 +551,49 @@ describe("page reader", () => {
 
 /**
  * A `</body>` or `</html>` before the end of the page (an embedded fragment's) closes nothing in a browser: what follows
- * goes back into the body (HTML's "after body" modes), and the reader keeps it there too.
+ * goes back into the element that was open (HTML's "after body" modes), and the reader keeps it there too. And an
+ * element still open at the end of the page holds the rest of it, so a `<main>` the page leaves open is its main area.
  */
 describe("stray end tags", () => {
-  const read = (body: string) => extractPage(`<!doctype html><html lang="it"><head><title>Art. 2 | Legge</title></head><body>${body}</body></html>`, `${site}/legge`).text;
+  const page = (body: string, head = "") => `<!doctype html><html lang="it"><head><title>Art. 2 | Legge</title>${head}</head><body>${body}</body></html>`;
+  const read = (body: string, head = "") => extractPage(page(body, head), `${site}/legge`).text;
+  // Outside the main landmark: in the text only when the whole body is read.
+  const side = `<div class="side">Barra laterale.</div>`;
   const content = "<p>Art. 2. Il sindaco rappresenta il comune.</p>";
   const article = "# Art. 2\n\nArt. 2. Il sindaco rappresenta il comune.";
+  // A main landmark the page leaves open, its end tag only in a comment.
+  const leftOpen = `<main><h1>Art. 2</h1>${content}<!-- </main> --><p>Comma 2.</p>`;
+  const whole = `${article}\n\nComma 2.`;
 
   it("keeps what follows a stray </html> or </body>, or several, in the element it was in", () => {
     for (const stray of ["</html>", "</body>", "</body></html>", "</html></body>", "</BODY>", "</html >", "</body></html></body></html>"]) {
-      // Inside its main landmark, as in a browser: the header stays out.
-      const text = read(`<header><a href="/">Legge</a></header><main><h1>Art. 2</h1><nav><p>Indice degli articoli.</p></nav>${stray}${content}</main>`);
+      // Inside its main landmark, as in a browser: the side bar and the header stay out.
+      const text = read(`${side}<header><a href="/">Legge</a></header><main><h1>Art. 2</h1><nav><p>Indice degli articoli.</p></nav>${stray}${content}</main>`);
       expect(text, stray).toBe(article);
     }
   });
 
-  it("keeps the main landmark when the stray tag comes before it", () => {
-    expect(read(`<header><a href="/">Legge</a></header></html><main><h1>Art. 2</h1>${content}</main>`)).toBe(article);
+  it("reads the main landmark a page leaves open after a stray tag, as a browser shows it", () => {
+    const cases: [string, string, string][] = [
+      [`${side}</html>${leftOpen}`, "", whole],
+      [`${side}</body>${leftOpen}`, "", whole],
+      [side + leftOpen, "</html>", whole],
+      // In the head, before any body is open.
+      [side + leftOpen, "</body>", whole],
+      [`${side}<main><h1>Art. 2</h1>${content}</body><!-- </main> --><p>Comma 2.</p>`, "", whole],
+      // An embedded fragment with its own page tags.
+      [`${side}<main><h1>Art. 2</h1><div class="embed"><html><body><p>Allegato.</p></body></html></div>${content}<!-- </main> --><p>Comma 2.</p>`, "", `# Art. 2\n\nAllegato.\n\nArt. 2. Il sindaco rappresenta il comune.\n\nComma 2.`],
+    ];
+    for (const [body, head, text] of cases) expect(read(body, head), head + body).toBe(text);
+  });
+
+  it("reads the main landmark a page never closes, as a browser does, though a comment or a script holds its end tag", () => {
+    // As before: its end tag in a comment before the body's end.
+    expect(read(`<div class="intro">Fuori dal contenuto.</div>${leftOpen}`)).toBe(whole);
+    // In a script after the page's end, and in a page cut before its end.
+    const late = `<!doctype html><html><head><title>T</title></head><body>${side}<main><h1>Art. 2</h1>${content}</body></html><script>var t = "</main>";</script>`;
+    expect(extractPage(late, `${site}/legge`).text).toBe(article);
+    expect(extractPage(`<!doctype html><html><head><title>T</title></head><body>${side}${leftOpen}`, `${site}/legge`).text).toBe(whole);
   });
 
   it("reads what follows the page's own end, as a browser puts it in the body", () => {
@@ -577,8 +603,14 @@ describe("stray end tags", () => {
 
   it("is not misled by those end tags in comments, scripts, templates and text areas", () => {
     for (const inside of [`<!-- </html> -->`, `<script>var s = "</body></html>";</script>`, `<template><p>x</p></html></template>`, `<textarea></html></textarea>`]) {
-      expect(read(`<main><h1>Art. 2</h1>${inside}${content}</main>`), inside).toBe(article);
+      expect(read(`${side}<main><h1>Art. 2</h1>${inside}${content}</main>`), inside).toBe(article);
     }
+    const beforeMain: [string, string][] = [
+      [`<div class="side">Barra laterale.<textarea></body></textarea></div>${leftOpen}`, ""],
+      [`${side}<form><textarea></body></textarea></form><main><h1>Art. 2</h1>${content}<script>var t = "</main>";</script><p>Comma 2.</p>`, ""],
+      [side + leftOpen, "<template><body></body></template>"],
+    ];
+    for (const [body, head] of beforeMain) expect(read(body, head), head + body).toBe(whole);
   });
 
   it("builds the tree a browser builds: every other end tag closes its element as before", () => {
@@ -591,11 +623,8 @@ describe("stray end tags", () => {
       expect(parse(html, browserLike).toString()).toBe(html);
     const stray = `<html><head></head><body><main><p>a</p></body></html><p>b</p></main><p>c</p></body></html>`;
     expect(parse(stray, browserLike).toString()).toBe(`<html><head></head><body><main><p>a</p><p>b</p></main><p>c</p></body></html>`);
-  });
-
-  it("reads only the main landmark a page leaves open, as before, though a comment holds its end tag", () => {
-    const html = `<!doctype html><html><head><title>T</title></head><body><div class="intro">Fuori dal contenuto.</div><main><h1>Orari</h1><p>Lunedì 8-12.</p><!-- </main> --><p>Martedì 8-12.</p></body></html>`;
-    expect(extractPage(html, `${site}/orari`).text).toBe("# Orari\n\nLunedì 8-12.\n\nMartedì 8-12.");
+    // Elements whose names start with those of the page or the body.
+    for (const name of ["html-include", "body-x"]) expect(read(`${side}<main><h1>Art. 2</h1><${name} hidden>Nascosto.</${name}>${content}</main>`), name).toBe(article);
   });
 });
 

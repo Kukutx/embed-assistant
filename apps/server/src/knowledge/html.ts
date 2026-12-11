@@ -157,7 +157,8 @@ const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscri
  * it closed that one too and stopped; otherwise it closed everything up to the next ancestor of that name and
  * read the tag again. patches/node-html-parser@9.0.7.patch fixes it. With these options the patch also makes
  * `</body>` and `</html>` close nothing, as in a browser: what follows a stray one, before the page's end, stays
- * in the body.)
+ * in the element it was in. And an element still open at the end holds the rest of the page: its range runs to
+ * the end.)
  */
 const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClosedTags: true };
 
@@ -422,6 +423,7 @@ function contentRoot(root: HTMLElement, html: string): HTMLElement {
 /**
  * Whether the end tag of an element around `<main>` (a stray `</div>`) closed it before its own `</main>`, as a
  * browser does too: what follows is then outside `<main>`, though the page shows it as content, so the body is read.
+ * A `<main>` the page never closes holds the rest of the page, as in a browser, so it is not closed early.
  */
 function closedEarly(landmark: HTMLElement, html: string): boolean {
   if (landmark.tagName !== "MAIN") return false;
