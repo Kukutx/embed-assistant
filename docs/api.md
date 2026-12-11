@@ -26,7 +26,7 @@ data: {"seq":4,"runId":"run_…","type":"message.delta","ts":"…","data":{"mess
 | `tool.started` | `{ callId, name, title }` |
 | `tool.input_required` | `{ callId, name, title, kind: "client" \| "confirmation", input, timeoutMs }`: answer with `POST /v1/runs/{id}/tool-results` |
 | `tool.completed` | `{ callId, name, isError }` |
-| `handoff.requested` | `{ message, url, lang?, lead? }` (the parts of `message`, 1.0.46: see [Texts in other languages](#texts-in-other-languages)) |
+| `handoff.requested` | `{ message, url, lang?, lead? }` (the parts of `message`, 1.0.46: see [Texts in other languages](#texts-in-other-languages). A message that only asks for a person is handed over at once, 1.0.47: no model is asked, and its `message.completed` has an empty text and `answerMode` `null`) |
 | `message.suggestions` | `{ messageId, suggestions }` (follow-up questions) |
 | `run.completed` | `{ usage, answerMode }` (`answerMode` as on `message.completed`, 1.0.43; absent when a stream ends a run whose final event was lost) |
 | `run.failed` | `{ code, message }`: `code` is stable (`model_error`, `timeout`, `internal_error`, `executor_lost`; more may be added), `message` is safe to show and written in the answer's language |

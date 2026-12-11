@@ -693,8 +693,8 @@ export const RunEvent = z.discriminatedUnion("type", [
       message: Message,
       /**
        * How this answer was written (1.0.43): `quotes` (only passages of the sources, also a request for a person
-       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal). A client's
-       * start screen follows it; null changes nothing. Absent on older servers.
+       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal, a request for a person
+       * handed over at once). A client's start screen follows it; null changes nothing. Absent on older servers.
        */
       answerMode: z.enum(["quotes", "model"]).nullable().optional(),
     }),
