@@ -8,7 +8,7 @@ import { AnthropicChat } from "../src/models/anthropic.js";
 import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
 import { ModelRegistry, withTimeoutDefaults, type ModelsFile } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { contextualQuery } from "../src/runs/assist.js";
+import { contextualQuery, withPreviousQuestion } from "../src/runs/assist.js";
 import { classifyQuestion } from "../src/runs/guardrails.js";
 import { draftReply } from "../src/runs/draft.js";
 import { RunExecutor } from "../src/runs/executor.js";
@@ -371,8 +371,11 @@ describe("helper time limits", () => {
     expect(r.helperTimeouts).toEqual({ guardrailMs: 60, rewriteMs: 50, suggestionsMs: 6000, handoffSummaryMs: 8000 });
     expect(r.forTenant("t").helperTimeouts.rewriteMs).toBe(50);
     const started = Date.now();
-    const q = await contextualQuery(r, { alias: "fast", question: "and the cost?", history: [{ role: "user", content: "parking permit" }, { role: "assistant", content: "…" }], useModel: true });
-    expect(q).toBe("parking permit and the cost?");
+    const earlier = [{ role: "user" as const, content: "parking permit" }, { role: "assistant" as const, content: "…" }];
+    const q = await contextualQuery(r, { alias: "fast", question: "and the cost?", history: earlier, useModel: true });
+    // The question as written; the previous question goes into a second search, as for every short follow-up.
+    expect(q).toBe("and the cost?");
+    expect(withPreviousQuestion("and the cost?", earlier)).toBe("parking permit and the cost?");
     const g = await classifyQuestion(
       { models: r, log: createLogger("silent") },
       { alias: "fast", question: "hello", guardrails: { blockedTerms: [], blockedTopics: [], moderation: true, promptInjection: false, checkAnswers: false, refusalMessage: "no", supportMessage: "help" } },

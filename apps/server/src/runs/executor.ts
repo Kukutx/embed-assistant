@@ -4,7 +4,7 @@ import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
-import { retrieve } from "../knowledge/retrieve.js";
+import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
@@ -13,7 +13,7 @@ import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
-import { auxAlias, contextualQuery, helperModels, suggestFollowUps } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels, suggestFollowUps, turnPassages } from "./assist.js";
 import { filesForModel, forModel, pageForModel, placeholdersGiven, visitorText, type ModelText } from "./visitorText.js";
 import { knowledgeSearch } from "./answer.js";
 import { AnswerWatch, checkQuestion, TermMatcher, type GuardrailVerdict } from "./guardrails.js";
@@ -572,22 +572,30 @@ export class RunExecutor {
         : visitor.question;
       // Paused meanwhile (e.g. while the question was rewritten): the search (its embedding model) is not started.
       if (a.source_ids.length && !termHit) await this.endIfPaused(job);
-      const retrieveFor = (q: string, exclude: string[] = []) =>
-        timeInto(timings, "retrievalMs", () =>
-          withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
-            span.setAttribute("m_ai_a.passages", r.length);
-            return r;
-          }),
-        );
-      const sources: SourcePassage[] = a.source_ids.length && !termHit ? await retrieveFor(query) : [];
+      const retrieveWith = (m: SearchModels, q: string, exclude: string[] = []) =>
+        withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
+          const r = await retrieve(sql, m, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
+          span.setAttribute("m_ai_a.passages", r.length);
+          return r;
+        });
+      const retrieveFor = (q: string, exclude: string[] = []) => timeInto(timings, "retrievalMs", () => retrieveWith(searchModels.searchFor(a.model_alias), q, exclude));
+      // A short follow-up is searched with the previous question too, by its words only (no model called).
+      const turn =
+        a.source_ids.length && !termHit
+          ? await timeInto(timings, "retrievalMs", () =>
+              turnPassages((q) => retrieveWith(searchModels.searchFor(a.model_alias), q), (q) => retrieveWith({ embeddings: null }, q), { query, question: visitor.question, history }),
+            )
+          : null;
+      const sources: SourcePassage[] = turn?.sources ?? [];
+      /** What the search looked for, as shown with the run: both texts when the previous question was searched too. */
+      const searched = turn?.also ? `${query} | ${turn.also}` : query;
       passages = sources;
       const blocked: GuardrailVerdict | null = await guard;
       if (blocked) {
         sources.length = 0;
-        await sql`UPDATE runs SET retrieval_query = ${query}, source_count = 0, guardrail = ${blocked.kind}, guardrail_detail = ${blocked.detail} WHERE id = ${job.runId}`;
+        await sql`UPDATE runs SET retrieval_query = ${searched}, source_count = 0, guardrail = ${blocked.kind}, guardrail_detail = ${blocked.detail} WHERE id = ${job.runId}`;
       } else {
-        await sql`UPDATE runs SET retrieval_query = ${query}, source_count = ${sources.length} WHERE id = ${job.runId}`;
+        await sql`UPDATE runs SET retrieval_query = ${searched}, source_count = ${sources.length} WHERE id = ${job.runId}`;
         await send("retrieval.completed", { sources: sources.map(toCitation) });
       }
 
@@ -741,7 +749,8 @@ export class RunExecutor {
           question: visitor.question,
           sources,
           ...quoteSettingsOf(styleOf(a), models),
-          quotesQuery: query,
+          // The previous question's words too when they were searched: passages about its topic fit.
+          quotesQuery: turn?.also ?? query,
           maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
           language,

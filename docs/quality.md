@@ -130,7 +130,7 @@ assistants, run the suite with `{"assistantId": "<other>"}`.
 ### Inspecting an answer
 
 In the console, every answer in a transcript has **Details**: the passages
-given to the model, the search query, each tool call with its duration and
+given to the model, the search query (for a short follow-up, after a `|`, also the previous question with it: both are searched), each tool call with its duration and
 result, tokens, time to first word, the model deployment that answered, the
 assistant version, any guardrail or error, and the timeline of events
 (`GET /v1/admin/conversations/{id}/runs`).
