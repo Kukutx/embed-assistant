@@ -156,6 +156,9 @@ describe.skipIf(!DB)("trace models in words (postgres)", () => {
     }
     const same = await connect(keyA, { name: "llama3.3", provider: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1", model: "llama3.3" });
     expect((await traced(same.id)).model).toEqual({ name: "llama3.3", provider: null, connection: null, kind: "local" });
+    // Nor is the service named where it would only repeat the model's name.
+    const echo = await connect(keyA, { name: "Office", provider: "anthropic", model: "anthropic", apiKey: KEY });
+    expect((await traced(echo.id)).model).toEqual({ name: "anthropic", provider: null, connection: "Office", kind: "cloud" });
     // One more word is something to tell it by.
     const more = await connect(keyA, { name: "Anthropic (Claude) 2", provider: "anthropic", model: "claude-haiku-5-5", apiKey: KEY });
     expect((await traced(more.id)).model).toEqual({ name: "claude-haiku-5-5", provider: "Anthropic", connection: "Anthropic (Claude) 2", kind: "cloud" });

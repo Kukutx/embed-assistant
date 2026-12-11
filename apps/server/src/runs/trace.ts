@@ -77,7 +77,7 @@ export async function modelsInWords(sql: Sql, tenantId: string, ids: string[], d
     else if (!target) out.set(id, { name: id, provider: null, connection: null, kind: "other" });
     else {
       const service = serviceName(target);
-      const provider = service && service !== target.model ? service : null;
+      const provider = service && service.toLowerCase() !== target.model.toLowerCase() ? service : null;
       // Two connections to one service and model (two keys, one the other's failover) differ by their names.
       const connection = c && !repeats(c.name, service, target.model) ? c.name : null;
       out.set(id, { name: target.model, provider, connection, kind });
