@@ -107,7 +107,7 @@ export async function inbox(main) {
     // In Waiting, how long the visitor has been waiting (since the request, or the last hand-back); elsewhere, the last activity.
     // Elsewhere also how long the visitor waited, and a request that ended without a person (1.0.47).
     const since = tab === "waiting" ? c.waitingSince : null;
-    const when = since ? tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(since))) : [waitedText(c), fmtDate(c.updatedAt)].filter(Boolean).join(" · ");
+    const when = since ? [tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(since)))] : [waitedText(c), fmtDate(c.updatedAt)].filter(Boolean);
     const ended = since ? null : endedText(c);
     const key = JSON.stringify([c.title, c.handoffReason, c.subjectId, c.mode, c.assignee?.name, when, ended]);
     if (el.dataset.key !== key) {
@@ -120,7 +120,8 @@ export async function inbox(main) {
           { class: "small muted", title: since ? fmtDate(since) : "" },
           c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? tx("person") }) : null,
           ended ? h("span", { class: "badge warn", text: ended }) : null,
-          ` ${when}`,
+          // Each part kept on one line («waited 2 min», the date): a narrow list breaks only between them.
+          ...when.flatMap((t, i) => [i ? " · " : " ", h("span", { style: "white-space:nowrap", text: t })]),
         ),
       );
     }

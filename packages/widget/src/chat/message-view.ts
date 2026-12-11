@@ -378,14 +378,13 @@ function busyBox(env: Env, text: string): HTMLElement {
   const t = env.t;
   const ho = env.cfg?.handoff;
   const items: [icon: string, label: string, detail: string, href: string | null][] = [];
-  if (ho && (ho.afterWait ?? "contacts") === "contacts") {
+  if (ho?.afterWait === "contacts") {
     const page = webUrl(ho.url);
-    if (page) items.push(["link", t.contactPage, page.replace(/^https?:\/\//, "").replace(/\/$/, ""), page]);
-    const phone = ho.phone?.trim();
-    const dial = phone?.replace(/[^\d+]/g, "");
-    if (phone && dial && /^\+?\d{3,}$/.test(dial)) items.push(["phone", t.contactCall, phone, `tel:${dial}`]);
-    const mail = ho.email?.trim();
-    if (mail && /^[^\s@<>()"]+@[^\s@<>()"]+$/.test(mail)) items.push(["mail", t.contactMail, mail, `mailto:${mail}`]);
+    // The page by its site's name (an address of mailto: by itself): a long path would break over lines.
+    if (page) items.push(["link", t.contactPage, new URL(page).host || new URL(page).pathname, page]);
+    // Phone and e-mail as the server checked them when they were saved.
+    if (ho.phone) items.push(["phone", t.contactCall, ho.phone, `tel:${ho.phone.replace(/[^\d+]/g, "")}`]);
+    if (ho.email) items.push(["mail", t.contactMail, ho.email, `mailto:${ho.email}`]);
   }
   const box = h("div", { class: "ga-handoff ga-busy" }, h("span", { text }));
   if (items.length) {

@@ -420,10 +420,10 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
       expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
       const box = w.busy()[0]!;
       expect(box.firstElementChild!.textContent).toBe(HO.busy);
-      expect([...box.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent])).toEqual([
-        [PAGE, IT.contactPage],
-        ["tel:+390612345678", IT.contactCall],
-        ["mailto:urp@comune.example.com", IT.contactMail],
+      expect([...box.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent, x.querySelector("b + span")!.textContent])).toEqual([
+        [PAGE, IT.contactPage, "www.comune.example.com"],
+        ["tel:+390612345678", IT.contactCall, "+39 06 1234 5678"],
+        ["mailto:urp@comune.example.com", IT.contactMail, "urp@comune.example.com"],
       ]);
     }
     // The same end heard again (a check at the limit, a reload): no second notice.

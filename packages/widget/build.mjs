@@ -241,7 +241,11 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
 // they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
 // name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
-const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
+// 182 KB (2026-12-11, 1.0.47; measured 185,924 B, 11,874 B more than 174,050): asking before a
+// request for a person (the card with Yes and No, from the person button, a typed request and the assistant's offer),
+// the wait with the minutes waited and its cancel button, the end at the server's limit followed in every tab, and the
+// office's contacts after it.
+const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 182 * 1024 };
 const HASH_GZIP = 8;
 const loaderGzip = Math.max(
   gzipSync(loader.outputFiles[0].contents).length,

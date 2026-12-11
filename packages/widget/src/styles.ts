@@ -253,7 +253,7 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
   font-size:var(--ga-font-size-sm);line-height:1.45;border-radius:var(--ga-radius-md)}
 .ga-wait-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ga-accent)}
 .ga-wait-text{flex:1 1 12em;min-width:0}
-.ga-wait .ga-link-btn{flex:none;margin-inline-start:auto}
+.ga-wait .ga-link-btn{flex:none;margin-inline-start:auto;min-height:32px}
 
 /* composer */
 .ga-footer{padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));flex:none}
@@ -337,7 +337,9 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-propose p{margin:0;overflow-wrap:anywhere}
 .ga-propose-q{font-weight:600}
 .ga-propose .ga-propose-line{margin-top:2px;font-size:var(--ga-font-size-sm);color:var(--ga-muted)}
-.ga-propose .ga-confirm-row{flex-wrap:wrap;margin-top:10px}
+/* the answers one under the other, as wide as the card: easy to tap, and long labels in any language fit */
+.ga-propose .ga-confirm-row{flex-direction:column;margin-top:10px}
+.ga-propose .ga-btn{min-height:40px}
 .ga-busy .ga-links{align-self:stretch;margin-top:2px}
 .ga-author-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--ga-accent)}
 .ga-followups{display:flex;flex-direction:column;gap:6px;margin-top:10px}

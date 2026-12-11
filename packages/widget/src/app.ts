@@ -1085,16 +1085,20 @@ class App {
     this.waitTick ||= setInterval(() => this.syncWait(), 10_000);
   }
 
-  /** The visitor cancels their waiting request (1.0.47). */
+  /**
+   * The visitor cancels their waiting request (1.0.47). The button keeps the focus while it is sent (a disabled one would
+   * lose it), so the focus moves on to the input when the strip goes.
+   */
   private async cancelHandoff() {
-    if (this.cancelBtn.disabled) return;
-    this.cancelBtn.disabled = true;
+    const b = this.cancelBtn;
+    if (b.getAttribute("aria-disabled")) return;
+    b.setAttribute("aria-disabled", "true");
     try {
       await this.chat.human.cancel();
     } catch (err) {
       if (!this.chat.ackRefused(err)) this.showBanner(errorText(this.env.t, err));
     } finally {
-      this.cancelBtn.disabled = false;
+      b.removeAttribute("aria-disabled");
       this.syncHandoff();
     }
   }

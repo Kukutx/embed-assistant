@@ -390,8 +390,8 @@ export class Human {
   }
 
   /** Every open offer closes: a person was asked for or joined, or the visitor moved on. */
-  closeOffers(keep?: ViewMessage) {
-    for (const m of [...this.chat.messages]) if (m.proposal?.open && m !== keep) this.closeOffer(m);
+  closeOffers() {
+    for (const m of [...this.chat.messages]) if (m.proposal?.open) this.closeOffer(m);
   }
 
   /** A new conversation: the assistant answers, nobody asked for. */
