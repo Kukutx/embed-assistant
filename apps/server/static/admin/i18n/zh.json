@@ -2250,12 +2250,12 @@
 "The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.": "使用{0}聊天的访客看到的公告在恢复后仍会显示在开始界面上。",
 "If it is no longer needed, remove it with Edit.": "如不再需要，请通过“编辑”删除。",
 "If it is no longer needed, remove it from the Notice field of this form.": "如不再需要，请在本表单的“公告”字段中删除。",
-"If it is no longer needed, remove it from the Notice field in that language's tab of this form.": "如不再需要，请在本表单中该语言标签页的“公告”字段中删除。",
+"If it is no longer needed, remove it from the Notice field in that language's tab of this form.": "如不再需要，请在本表单中相应语言标签页的“公告”字段中删除。",
 "The notices for visitors who use the chat in {0} stay after resuming too, on the start screen.": "使用{0}聊天的访客看到的公告在恢复后仍会显示在开始界面上。",
 "The notice for visitors who use the chat in {0} stays too.": "使用{0}聊天的访客看到的公告也会保留。",
 "The notices for visitors who use the chat in {0} stay too.": "使用{0}聊天的访客看到的公告也会保留。",
 "If they are no longer needed, remove them with Edit.": "如不再需要，请通过“编辑”删除。",
-"If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form.": "如不再需要，请在本表单中这些语言各自标签页的“公告”字段中删除。",
-"If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab.": "如不再需要，请在本表单的“公告”字段以及该语言标签页的“公告”字段中删除。",
-"If they are no longer needed, remove them from the Notice field of this form and from the one in each of those languages' tabs.": "如不再需要，请在本表单的“公告”字段以及这些语言各自标签页的“公告”字段中删除。"
+"If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form.": "如不再需要，请在本表单中相应语言标签页的“公告”字段中删除。",
+"If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab.": "如不再需要，请在本表单的“公告”字段和相应语言标签页的“公告”字段中删除。",
+"If they are no longer needed, remove them from the Notice field of this form and from the one in each of those languages' tabs.": "如不再需要，请在本表单的“公告”字段和相应语言标签页的“公告”字段中删除。"
 }

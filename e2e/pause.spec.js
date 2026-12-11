@@ -425,7 +425,7 @@ test("the Resume confirmation shows a notice that stays on the start screen, and
   }
 });
 
-test("the Resume confirmation cuts a long notice at a whole word only when that keeps half of it, never inside an emoji, and names the languages whose own notice stays too", async ({ page, request, baseURL }) => {
+test("the Resume confirmation cuts a long notice at a whole word only when that keeps half of it, never inside an emoji or after punctuation, and names the languages whose own notice stays too", async ({ page, request, baseURL, browser }) => {
   const own = await ownWidgets(request, baseURL);
   const headers = { authorization: `Bearer ${seed().adminKey}` };
   const stamp = Date.now() % 100000;
@@ -433,6 +433,8 @@ test("the Resume confirmation cuts a long notice at a whole word only when that 
   const emoji = `Resume emoji widget ${stamp}`;
   const both = `Resume main and Italian notice widget ${stamp}`;
   const two = `Resume two languages notice widget ${stamp}`;
+  const stop = `Resume full stop widget ${stamp}`;
+  const single = `Resume one language notice widget ${stamp}`;
   const ids = [
     // The only space within 80 characters is the sixth: cut there, the box would say "Info:…".
     await own.make(early, { notice: "Info: https://www.example.com/services/registry/certificates/online-certificates-issued-today and more" }),
@@ -441,6 +443,9 @@ test("the Resume confirmation cuts a long notice at a whole word only when that 
     // Italian visitors read their own notice, not the main one: both stay.
     await own.make(both, { notice: "Office closed for the strike." }, { it: { notice: "Ufficio chiuso per lo sciopero." } }),
     await own.make(two, {}, { it: { notice: "Ufficio chiuso." }, zh: { notice: "办公室关闭。" } }),
+    // The last whole word within 80 characters ends a sentence: "Monday…", not "Monday.…".
+    await own.make(stop, { notice: "The registry office is closed today for the strike and reopens on Monday. Certificates can be requested online." }),
+    await own.make(single, {}, { it: { notice: "Ufficio chiuso." } }),
   ];
   try {
     for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
@@ -459,6 +464,9 @@ test("the Resume confirmation cuts a long notice at a whole word only when that 
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await resume(emoji);
     expect(await box.textContent()).toBe(`${"办".repeat(79)}…`);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await resume(stop);
+    await expect(box).toHaveText("The registry office is closed today for the strike and reopens on Monday…");
     await confirm.getByRole("button", { name: "Cancel" }).click();
 
     await resume(both);
@@ -482,6 +490,28 @@ test("the Resume confirmation cuts a long notice at a whole word only when that 
       await expect(stays.locator("p").last()).toHaveText(where);
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await form.getByRole("button", { name: "Close" }).click();
+    }
+
+    // In Chinese, whose plural rules always pick the plural text: one wording that fits one language's tab or several.
+    const context = await browser.newContext();
+    try {
+      const zh = await context.newPage();
+      await signIn(zh, { lang: "zh" });
+      await openPage(zh, "widgets");
+      for (const [name, where] of [
+        [both, "如不再需要，请在本表单的“公告”字段和相应语言标签页的“公告”字段中删除。"],
+        [single, "如不再需要，请在本表单中相应语言标签页的“公告”字段中删除。"],
+      ]) {
+        await widgetRow(zh, name).getByRole("button", { name: "编辑" }).click();
+        await zh.locator("dialog[open] .pause-box").getByRole("button", { name: "恢复" }).click();
+        const zhConfirm = zh.getByRole("dialog", { name: "请确认" });
+        await expect(zhConfirm.locator(".notice-stays p").last()).toHaveText(where);
+        await zhConfirm.getByRole("button", { name: "取消" }).click();
+        await zh.locator("dialog[open]").getByRole("button", { name: "关闭" }).first().click();
+        await expect(zh.locator("dialog[open]")).toHaveCount(0);
+      }
+    } finally {
+      await context.close();
     }
   } finally {
     await own.remove();
