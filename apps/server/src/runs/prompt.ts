@@ -445,8 +445,9 @@ export function withKnownCitationMarks(answer: string, citations: Pick<Citation,
   });
 }
 
-/** Before a line's first marker: a list bullet or number and emphasis, nothing else. */
-const LINE_LEAD = /^[ \t]*(?:[-*+•·]|\d{1,3}[.)])?[ \t]*[*_]*[ \t]*$/u;
+/** Before a line's first marker, trimmed: a list bullet or number and emphasis, nothing else. */
+const LINE_LEAD = /^(?:[-*+•·]|\d{1,3}[.)])?[ \t]*[*_]*$/u;
+const lineLead = (s: string) => LINE_LEAD.test(s.trim());
 /** Between and after markers on a line of markers: punctuation, brackets and emphasis, no word or number. */
 const MARKS_TAIL = /^[ \t.,;:!?。、，；：！？()（）[\]*_\-–—]*$/u;
 /** One or two words. */
@@ -457,11 +458,24 @@ const LABEL = new RegExp(`^[ \\t]*(?:[-*+•·][ \\t]+)?[*_]*${WORDS}[*_]*[ \\t]
 const LABEL_HEADING = new RegExp(`^[ \\t]*(?:#{1,6}[ \\t]+[*_]*${WORDS}[*_]*|[*_]{2}${WORDS}[:：]?[*_]{2})[ \\t:：]*$`, "u");
 /** One or two words alone on a line, without a colon: maybe a heading for what follows, maybe a closing ("Cordiali saluti"). */
 const BARE_WORDS = new RegExp(`^[ \\t]*${WORDS}[ \\t]*$`, "u");
-const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
+/** A rule, trimmed: "---", "* * *". */
+const THEMATIC_BREAK = /^([-*_])(?:[ \t]*\1){2,}$/u;
+const rule = (s: string) => THEMATIC_BREAK.test(s.trim());
 const LABEL_MOST = 24;
 /** Chinese, Japanese and Korean are written without spaces: a run this long is a sentence, not a label ("参考来源"). */
 const CJK_SENTENCE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]{7}/u;
-const shortLabel = (s: string, re: RegExp) => s.trim().length <= LABEL_MOST && !CJK_SENTENCE.test(s) && re.test(s);
+/** Short and matching `re`, trimmed first: every pattern runs on a few characters only. */
+const shortLabel = (s: string, re: RegExp) => {
+  const t = s.trim();
+  return t.length <= LABEL_MOST && !CJK_SENTENCE.test(t) && re.test(t);
+};
+/** A line that introduces what follows it: it ends with a colon, or is a heading. */
+const INTRO_END = /[:：][ \t*_]*$/u;
+const HEADING = /^(?:#{1,6}(?:[ \t]|$)|[*_]{2}[^*_].*[*_]{2}$)/u;
+const introduces = (s: string) => {
+  const t = s.trim();
+  return INTRO_END.test(t) || HEADING.test(t);
+};
 /** Letters and digits only, lower case: a title written with other spacing, quotes or punctuation compares equal. */
 const bareText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -469,8 +483,9 @@ const bareText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
  * An answer without the list of its sources at its end, which the widget shows under it: trailing lines made only of
  * markers ("[1]", "- [2][3]."), of a short label and markers ("Fonti: [1][2]"), or of markers and the title of one of
  * their sources ("[1] Ufficio Anagrafe", markers first, as a list of sources is written), with a label or a rule right
- * above them. Only when every source they name is cited above them too, so the citations stay the same; a line with
- * anything else (words, a link, an address, code) ends the list and nothing is removed after it.
+ * above them. Only when every source they name is cited above them too, so the citations stay the same, and the line
+ * above them does not introduce them (a colon at its end, a heading); a line with anything else (words, a link, an
+ * address, code) ends the list and nothing is removed after it. Every pattern runs on one trimmed line, in linear time.
  */
 export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "index" | "title" | "heading">[]): string {
   type Span = { start: number; end: number; numbers: number[] | null };
@@ -488,7 +503,7 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
   let k = spans.length;
   // Line by line from the end, while the lines belong to a list of sources.
   for (let end = answer.length, start = end; start > 0; end = start - 1) {
-    start = answer.lastIndexOf("\n", end - 1) + 1;
+    start = end > 0 ? answer.lastIndexOf("\n", end - 1) + 1 : 0;
     const line = { start, end: answer[end - 1] === "\r" ? end - 1 : end };
     const text = answer.slice(line.start, line.end);
     if (!text.trim()) continue;
@@ -501,8 +516,8 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
     if (!inLine.length) {
       if (cut < 0) break;
       // A label or a rule right above the list goes with it.
-      if (THEMATIC_BREAK.test(text) || (!above && (shortLabel(text, LABEL) || shortLabel(text, LABEL_HEADING)))) {
-        above = THEMATIC_BREAK.test(text) ? "rule" : "label";
+      if (rule(text) || (!above && (shortLabel(text, LABEL) || shortLabel(text, LABEL_HEADING)))) {
+        above = rule(text) ? "rule" : "label";
         cut = line.start;
         continue;
       }
@@ -515,9 +530,9 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
     let tail = "";
     inLine.forEach((s, i) => (tail += answer.slice(s.end, inLine[i + 1]?.start ?? line.end)));
     const numbers = inLine.flatMap((s) => s.numbers!);
-    const marksOnly = MARKS_TAIL.test(tail) && (LINE_LEAD.test(lead) || shortLabel(lead, LABEL));
+    const marksOnly = MARKS_TAIL.test(tail) && (lineLead(lead) || shortLabel(lead, LABEL));
     // "[1] Ufficio Anagrafe": one group of markers first, then the title of one of their sources.
-    const titled = inLine.length === 1 && LINE_LEAD.test(lead) && numbers.some((n) => titles.get(n)?.includes(bareText(tail)));
+    const titled = inLine.length === 1 && lineLead(lead) && numbers.some((n) => titles.get(n)?.includes(bareText(tail)));
     if (!marksOnly && !titled) break;
     cut = line.start;
     for (const n of numbers) named.add(n);
@@ -525,7 +540,11 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
   if (cut < 0 || !named.size) return answer;
   const cited = new Set(spans.filter((s) => s.numbers && s.end <= cut).flatMap((s) => s.numbers!));
   if (![...named].every((n) => cited.has(n))) return answer;
-  return answer.slice(0, cut).trimEnd();
+  const kept = answer.slice(0, cut).trimEnd();
+  // A line that introduces what follows ("Porta con te:", "Ecco le fonti:", a heading): the list is its content, or
+  // the line would be left hanging. In doubt, all stays.
+  if (introduces(kept.slice(kept.lastIndexOf("\n") + 1))) return answer;
+  return kept;
 }
 
 /**

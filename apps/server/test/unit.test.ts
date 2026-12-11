@@ -519,6 +519,22 @@ describe("prompt", () => {
       // One or two words over the list: a heading or a closing.
       "Apre alle 8:30 [1].\n\nCordiali saluti\n\n[1]",
       "Apre alle 8:30 [1].\n\nOrari\n---\n[1]",
+      // A line that introduces the list (a colon at its end, a heading): its content, or it would be left hanging.
+      "Servono SPID e un appuntamento [1][3].\n\nPorta con te:\n- [3] SPID\n- [1] Ufficio Anagrafe",
+      "Apre alle 8:30 [1].\n\nEcco le fonti utilizzate:\n[1]",
+      "Apre alle 8:30 [1], concerto [2].\n\nPer maggiori informazioni consulta:\n[1] Ufficio Anagrafe\n[2] Eventi di dicembre",
+      "Apre alle 8:30 [1].\n\n**Per saperne di più:**\n[1]",
+      "Apre alle 8:30 [1].\n\nPer maggiori informazioni **consulta:**\n[1]",
+      "Opens at 8:30 [1].\n\nHere are the sources I used:\n[1]",
+      "开放时间是8:30[1]。\n\n以下是参考资料来源：\n[1]",
+      "Apre alle 8:30 [1].\n\n📚 Fonti:\n[1]",
+      "Apre alle 8:30 [1].\n\n### Fonti e riferimenti\n[1]",
+      "Apre alle 8:30 [1].\n\n**Fonti e riferimenti**\n[1]",
+      // A label over a label or a heading over one: only one is taken, and the other introduces the list.
+      "Apre alle 8:30 [1].\n\nRiferimenti:\nFonti:\n[1]",
+      "Apre alle 8:30 [1].\n\n### Note\n**Fonti:**\n[1]",
+      // Several groups of markers with a title between them: not a line of a list of sources.
+      "Apre alle 8:30 [1], concerto [2].\n\n[1] Ufficio Anagrafe [2].",
     ]) {
       const r = citedAnswer(answer, office);
       expect(r.text, answer).toBe(withKnownCitationMarks(normalizeCitationMarks(answer, new Set([1, 2, 3])), r.citations));
@@ -527,11 +543,27 @@ describe("prompt", () => {
     // Only the end: the same lines in the middle stay.
     const middle = "Apre alle 8:30 [1].\n\n[1]\n\nIl sabato su appuntamento [1].";
     expect(withoutSourceList(middle, office)).toBe(middle);
+    // A line of markers over the rule or label of a list ends it: it cites what is above it.
+    expect(citedAnswer("Apre alle 8:30 [1], il concerto è alle 21.\n[2]\n\n---\n**Fonti:** [1], [2]", office).text).toBe("Apre alle 8:30 [1], il concerto è alle 21.\n[2]");
+    expect(citedAnswer("Apre alle 8:30 [1], il concerto è alle 21.\n[2]\n\nFonti:\n[1][2]", office).text).toBe("Apre alle 8:30 [1], il concerto è alle 21.\n[2]");
     // An answer that cites nothing keeps no marker, as before, and no line is taken for a list.
     expect(citedAnswer("Non lo so.\n\nFonti:\n[1] Ufficio Anagrafe", office, false).text).toBe("Non lo so.\n\nFonti:\n Ufficio Anagrafe");
   });
+  it("reads an answer that starts with line breaks or spaces", () => {
+    // The first line of the answer is read once: the walk up the lines stops at the start.
+    for (const start of ["\n", "\n\n", "\r\n", "\r\n\r\n", " \n", "\t\n \n"]) {
+      for (const tail of ["[1]", "Fonti:\n[1]", "\nFonti:\n[1]", "[1] Ufficio Anagrafe"]) {
+        // Nothing above the list cites its source: all stays.
+        expect(citedAnswer(`${start}${tail}`, office).text, JSON.stringify(start + tail)).toBe(`${start}${tail}`);
+      }
+      expect(citedAnswer(`${start}Apre alle 8:30 [1].\n\n[1]`, office).text).toBe(`${start}Apre alle 8:30 [1].`);
+      expect(citedAnswer(`${start}Apre alle 8:30 [1].\n\nFonti:\n[1]`, office).text).toBe(`${start}Apre alle 8:30 [1].`);
+    }
+    expect(withoutSourceList("\n", office)).toBe("\n");
+    expect(withoutSourceList("", office)).toBe("");
+  });
   it("removes only list lines from the end, and leaves the answer's citations all shown", () => {
-    // 3,000 answers: a cited body, then lines drawn from list lines and content lines. What goes is a tail of the
+    // 3,000 answers: a cited body (after line breaks or spaces, now and then), then lines drawn from list lines and content lines. What goes is a tail of the
     // answer made of list lines only; every citation is still shown in the text; the citations never change.
     let seed = 11;
     const next = (n: number) => {
@@ -541,10 +573,11 @@ describe("prompt", () => {
     const listLines = ["[1]", "[2]", "[1][2]", "- [3]", "Fonti:", "**Fonti**", "---", "[1] Ufficio Anagrafe", "2. [2] Eventi di dicembre", "Sources: [3]", "[1] Orari", ""];
     const contentLines = ["Il sabato su appuntamento [1].", "Serve la carta d'identità.", "[1] Serve la carta d'identità.", "- SPID [3]", "Cordiali saluti", "[Prenota](https://comune.example/p) [2]", "`[1]`", "Costa [1,50] euro."];
     const bodies = ["Apre alle 8:30 [1].", "Apre alle 8:30 [1], concerto alle 21 [2], accesso con SPID [3].", "Apre alle 8:30.", "Concerto [2]."];
+    const starts = ["", "", "", "\n", "\n\n", "\r\n", "  \n", " ", "\t"];
     for (let i = 0; i < 3000; i++) {
       const pool = next(3) ? listLines : [...listLines, ...contentLines];
       const lines = Array.from({ length: 1 + next(5) }, () => pool[next(pool.length)]!);
-      const answer = [bodies[next(bodies.length)]!, ...lines].join(next(2) ? "\n" : "\n\n");
+      const answer = starts[next(starts.length)]! + [bodies[next(bodies.length)]!, ...lines].join(next(2) ? "\n" : "\n\n");
       const r = citedAnswer(answer, office);
       const before = withKnownCitationMarks(answer, r.citations);
       expect(r.citations, answer).toEqual(extractCitations(answer, office));
@@ -612,6 +645,15 @@ describe("prompt", () => {
       "lines of numbers": (n) => `x [1]${"\n[1]".repeat(n / 4)}`,
       "lines of numbers and titles": (n) => `x [1]${"\n- [1] Pagina".repeat(n / 13)}`,
       "lines of a label": (n) => `x [1]\n${"Fonti:\n".repeat(n / 7)}[1]`,
+      "spaces before words and a number on the last line": (n) => `x [1].\n${" ".repeat(n)}Vedi [1]`,
+      "tabs before words and a number on the last line": (n) => `x [1].\n${"\t".repeat(n)}Vedi [1]`,
+      "spaces between a bullet and a number": (n) => `x [1].\n-${" ".repeat(n)}Vedi [1]`,
+      "spaces and emphasis before a number": (n) => `x [1].\n${" *".repeat(n / 2)} x [1]`,
+      "spaces before a label": (n) => `x [1].\n${" ".repeat(n)}Fonti:\n[1]`,
+      "spaces after a colon over a list": (n) => `x [1]:${" ".repeat(n)}\n[1]`,
+      "a rule left open over a list": (n) => `x [1].\n${"- ".repeat(n / 2)}x\n[1]`,
+      "a bold line left open over a list": (n) => `x [1].\n**${"a*".repeat(n / 2)}\n[1]`,
+      "line breaks, then a list": (n) => `${"\n".repeat(n)}x [1].\n[1]`,
     };
     const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
     const time = (text: string) => {
