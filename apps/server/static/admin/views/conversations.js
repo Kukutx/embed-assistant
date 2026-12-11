@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtNumber, getKey, h, headRow, maskedText, modal, notice, safely, showError } from "../lib/ui.js";
-import { correctButton, csvFile } from "./answers.js";
+import { correctButton, csvFile, handedOver } from "./answers.js";
 import { saveFile } from "./evals.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
@@ -142,9 +142,9 @@ async function transcript(c) {
             m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
             state ? [" ", h("span", { class: "badge warn", text: answerState(state, t) })] : null,
             traceButton(t),
-            correctButton(page.items, i, c.assistantId),
+            correctButton(page.items, i, c.assistantId, t),
           ),
-          h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
+          messageBody(m, t),
           attachmentThumbs(c.id, m),
           m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
         );
@@ -153,6 +153,15 @@ async function transcript(c) {
   } catch (err) {
     body.replaceChildren(notice(errorText(err), true));
   }
+}
+
+/**
+ * A message's text. An answer without text whose run handed the conversation to a person (the visitor saw only the
+ * handoff message) says so, instead of an empty bubble.
+ */
+export function messageBody(m, trace) {
+  if (handedOver(m, trace)) return h("div", { class: "body muted", text: tx("Handed off to a person.") });
+  return h("div", { class: "body", dir: "auto", text: maskedText(m.content) });
 }
 
 /** Images and files a visitor attached, fetched with the admin key (an <img src> or a plain link cannot send it). */
@@ -208,9 +217,24 @@ export function traceButton(t) {
 
 const ms = (n) => (n === null || n === undefined ? "—" : fmtDuration(n));
 
+/**
+ * The model that answered, as the server names it: its name with its service and connection below, the quotes-only
+ * mode by its meaning, one no longer configured as such with its id below; none where no model answered.
+ */
+function modelValue(t) {
+  if (!t.deploymentId) return ["—"];
+  const m = t.model ?? { name: t.deploymentId, provider: null, connection: null, kind: "other" };
+  if (m.kind === "extractive") return [tx("Quotes only")];
+  if (m.kind === "other") return [tx("No longer configured"), h("div", { class: "small muted mono", dir: "ltr", text: t.deploymentId })];
+  const where = [m.provider, m.connection].filter(Boolean).join(" · ");
+  return [m.name, where ? h("div", { class: "small muted", dir: "auto", text: where }) : null];
+}
+
 /** How one answer was produced: model, timings, tokens, passages, tools and the event timeline. */
 function traceDialog(t) {
-  const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", style: "font-size:18px", text: v }), h("div", { class: "k", text: k }));
+  // Values start under their labels, so they line up when one card holds more (a second line, a detail).
+  const stat = (k, [v, detail] = [], title = undefined) =>
+    h("div", { class: "card stat kpi", title }, h("div", {}, h("div", { class: "v", style: "font-size:18px", text: v }), detail), h("div", { class: "k", text: k }));
   const section = (title, content) => h("div", { style: "margin-top:16px" }, h("h3", { style: "margin:0 0 6px", text: title }), content);
   modal(
     tx("Answer details"),
@@ -220,11 +244,12 @@ function traceDialog(t) {
       h(
         "div",
         { class: "grid" },
-        stat(tx("Total time"), ms(t.durationMs)),
-        stat(tx("First word"), ms(t.firstTokenMs)),
-        stat(tx("Tokens in / out"), `${fmtNumber(t.usage.inputTokens)} / ${fmtNumber(t.usage.outputTokens)}`),
-        stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
-        stat(tx("Assistant version"), `v${t.assistantVersion}`),
+        stat(tx("Total time"), [ms(t.durationMs)]),
+        stat(tx("First word"), [ms(t.firstTokenMs)]),
+        stat(tx("Tokens in / out"), [`${fmtNumber(t.usage.inputTokens)} / ${fmtNumber(t.usage.outputTokens)}`]),
+        // The alias and the deployment's id, for whoever needs them.
+        stat(tx("Model"), modelValue(t), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
+        stat(tx("Assistant version"), [`v${t.assistantVersion}`]),
       ),
       // A pause is an administrator's act, not an error; nor is a stop (the visitor's, or a person on the team taking over).
       t.error?.code === "widget_paused"

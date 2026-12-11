@@ -21,7 +21,7 @@ function normalized(c: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Parts of a grouped field listed on their own ("style.quotesMinRelevance"): they are not what the group is named for. */
-const OWN_PARTS: Record<string, string[]> = { style: ["quotesMinRelevance"] };
+const OWN_PARTS: Record<string, string[]> = { style: ["quotesMinRelevance", "address"] };
 
 /**
  * Top-level fields whose values differ, and the parts of OWN_PARTS that differ, as "field.part"

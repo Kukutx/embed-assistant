@@ -44,6 +44,13 @@ describe("questions without an answer (unit)", () => {
     expect(unansweredAnswer(facts({ otherMaterial: true }))).toBe(false);
     expect(unansweredAnswer(facts({ refused: true }))).toBe(false);
   });
+  it("counts a short follow-up that got only the earlier topic's passages and cites none of them", () => {
+    expect(unansweredAnswer(facts({ passages: 3, earlier: 3, searched: false }))).toBe(true);
+    // Cited: answered from the earlier topic. One passage of its own: as any answer.
+    expect(unansweredAnswer(facts({ passages: 3, earlier: 3, cited: 1, searched: false }))).toBe(false);
+    expect(unansweredAnswer(facts({ passages: 3, earlier: 2, searched: false }))).toBe(false);
+    expect(unansweredAnswer(facts({ passages: 3, earlier: 3, guardrail: true }))).toBe(false);
+  });
   it("leaves questions a guardrail stopped to the guardrail counts", () => {
     expect(unansweredAnswer(facts({ guardrail: true }))).toBe(false);
     expect(unansweredAnswer(facts({ guardrail: true, passages: 0 }))).toBe(false);

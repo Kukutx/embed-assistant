@@ -6,7 +6,7 @@ Indice: [Come funziona](#come-funziona-in-un-minuto) · [Prima di cominciare](#p
 
 ## Come funziona, in un minuto
 
-1. Nella chat il visitatore preme **Parla con un operatore**, oppure è l'assistente a proporlo perché non riesce ad aiutarlo.
+1. Nella chat il visitatore preme **Parla con un operatore** o lo chiede con parole sue («Vorrei parlare con un operatore»), oppure è l'assistente a proporlo perché non riesce ad aiutarlo. Un messaggio che chiede soltanto un operatore viene inoltrato subito: nella conversazione, il turno dell'assistente riporta «Passata a un operatore».
 2. Il visitatore legge il messaggio impostato dall'amministratore (ad esempio «Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.») e la scritta «In attesa di un operatore».
 3. La richiesta compare nella console, in **Richieste all'operatore**, scheda **In attesa**. Finché nessuno la prende in carico, l'assistente continua a rispondere ai nuovi messaggi del visitatore.
 4. Tu **prendi in carico** la conversazione e scrivi. Il visitatore vede subito le tue risposte, con il tuo nome.

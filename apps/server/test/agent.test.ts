@@ -408,7 +408,8 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(run.userMessage.content).toBe("and for how long? mail me at [email]");
     await allEvents(run.run.id);
     const [r] = await sql<{ retrieval_query: string; source_count: number }[]>`SELECT retrieval_query, source_count FROM runs WHERE id = ${run.run.id}`;
-    expect(r!.retrieval_query).toBe("refund policy duration");
+    // The rewrite, and the previous question with the short follow-up (a second search, by words), both masked.
+    expect(r!.retrieval_query).toBe("refund policy duration | Tell me about refunds and for how long? mail me at [email]");
     expect(r!.source_count).toBeGreaterThan(0);
     expect(model.requests.at(-1)!.question).not.toContain("jane.doe");
 
@@ -421,7 +422,8 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
   it("hands off to a human and delivers a signed webhook with the transcript", async () => {
     const token = await session();
     const conv = await newConv(token);
-    const run = await ask(token, conv, "I want to talk to a human");
+    // With something else to say (a request alone is handed over without asking the model).
+    const run = await ask(token, conv, "I want to talk to a human about my refund");
     const evs = await allEvents(run.run.id);
     expect(evs.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: "Our team will email you.", url: "https://shop.example/contact", lang: "en" });
     expect(evs.some((e) => e.type === "message.suggestions")).toBe(false);
@@ -448,7 +450,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     }
     const viaTool = handoffs.find((d) => d.payload.data.conversation.id === conv)!.payload.data;
     expect(viaTool).toMatchObject({ trigger: "assistant", reason: "wants a person", summary: "- Visitor wants a person" });
-    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "I want to talk to a human" });
+    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "I want to talk to a human about my refund" });
     const viaButton = handoffs.find((d) => d.payload.data.conversation.id === conv2)!.payload.data;
     expect(viaButton).toMatchObject({ trigger: "visitor", reason: "call me [phone]" });
     expect(deliveries.some((d) => d.payload.type === "message.completed")).toBe(true);

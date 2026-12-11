@@ -4,7 +4,7 @@ import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
-import { retrieve } from "../knowledge/retrieve.js";
+import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
@@ -13,7 +13,7 @@ import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
-import { auxAlias, contextualQuery, helperModels, suggestFollowUps } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels, quotesQueryOf, suggestFollowUps, turnPassages } from "./assist.js";
 import { filesForModel, forModel, pageForModel, placeholdersGiven, visitorText, type ModelText } from "./visitorText.js";
 import { knowledgeSearch } from "./answer.js";
 import { AnswerWatch, checkQuestion, TermMatcher, type GuardrailVerdict } from "./guardrails.js";
@@ -21,11 +21,12 @@ import { listMemories, memorySession, touchMemories } from "../memory/memories.j
 import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
-import { asksForPerson } from "./personRequest.js";
+import { asksForPerson, onlyAsksForPerson } from "./personRequest.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
+  handoffEventData,
   handoffResult,
   handoffToolDef,
   HANDOFF_TOOL,
@@ -37,7 +38,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, handoffForeign, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, handoffForeign, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
@@ -533,6 +534,61 @@ export class RunExecutor {
       const g = guardrailsOf(a);
       const terms = new TermMatcher(g.blockedTerms);
       const termHit = terms.find(job.userMessage.content) !== null;
+      let handedOff = false;
+      const onHandoff = async (reason: string): Promise<string> => {
+        const r = await requestHandoff(
+          { sql, models, log: this.log },
+          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
+        );
+        if (!handedOff) {
+          handedOff = true;
+          await send("handoff.requested", handoffEventData(r));
+        }
+        return handoffResult(r, answerIn, handoffForeign(a, spoken, r.message));
+      };
+
+      // A message that only asks for a person is handed over at once, as the handoff tool would hand it over: no
+      // safety check, search or model call (see onlyAsksForPerson). Not with a blocked term (refused below), with
+      // attachments (a model reads them), or when the handoff message is in another language than the visitor's
+      // (the model tells them in theirs that the team was notified).
+      if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !handoffForeign(a, spoken, handoffMessage(a, spoken))) {
+        await this.endIfPaused(job);
+        assistantMsg = await this.beginAnswer(job);
+        await send("message.started", { messageId: assistantMsg.id });
+        await onHandoff(visitor.question.slice(0, 500));
+        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null));
+        answered = true;
+        // No model was asked (answerMode null): the client's start screen stays as it is.
+        await send("message.completed", { message: answer, answerMode: null });
+        stopHeartbeat();
+        this.finishTimings(job, timings, builtin, firstTokenMs, started);
+        // Only the summary written for the team, if any, used tokens. A request for a person is no question without an answer.
+        const total = withHelpers(usage, timings);
+        const [done] = await sql`
+          UPDATE runs SET status = 'completed', finished_at = now(), input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens},
+            timings = ${sql.json(timings as never)}, unanswered = false
+          WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
+        if (!done) throw new RunTakenOver("finished");
+        usageCounted = true;
+        await this.endCompleted(job, send, { usage: total, answerMode: null });
+        this.logEnd(job, "completed", null, null, timings);
+        void emitWebhook(sql, job.tenantId, "message.completed", {
+          conversationId: job.conversationId,
+          widgetId: job.widgetId,
+          assistantId: a.id,
+          runId: job.runId,
+          subject: job.subject,
+          question: { id: job.userMessage.id, content: job.userMessage.content },
+          answer,
+          tools: [],
+          sourceCount: 0,
+          deploymentId: null,
+          usage: total,
+          guardrail: null,
+        }).catch((err) => this.log.warn({ err }, "webhook enqueue failed"));
+        metrics.runs.inc({ status: "completed", deployment: "none" });
+        return;
+      }
       const guard = checkQuestion(
         { models: helpers, log: this.log },
         { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken }, beforeFailover },
@@ -572,22 +628,30 @@ export class RunExecutor {
         : visitor.question;
       // Paused meanwhile (e.g. while the question was rewritten): the search (its embedding model) is not started.
       if (a.source_ids.length && !termHit) await this.endIfPaused(job);
-      const retrieveFor = (q: string, exclude: string[] = []) =>
-        timeInto(timings, "retrievalMs", () =>
-          withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
-            span.setAttribute("m_ai_a.passages", r.length);
-            return r;
-          }),
-        );
-      const sources: SourcePassage[] = a.source_ids.length && !termHit ? await retrieveFor(query) : [];
+      const retrieveWith = (m: SearchModels, q: string, exclude: string[] = []) =>
+        withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
+          const r = await retrieve(sql, m, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
+          span.setAttribute("m_ai_a.passages", r.length);
+          return r;
+        });
+      const retrieveFor = (q: string, exclude: string[] = []) => timeInto(timings, "retrievalMs", () => retrieveWith(searchModels.searchFor(a.model_alias), q, exclude));
+      // A short follow-up is searched with the previous question too, by its words only (no model called).
+      const turn =
+        a.source_ids.length && !termHit
+          ? await timeInto(timings, "retrievalMs", () =>
+              turnPassages((q) => retrieveWith(searchModels.searchFor(a.model_alias), q), (q) => retrieveWith({ embeddings: null }, q), { query, question: visitor.question, history, log: this.log }),
+            )
+          : null;
+      const sources: SourcePassage[] = turn?.sources ?? [];
+      /** What the search looked for, as shown with the run: both texts when the previous question was searched too. */
+      const searched = turn?.also ? `${query} | ${turn.also}` : query;
       passages = sources;
       const blocked: GuardrailVerdict | null = await guard;
       if (blocked) {
         sources.length = 0;
-        await sql`UPDATE runs SET retrieval_query = ${query}, source_count = 0, guardrail = ${blocked.kind}, guardrail_detail = ${blocked.detail} WHERE id = ${job.runId}`;
+        await sql`UPDATE runs SET retrieval_query = ${searched}, source_count = 0, guardrail = ${blocked.kind}, guardrail_detail = ${blocked.detail} WHERE id = ${job.runId}`;
       } else {
-        await sql`UPDATE runs SET retrieval_query = ${query}, source_count = ${sources.length} WHERE id = ${job.runId}`;
+        await sql`UPDATE runs SET retrieval_query = ${searched}, source_count = ${sources.length} WHERE id = ${job.runId}`;
         await send("retrieval.completed", { sources: sources.map(toCitation) });
       }
 
@@ -600,18 +664,6 @@ export class RunExecutor {
           await sql`UPDATE runs SET source_count = ${sources.length} WHERE id = ${job.runId}`;
         }
         return withAnswerLanguage(found, answerIn);
-      };
-      let handedOff = false;
-      const onHandoff = async (reason: string): Promise<string> => {
-        const r = await requestHandoff(
-          { sql, models, log: this.log },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
-        );
-        if (!handedOff) {
-          handedOff = true;
-          await send("handoff.requested", { message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
-        }
-        return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
       };
       const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
@@ -640,20 +692,7 @@ export class RunExecutor {
       const images = imagesLoad && !blocked ? await imagesLoad : undefined;
       // Paused while the question was prepared (its search, the guardrail check): the model is not called, no answer begun.
       await this.endIfPaused(job);
-      // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
-      assistantMsg = await sql.begin(async (tx) => {
-        const m = await insertMessage(tx, {
-          tenantId: job.tenantId,
-          conversationId: job.conversationId,
-          role: "assistant",
-          content: "",
-          status: "streaming",
-          runId: job.runId,
-        });
-        const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
-        if (!linked) throw new RunTakenOver("finished");
-        return m;
-      });
+      assistantMsg = await this.beginAnswer(job);
       await send("message.started", { messageId: assistantMsg.id });
 
       const page = pageForModel(a, job.context);
@@ -741,7 +780,8 @@ export class RunExecutor {
           question: visitor.question,
           sources,
           ...quoteSettingsOf(styleOf(a), models),
-          quotesQuery: query,
+          // The previous question's words too when they were searched with a question as written: passages about its topic fit.
+          quotesQuery: quotesQueryOf(turn, query, visitor.question),
           maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
           language,
@@ -825,6 +865,7 @@ export class RunExecutor {
       // Whether Insights counts it as a question without an answer (stored with the run's completion below).
       const unanswered = unansweredAnswer({
         passages: sources.length,
+        earlier: Math.min(turn?.earlierOnly ?? 0, sources.length),
         cited: citations.length,
         guardrail: !!guardrail,
         refused,
@@ -866,18 +907,7 @@ export class RunExecutor {
         WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       usageCounted = true;
-      // The run is stored as completed: its final event must follow, so a failed append is tried once more.
-      try {
-        await send("run.completed", { usage: total, answerMode });
-      } catch (err) {
-        this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
-        try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
-        } catch (again) {
-          // The run's streams still end it (they see the run ended without a final event).
-          this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
-        }
-      }
+      await this.endCompleted(job, send, { usage: total, answerMode });
       this.logEnd(job, "completed", null, deploymentId, timings);
       void emitWebhook(sql, job.tenantId, "message.completed", {
         conversationId: job.conversationId,
@@ -967,6 +997,38 @@ export class RunExecutor {
       if (flushTimer) clearTimeout(flushTimer);
       clearTimeout(timeout);
       metrics.duration.observe(Date.now() - started);
+    }
+  }
+
+  /** The answer's message, created and linked together, only while the run is not ended: the reaper then sees the message, or none exists. */
+  private beginAnswer(job: RunJob): Promise<MessageRow> {
+    return this.sql.begin(async (tx) => {
+      const m = await insertMessage(tx, {
+        tenantId: job.tenantId,
+        conversationId: job.conversationId,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        runId: job.runId,
+      });
+      const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+      if (!linked) throw new RunTakenOver("finished");
+      return m;
+    });
+  }
+
+  /** The run is stored as completed: its final event must follow, so a failed append is tried once more. */
+  private async endCompleted(job: RunJob, send: SendRunEvent, data: { usage: { inputTokens: number; outputTokens: number }; answerMode: "quotes" | "model" | null }): Promise<void> {
+    try {
+      await send("run.completed", data);
+    } catch (err) {
+      this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
+      try {
+        await this.bus.appendNext(job.runId, "run.completed", data);
+      } catch (again) {
+        // The run's streams still end it (they see the run ended without a final event).
+        this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
+      }
     }
   }
 

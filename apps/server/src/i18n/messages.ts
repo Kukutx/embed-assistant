@@ -7,7 +7,7 @@
  * than the visitor's comes after a line in theirs (see handoffMessage). The texts of each language are in
  * languages/; the last fallback is the installation's default language (DEFAULT_LANGUAGE), not a fixed one.
  */
-import { type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@m-ai-a/protocol";
+import { type AddressForm, type AnswerStyle, type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@m-ai-a/protocol";
 import { templateTexts } from "../templates/assistants.js";
 import { isLanguage, LANGUAGE_FILES, LANGUAGES, type Language, type Messages } from "./languages/index.js";
 
@@ -78,9 +78,9 @@ function templateGroup(text: string, key: DefaultTextKey): Partial<Record<string
 /**
  * A stored assistant text for a visitor: the version in their language when it is a template's text
  * or a built-in default (in any language: older releases stored them as shown in the console),
- * otherwise the text as written.
+ * otherwise the text as written. `address`: the assistant's form of address (1.0.47; not used yet).
  */
-export function localizedDefault(stored: string, language: string | null | undefined, key: DefaultTextKey): string {
+export function localizedDefault(stored: string, language: string | null | undefined, key: DefaultTextKey, address?: AddressForm): string {
   const text = stored.trim();
   const l = languageOf(language) ?? fallback;
   // Templates first: one may use a wording that is also a built-in text. Without this language: the built-in default in it.
@@ -134,8 +134,11 @@ export function preferredLanguage(header: string | null | undefined): Language |
   return null;
 }
 
-/** The server's texts in a locale's language, else in the installation's default language. */
-export function messages(language: string | null | undefined): Messages {
+/**
+ * The server's texts in a locale's language, else in the installation's default language. `address`: the assistant's
+ * form of address (1.0.47; not used yet: every form gets the language's texts).
+ */
+export function messages(language: string | null | undefined, address?: AddressForm): Messages {
   return MESSAGES[languageOf(language) ?? fallback];
 }
 
@@ -698,6 +701,12 @@ export function textLanguage(text: string, ...locales: (string | null | undefine
   return guess(text, locales).language;
 }
 
+/** When textLanguage is unsure: the languages the text could be in (none for a text without such words). */
+export function possibleLanguages(text: string, ...locales: (string | null | undefined)[]): string[] {
+  const g = guess(text, locales);
+  return g.language ? [] : g.possible;
+}
+
 /** The text's language when the server has texts for it (see textLanguage), or null. */
 export function detectLanguage(text: string, ...locales: (string | null | undefined)[]): Language | null {
   const language = textLanguage(text, ...locales);
@@ -753,6 +762,8 @@ export function visitorLanguage(newestFirst: string[], ...locales: (string | nul
 /** What the server needs of an assistant to pick its texts per language. */
 export interface AssistantTexts {
   handoff: Pick<HandoffConfig, "message" | "messages">;
+  /** Its style as stored (1.0.47: the form of address); absent or null = the defaults. */
+  style?: Partial<Pick<AnswerStyle, "address">> | null;
   texts?: Readonly<Record<string, AssistantTextVersion>> | null;
   /** The language of the main texts; null: none named. */
   main_language?: string | null;
@@ -803,14 +814,21 @@ function handoffFor(a: AssistantTexts, visitor: VisitorLanguage): HandoffShown &
   const stored = a.handoff.message;
   const language = isLanguage(theirs) ? theirs : visitor.language;
   // A blank main text (saved before the API trimmed it): the built-in one, never the line before nothing.
-  if (!stored.trim()) return { message: MESSAGES[language].handoff, lang: language, foreign: !!theirs && theirs !== language };
-  if (translatesItself(stored, "handoff")) return { message: localizedDefault(stored, language, "handoff"), lang: language, foreign: !!theirs && theirs !== language };
+  const address = addressOf(a);
+  if (!stored.trim()) return { message: messages(language, address).handoff, lang: language, foreign: !!theirs && theirs !== language };
+  if (translatesItself(stored, "handoff")) return { message: localizedDefault(stored, language, "handoff", address), lang: language, foreign: !!theirs && theirs !== language };
   const written = textLanguage(stored) ?? baseLanguage(a.main_language);
   const as = written ? { lang: written } : {};
   if (!theirs || !written || written === theirs) return { message: stored, ...as, foreign: false };
   if (!isLanguage(theirs)) return { message: stored, ...as, foreign: true };
-  const lead = { text: MESSAGES[theirs].handoffOriginal, lang: theirs };
+  const lead = { text: messages(theirs, address).handoffOriginal, lang: theirs };
   return { message: `${lead.text}\n${stored}`, ...as, lead, foreign: false };
+}
+
+/** An assistant's form of address (1.0.47), from its stored style: `default` when absent or not one. */
+export function addressOf(a: Pick<AssistantTexts, "style">): AddressForm {
+  const address = a.style?.address;
+  return address === "formal" || address === "informal" ? address : "default";
 }
 
 /** The handoff message for a visitor (see handoffFor). */
@@ -838,5 +856,10 @@ export function handoffForeign(a: AssistantTexts, visitor: VisitorLanguage, mess
 export function statedLanguage(question: string, ...locales: (string | null | undefined)[]): string | undefined {
   const language = textLanguage(question, ...locales);
   if (!language) return undefined;
-  return isLanguage(language) ? languageName(language) : OTHER_NAMES[language];
+  return languageEnglishName(language);
+}
+
+/** A language's English name ("Romanian"): the server's own languages and those it can detect; undefined for others. */
+export function languageEnglishName(code: string): string | undefined {
+  return isLanguage(code) ? languageName(code) : Object.hasOwn(OTHER_NAMES, code) ? OTHER_NAMES[code] : undefined;
 }

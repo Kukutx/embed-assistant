@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "Deutsch",
   englishName: "German",
+  address: { default: "formal" },
   messages: {
     extractiveIntro: "Das habe ich in der Dokumentation gefunden:",
     extractiveNothing:
@@ -28,6 +29,17 @@ export default {
     draftFailed: "Das Modell hat keinen Entwurf geliefert. Versuchen Sie es erneut oder prüfen Sie das Modell unter KI-Modelle.",
     teamName: "Support-Team",
     quotesModeNotice: "Der Assistent antwortet mit Auszügen aus seinen Quellen, ohne eine Zusammenfassung zu schreiben.",
+    handoffUnavailable: "Im Moment ist niemand aus dem Team erreichbar.",
+    nextAvailable: "Das Team ist {when} wieder da.",
+    availableUntil: "Jemand aus dem Team ist bis {time} Uhr erreichbar.",
+    handoffRecorded: "Ich habe Ihre Anfrage an das Team weitergeleitet. Im Moment ist niemand erreichbar: Sie erhalten hier {when} eine Antwort.",
+    when: {
+      at: { today: "heute um {time} Uhr", tomorrow: "morgen um {time} Uhr", weekday: "am {weekday} um {time} Uhr", date: "am {weekday}, {date}, um {time} Uhr" },
+      from: { today: "ab {time} Uhr", tomorrow: "ab morgen um {time} Uhr", weekday: "ab {weekday} um {time} Uhr", date: "ab {weekday}, {date}, um {time} Uhr" },
+    },
+    answersOnlyIn: "Ich antworte nur auf {languages}.",
+    languageInList: "{language}",
+    officialIn: "Offizieller Text auf {language}: {refs}",
   },
   newAssistant: {
     greeting: "Hallo! Wie kann ich Ihnen helfen?",

@@ -260,8 +260,9 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     else if (p.code === "alias_missing") {
       out.push({ code: p.code, severity: "critical", params: { alias: p.alias, assistants: someNames(p.assistants), count: p.assistants?.length ?? 0 }, target: alias });
     } else if (p.code === "private_model_dropped") {
-      // source: a console connection the admin can fix, or the server's configuration.
-      out.push({ code: p.code, severity: "warning", params: { alias: p.alias, deployment: p.deployment ?? null, source: p.connected ? "console" : "server" }, target: p.deployment ? { type: "deployment", id: p.deployment, name: p.deployment } : alias });
+      // source: a console connection the admin can fix, or the server's configuration. A connection by its name, not its id.
+      const name = p.name ?? p.deployment ?? null;
+      out.push({ code: p.code, severity: "warning", params: { alias: p.alias, deployment: name, source: p.connected ? "console" : "server" }, target: p.deployment ? { type: "deployment", id: p.deployment, name: name ?? p.deployment } : alias });
     } else if (p.code === "model_unreachable") {
       // One alert per connection, whichever aliases list it.
       if (!p.deployment || out.some((a) => a.code === p.code && a.target?.id === p.deployment)) continue;
