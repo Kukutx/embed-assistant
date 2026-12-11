@@ -419,6 +419,20 @@ describe("acknowledgement of the privacy notice", () => {
     expect(w.root.activeElement).toBe(w.$(".ga-input"));
   });
 
+  it("goes away when another tab acknowledges while the focus is on its link: the input box takes the focus too", async () => {
+    server(ACK);
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    const a = w.$<HTMLAnchorElement>(".ga-ack a")!;
+    a.focus();
+    expect(w.root.activeElement).toBe(a);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.dispatchEvent(new StorageEvent("storage", { key: "m-ai-a:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
+    expect(shown(w)).toBe(false);
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+  });
+
   it("acknowledged in another tab without a storage event: the next question goes, and the block goes with it", async () => {
     const s = server(ACK);
     const w = mount();

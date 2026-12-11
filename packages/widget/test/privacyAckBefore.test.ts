@@ -279,6 +279,36 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     expect(w.root.activeElement).toBe(w.$(".ga-body"));
   });
 
+  it("given in another tab while the focus is on the notice's link: the search runs, the line goes, the focus moves on", async () => {
+    const s = server({ config: ACK, search: true });
+    const w = mount();
+    await searchHeldBack(w);
+    const a = w.$<HTMLAnchorElement>(".ga-help .ga-ack a")!;
+    a.focus();
+    expect(w.root.activeElement).toBe(a);
+    // Another tab of the same site: the browser tells this one with a storage event.
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.dispatchEvent(new StorageEvent("storage", { key: "m-ai-a:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+    const searches = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(searches.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
+  });
+
+  it("its button pressed while the focus stays on the notice's link (as a screen reader may click): one search, with the acknowledgement", async () => {
+    const s = server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    w.$<HTMLAnchorElement>(".ga-help .ga-ack a")!.focus();
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    await new Promise((r) => setTimeout(r, 100));
+    const searches = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(searches.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+  });
+
   it("the chat's own acknowledgement is unchanged: said for the first question, no line about a search, the input box takes the focus", async () => {
     server({ config: ACK });
     const w = mount();
