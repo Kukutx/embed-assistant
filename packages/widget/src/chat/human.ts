@@ -12,8 +12,14 @@ import { fromMessage, handoffOf, handoffParts, localMessage, type ProposalTexts,
 /** A notice's text, or its text and what is read out after it. */
 type Notice = string | [text: string, more: string];
 
-/** After this long without a person, a line says the visitor can keep asking the assistant meanwhile. */
-const HANDOFF_WAIT_MS = 120_000;
+/**
+ * The conversation as servers from 1.0.47 tell it, on the server's clock: when the latest wait for a person started (the
+ * request, or asking again after a hand-back) and when the latest request ended. Older servers say neither.
+ */
+type Conv = Conversation & { handoffAskedAt?: string | null; handoffEndedAt?: string | null };
+
+/** When the visitor last asked for a person, as the server says (older servers: the request's time, or the hand-back's). */
+const askedAt = (c: Conv) => c.handoffAskedAt ?? c.handoffRequestedAt ?? null;
 
 /** An open request kept this long after its last activity (the request, a message, a change) is forgotten; page views do not count. */
 export const HANDOFF_NOTE_MAX_MS = 24 * 3600_000;
@@ -21,8 +27,8 @@ export const HANDOFF_NOTE_MAX_MS = 24 * 3600_000;
 /** How long after the server's limit on a wait the widget asks the server, when no event said the wait ended (1.0.47). */
 export const EXPIRY_CHECK_MS = 6000;
 
-/** Offers of a person the visitor said No to in this browser (1.0.47), by message id: the latest few. */
-const DECLINED_KEPT = 20;
+/** The visitor's answers to offers of a person in this browser (1.0.47), by message id: the latest few. */
+const ANSWERS_KEPT = 20;
 
 /** The settings' entry of the language in use (texts of a request for a person, availability), else the main language's. */
 function language(env: { cfg?: PublicWidgetConfig | null; lang?: string }): PublicLanguage | undefined {
@@ -48,13 +54,12 @@ export const handoffTexts = (env: { cfg?: PublicWidgetConfig | null; lang?: stri
 /**
  * An open request for a person, kept in the browser for the next pages: the loader then starts the chat
  * UI, which follows the conversation for the unread badge. `e`: the last event seen; `u`: unread replies;
- * `w`: the long-wait line was shown; `t`: the last activity (ms), not updated by this bookkeeping.
+ * `t`: the last activity (ms), not updated by this bookkeeping.
  */
 export interface HandoffNote {
   c: string;
   e?: string;
   u?: number;
-  w?: 1;
   t?: number;
 }
 
@@ -65,20 +70,17 @@ export class Human {
   private waiting = false;
   /** How the latest request ended, as last seen (so a repeated update adds no second notice). */
   private lastEnded: Conversation["handoffEnded"] = null;
-  /** When the wait started (ms). */
-  private since = 0;
-  private waitTimer = 0;
   /** Since when the visitor waits, as the server says (ms, 1.0.47): the minutes waited, the same in every tab; null when it does not say. */
   waitingSince: number | null = null;
   /** When the server ends the wait (ms, 1.0.47); null: no limit, or an older server. */
   private expiresAt: number | null = null;
-  /** When the latest request was made, as the server says: it names the notice of how that request ended. */
-  private requestedAt: string | null = null;
+  /** When the visitor last asked for a person, as the server says (see askedAt): offers before it are answered. */
+  private askedAt: string | null = null;
   /** The server is asked at the limit (`checking`: which limit) when no event said the wait ended. */
   private checkTimer = 0;
   private checking: number | null = null;
-  /** The long-wait line was shown for this request. */
-  private longShown = false;
+  /** Updates of the conversation from its events: a check's answer older than one of them is left out. */
+  private seen = 0;
   private following: { id: string; abort: AbortController } | null = null;
   /** Where the conversation's events were last read: following it again picks up from there. */
   private at: { c: string; e: string } | null = null;
@@ -98,23 +100,21 @@ export class Human {
   }
 
   /** A new request for a person, by the visitor or the assistant; `r`: the server's answer, when this page asked. */
-  asked(r?: Pick<HandoffResult, "requestedAt" | "expiresAt">) {
+  asked(r?: Pick<HandoffResult, "expiresAt">) {
     if (this.mode === "human") return;
     this.waiting = true;
     this.lastEnded = null;
-    this.since = Date.now();
-    // Servers from 1.0.47 say when the wait ends (null: never); the conversation's update that follows says it too.
+    // Servers from 1.0.47 say when the wait ends (null: never). It waits from now, by the server's clock (from the
+    // previous start when it waited already); the conversation's update that follows says both exactly.
     if (r?.expiresAt !== undefined) {
-      this.waitingSince = Date.parse(r.requestedAt ?? "") || this.since;
+      this.waitingSince ??= this.d.client.now();
       this.expiresAt = Date.parse(r.expiresAt ?? "") || null;
     }
-    if (r?.requestedAt) this.requestedAt = r.requestedAt;
-    this.longShown = false;
     // Asked: no offer of a person is open any more.
     this.closeOffers();
     const id = this.chat.conversationId;
     const n = this.note();
-    if (id) this.saveNote({ ...(n?.c === id ? n : {}), c: id, w: undefined });
+    if (id) this.saveNote({ ...(n?.c === id ? n : {}), c: id });
     this.sync();
   }
 
@@ -164,6 +164,7 @@ export class Human {
     // A message or a change: the open request is active (kept for another day).
     if (this.note()?.c === id) this.keep({}, true);
     if (e.type === "conversation.updated") {
+      this.seen++;
       // Its notice is kept once per event, also when two tabs follow the conversation.
       this.updated(e.data.conversation, `e${e.id}`);
       return;
@@ -189,9 +190,9 @@ export class Human {
    * How a request ended at its limit or by the visitor is told once per request (`end:` and when it was made), also when
    * another tab, a check or a reload sees it too; `key` otherwise.
    */
-  private updated(conv: Conversation, key?: string) {
+  private updated(conv: Conv, key?: string) {
     const ended = conv.handoffEnded;
-    const once = (ended === "expired" || ended === "cancelled") && conv.handoffRequestedAt ? `end:${conv.handoffRequestedAt}` : key;
+    const once = (ended === "expired" || ended === "cancelled") && conv.handoffRequestedAt ? `end:${askedAt(conv)}` : key;
     this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, true, ended, once);
     this.track(conv);
   }
@@ -200,8 +201,8 @@ export class Human {
    * The wait as the server says (1.0.47): waiting or not, since when, until when; also a request made in another tab.
    * Older servers do not say: as before.
    */
-  private track(conv: Conversation) {
-    if (conv.handoffRequestedAt) this.requestedAt = conv.handoffRequestedAt;
+  private track(conv: Conv) {
+    if (conv.handoffRequestedAt) this.askedAt = askedAt(conv);
     if (conv.handoffWaitingSince === undefined) return;
     const waiting = !!conv.handoffWaitingSince && (conv.mode ?? "assistant") === "assistant";
     if (waiting && !this.waiting) {
@@ -210,7 +211,6 @@ export class Human {
     }
     this.waiting = waiting;
     this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
-    if (this.waitingSince) this.since = this.waitingSince;
     this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
     this.sync();
     this.d.view.syncHandoff();
@@ -268,6 +268,8 @@ export class Human {
         // At the limit: the office's contacts after the text.
         !joined && ended === "expired" ? { contacts: true } : undefined,
       );
+      // Its text is news like a person's reply: a badge on the closed chat's button.
+      if (!joined && ended === "expired") this.d.view.unread(this.busyText());
     }
   }
 
@@ -295,7 +297,7 @@ export class Human {
   }
 
   /** A loaded conversation: its mode, and whether a person was asked for and has not joined yet. */
-  resume(id: string, conv: Conversation) {
+  resume(id: string, conv: Conv) {
     const ended = conv.handoffEnded;
     this.mode = conv.mode ?? "assistant";
     this.agentName = conv.agentName ?? null;
@@ -308,13 +310,10 @@ export class Human {
         : !!conv.handoffRequestedAt &&
           this.mode !== "human" &&
           (ended === undefined ? !this.chat.messages.some((m) => m.author) : ended === null || ended === "released");
-    this.requestedAt = conv.handoffRequestedAt ?? null;
+    this.askedAt = askedAt(conv);
     this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
     this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
-    this.since = this.waitingSince ?? (Date.parse(conv.handoffRequestedAt ?? "") || Date.now());
-    const n = this.note();
-    this.longShown = n?.c === id && !!n.w;
-    for (const m of this.chat.messages) if (m.proposal) m.proposal.open = this.offered(m);
+    for (const m of this.chat.messages) if (m.proposal) Object.assign(m.proposal, { open: this.offered(m), said: this.said(m) });
     this.missedEnd(conv);
     this.sync();
     this.d.view.modeChanged();
@@ -324,27 +323,28 @@ export class Human {
 
   /**
    * A wait that ended at its limit while no page of this browser showed the conversation: its text and the contacts at the
-   * end, unless the conversation went on after the limit (the visitor moved on). Once per request.
+   * end, unless the conversation went on after that end (the visitor moved on), as the server says. Once per request.
    */
-  private missedEnd(conv: Conversation) {
-    const at = conv.handoffRequestedAt;
-    const minutes = this.d.env.cfg?.handoff?.waitMinutes;
-    if (conv.handoffEnded !== "expired" || !at || !minutes || this.chat.noted(`end:${at}`)) return;
-    const limit = Date.parse(at) + minutes * 60_000 + EXPIRY_CHECK_MS;
-    if (this.chat.messages.some((m) => m.role !== "notice" && Date.parse(m.createdAt) > limit)) return;
+  private missedEnd(conv: Conv) {
+    const key = `end:${askedAt(conv)}`;
+    if (conv.handoffEnded !== "expired" || !conv.handoffRequestedAt || this.chat.noted(key)) return;
+    // Older servers do not say when it ended: as if nothing came after.
+    const end = Date.parse(conv.handoffEndedAt ?? "");
+    if (this.chat.messages.some((m) => m.role !== "notice" && Date.parse(m.createdAt) > end)) return;
     this.chat.messages.push(localMessage("notice", this.busyText(), { contacts: true }));
-    this.chat.noteLast(`end:${at}`);
+    this.chat.noteLast(key);
   }
 
   // ---------------------------------------------------------------- offers of a person (1.0.47)
   /**
    * Whether an offer is still open: it is the newest message, nobody was asked for after it (or is being waited for),
-   * nobody handles the conversation, and the visitor did not say No to it in this browser.
+   * nobody handles the conversation, and the visitor did not answer it in this browser. Both times are the server's; an
+   * offer still being written (its time is this device's until it is complete) is newer than any request.
    */
   offered(vm: ViewMessage): boolean {
     const newest = [...this.chat.messages].reverse().find((m) => m.role !== "notice");
-    const askedSince = !!this.requestedAt && Date.parse(this.requestedAt) >= Date.parse(vm.createdAt);
-    return newest === vm && !this.waiting && this.mode !== "human" && !askedSince && !(vm.id && this.declined().includes(vm.id));
+    const askedSince = vm.status !== "streaming" && !!this.askedAt && Date.parse(this.askedAt) >= Date.parse(vm.createdAt);
+    return newest === vm && !this.waiting && this.mode !== "human" && !askedSince && !this.said(vm);
   }
 
   /** Whether the person button asks first (1.0.47): the settings say so and give the card's texts. */
@@ -363,29 +363,42 @@ export class Human {
     this.chat.append(localMessage("notice", "", { proposal: { open: true, focus: true } }));
   }
 
-  /** The visitor said No to an offer (or pressed Escape): nothing is sent; this browser keeps it, so a reload offers it no more. */
+  /** The visitor said No to an offer (or pressed Escape): nothing is sent. */
   decline(vm: ViewMessage) {
-    if (vm.id) {
-      const ids = [...this.declined().filter((x) => x !== vm.id), vm.id].slice(-DECLINED_KEPT);
-      this.d.client.set("declined", JSON.stringify(ids));
-    }
-    this.closeOffer(vm);
+    this.closeOffer(vm, "n");
   }
 
-  private declined(): string[] {
+  /** The visitor's answers to offers kept in this browser: `y` or `n`, then the message's id. */
+  private answers(): string[] {
     try {
-      const v: unknown = JSON.parse(this.d.client.get("declined") ?? "[]");
+      const v: unknown = JSON.parse(this.d.client.get("offers") ?? "[]");
       return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     } catch {
       return [];
     }
   }
 
-  /** An offer answered or gone by: the person button's own card goes; an assistant's stays, without its buttons. */
-  closeOffer(vm: ViewMessage) {
-    if (!vm.proposal) return;
-    if (vm.role === "notice") return this.chat.remove(vm);
-    Object.assign(vm.proposal, { open: false, busy: false, focus: false });
+  /** How the visitor answered an offer in this browser: Yes (`y`), No (`n`), or not. */
+  private said(vm: ViewMessage): "y" | "n" | undefined {
+    return this.answers().find((x) => x.slice(1) === vm.id)?.[0] as "y" | "n" | undefined;
+  }
+
+  /**
+   * An offer answered (`said`; Yes while it is being sent) or gone by. The visitor's answer stays as a line, kept in this
+   * browser so a reload shows it and offers it no more: in the person button's card's place, or in the assistant's card
+   * (a card gone by shows its question). The person button's card gone by goes.
+   */
+  closeOffer(vm: ViewMessage, said?: "y" | "n") {
+    const p = vm.proposal;
+    if (!p) return;
+    said ??= p.busy ? "y" : undefined;
+    if (said && vm.id) this.d.client.set("offers", JSON.stringify([...this.answers().filter((x) => x.slice(1) !== vm.id), said + vm.id].slice(-ANSWERS_KEPT)));
+    if (vm.role === "notice") {
+      this.chat.remove(vm);
+      if (said) this.chat.append(localMessage("notice", said === "y" ? this.d.env.t.offerYes : this.d.env.t.offerNo));
+      return;
+    }
+    Object.assign(p, { open: false, busy: false, focus: false, said: said ?? this.said(vm) });
     this.d.view.changed(vm);
   }
 
@@ -399,7 +412,7 @@ export class Human {
     this.unfollow();
     this.waiting = false;
     this.lastEnded = null;
-    this.waitingSince = this.expiresAt = this.requestedAt = null;
+    this.waitingSince = this.expiresAt = this.askedAt = null;
     this.setMode("assistant", null, false);
   }
 
@@ -431,29 +444,23 @@ export class Human {
     this.d.client.set("handoff", n ? JSON.stringify({ ...n, t: active || !n.t ? Date.now() : n.t }) : null);
   }
 
-  /** Keeps the request for the next pages while it is open, and plans the long-wait line. */
+  /** Keeps the request for the next pages while it is open, and plans a check at the wait's limit. */
   private sync() {
     const id = this.chat.conversationId;
     const n = this.note();
     if (id && (this.waiting || this.mode === "human")) {
       if (n?.c !== id) this.saveNote({ c: id });
     } else if (n) this.clearNote();
-    clearTimeout(this.waitTimer);
-    const waits = this.waiting && this.mode !== "human";
-    // With a limit near (1.0.47), the limit's own text comes soon after: no line before it.
-    const limit = this.expiresAt;
-    const longLine = !limit || limit - (this.since + HANDOFF_WAIT_MS) >= HANDOFF_WAIT_MS;
-    if (waits && this.lastEnded !== "released" && !this.longShown && longLine) {
-      this.waitTimer = setTimeout(() => this.waitedLong(), Math.max(0, this.since + HANDOFF_WAIT_MS - Date.now()));
-    }
-    // The server ends the wait at its limit and says so; should nothing say it, the server is asked a little after.
-    if (!waits || !limit) {
+    const limit = this.waiting && this.mode !== "human" ? this.expiresAt : null;
+    // The server ends the wait at its limit and says so; should nothing say it, the server is asked a little after (by
+    // the server's clock).
+    if (!limit) {
       clearTimeout(this.checkTimer);
       this.checking = null;
     } else if (limit !== this.checking) {
       clearTimeout(this.checkTimer);
       this.checking = limit;
-      this.checkTimer = setTimeout(() => this.check(limit, 0), Math.max(0, limit + EXPIRY_CHECK_MS - Date.now()));
+      this.checkTimer = setTimeout(() => this.check(limit, 0), Math.max(0, limit + EXPIRY_CHECK_MS - this.d.client.now()));
     }
   }
 
@@ -461,10 +468,12 @@ export class Human {
   private check(limit: number, tries: number) {
     const id = this.chat.conversationId;
     if (!id || !this.waiting || this.mode === "human" || this.expiresAt !== limit || this.chat.destroyed) return;
+    const seen = this.seen;
     this.d.client.getConversation(id).then(
       (conv) => {
         if (id !== this.chat.conversationId || this.chat.destroyed) return;
-        this.updated(conv);
+        // An update came meanwhile (a person joined, the end itself): it is newer than this answer.
+        if (seen === this.seen) this.updated(conv);
         if (this.waiting && this.expiresAt === limit && tries < 3) this.checkTimer = setTimeout(() => this.check(limit, tries + 1), 2 * EXPIRY_CHECK_MS);
       },
       () => {
@@ -479,16 +488,6 @@ export class Human {
     if (!id || !this.waiting) return;
     const conv = await this.chat.withAck(id, () => this.d.client.cancelHandoff(id));
     if (id === this.chat.conversationId && !this.chat.destroyed) this.updated(conv);
-  }
-
-  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here (not while paused). */
-  private waitedLong() {
-    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown || this.d.view.pausedOnScreen()) return;
-    this.longShown = true;
-    // Shown already for this request, e.g. in another tab.
-    if (this.note()?.w) return;
-    this.keep({ w: 1 });
-    this.chat.append(localMessage("notice", this.d.env.t.handoffWaitLong));
   }
 
   /** In human mode messages go to the person; no AI answer is generated. */

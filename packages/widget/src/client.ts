@@ -153,6 +153,8 @@ export class Client {
   onSignInRequired: (() => void) | null = null;
   /** Called when a session's identity is not the one the browser kept state for: that state was dropped (`first`: this page had no session before). */
   onIdentity: ((first: boolean) => void) | null = null;
+  /** How far the server's clock is ahead of this device's (ms), from the latest answer that said its time. */
+  private skew = 0;
 
   /**
    * `storage`: where the anonymous id, the session and the conversation are kept, when the page chose it
@@ -165,6 +167,17 @@ export class Client {
     private readonly storageOption?: StorageKind,
   ) {
     if (storageOption) this.setStorage(storageOption);
+  }
+
+  /** Now by the server's clock (ms), as far as its latest answer tells (to the second): waits are measured on it (1.0.47). */
+  now(): number {
+    return Date.now() + this.skew;
+  }
+
+  /** The server's time from an answer of its own (its Date header, whole seconds: the middle of that second). */
+  private clock(res: Response) {
+    const d = Date.parse(res.headers.get("date") ?? "");
+    if (d) this.skew = d + 500 - Date.now();
   }
 
   /** The language sent when a session starts (sessions started in another language are not reused). */
@@ -435,6 +448,8 @@ export class Client {
       this.set("session", null);
       return this.request<T>(method, path, body, auth, true, as, cache);
     }
+    // A visitor's own answers only: no cache keeps them, so their time is now.
+    if (auth) this.clock(res);
     if (!res.ok) throw await this.failure(res);
     if (res.status === 204) return undefined as T;
     if (as === "blob") return (await res.blob()) as T;
@@ -667,6 +682,7 @@ export class Client {
         }
         if (!res.ok) throw await this.failure(res);
         if (!res.body) throw new ApiError(res.status, "stream_failed", `stream failed (${res.status})`);
+        this.clock(res);
         attempt = 0;
         for await (const e of parseSse(res.body)) {
           if (e.id) lastId = e.id;

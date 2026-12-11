@@ -76,55 +76,61 @@ type Route = (path: string, method: string, body: unknown) => Response | Promise
  * The scripted API of one test, shared by its tabs. Each follow of the conversation's events stays open; `push` sends
  * a conversation event to every tab that follows it. `conversation`: what GET /v1/conversations/conv_1 answers.
  */
-function server(o: { config?: Json; route?: Route; runs?: [string, Json][][]; conversation?: Json; messages?: Json[] } = {}) {
+function server(o: { config?: Json; route?: Route; runs?: [string, Json][][]; conversation?: Json; messages?: Json[]; ahead?: number } = {}) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   let runs = 0;
   const follows: { signal: AbortSignal; push(frame: string): void }[] = [];
   let next = 100;
   const state = { conversation: o.conversation ?? conv() };
+  // `ahead`: how far the server's clock is ahead of this device's (ms); its answers then say its time (Date header).
+  const dated = (r: Response) => {
+    if (o.ahead !== undefined) r.headers.set("date", new Date(Date.now() + o.ahead).toUTCString());
+    return r;
+  };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
-      const path = new URL(url).pathname;
-      const method = init?.method ?? "GET";
-      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
-      sent.push({ method, path, body });
-      const own = o.route?.(path, method, body) ?? languageFile(path);
-      if (own) return own;
-      if (path.endsWith("/config")) return json(o.config ?? config());
-      if (path === "/v1/sessions") return json({ token: "tok", expiresAt: iso(3600_000), subject: { id: "s", kind: "anonymous", name: null } });
-      if (path === "/v1/conversations" && method === "POST") return json(conv());
-      if (path === "/v1/conversations/conv_1" && method === "GET") return json(state.conversation);
-      if (path === "/v1/conversations/conv_1/messages") return json({ items: o.messages ?? [], nextCursor: null });
-      if (path === "/v1/conversations/conv_1/runs") {
-        const { content } = JSON.parse(String(init!.body)) as { content: string };
-        runs++;
-        return json({
-          run: { id: `run_${runs}`, conversationId: "conv_1", status: "running", createdAt: OLD },
-          userMessage: { id: `msg_u${runs}`, conversationId: "conv_1", role: "user", content, citations: [], status: "complete", feedback: null, createdAt: iso(-2000) },
-        });
-      }
-      const run = /^\/v1\/runs\/run_(\d+)\/events$/.exec(path);
-      if (run) return sse(o.runs?.[Number(run[1]) - 1] ?? [], `run_${run[1]}`);
-      if (path === "/v1/conversations/conv_1/handoff" && method === "POST")
-        return json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) });
-      if (path === "/v1/conversations/conv_1/events") {
-        const enc = new TextEncoder();
-        let push!: (frame: string) => void;
-        const stream = new ReadableStream<Uint8Array>({
-          start(c) {
-            push = (frame) => c.enqueue(enc.encode(frame));
-            push(`: ready\nid: 7\n\n`);
-            init!.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
-          },
-        });
-        follows.push({ signal: init!.signal!, push });
-        return { ok: true, status: 200, headers: new Headers(), body: stream } as unknown as Response;
-      }
-      return json({ error: { code: "not_found", message: "no" } }, 404);
-    }),
+    vi.fn(async (url: string, init?: RequestInit) => dated(await answer(url, init))),
   );
+  async function answer(url: string, init?: RequestInit): Promise<Response> {
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+    const path = new URL(url).pathname;
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+    sent.push({ method, path, body });
+    const own = o.route?.(path, method, body) ?? languageFile(path);
+    if (own) return own;
+    if (path.endsWith("/config")) return json(o.config ?? config());
+    if (path === "/v1/sessions") return json({ token: "tok", expiresAt: iso(3600_000), subject: { id: "s", kind: "anonymous", name: null } });
+    if (path === "/v1/conversations" && method === "POST") return json(conv());
+    if (path === "/v1/conversations/conv_1" && method === "GET") return json(state.conversation);
+    if (path === "/v1/conversations/conv_1/messages") return json({ items: o.messages ?? [], nextCursor: null });
+    if (path === "/v1/conversations/conv_1/runs") {
+      const { content } = JSON.parse(String(init!.body)) as { content: string };
+      runs++;
+      return json({
+        run: { id: `run_${runs}`, conversationId: "conv_1", status: "running", createdAt: OLD },
+        userMessage: { id: `msg_u${runs}`, conversationId: "conv_1", role: "user", content, citations: [], status: "complete", feedback: null, createdAt: iso(-2000) },
+      });
+    }
+    const run = /^\/v1\/runs\/run_(\d+)\/events$/.exec(path);
+    if (run) return sse(o.runs?.[Number(run[1]) - 1] ?? [], `run_${run[1]}`);
+    if (path === "/v1/conversations/conv_1/handoff" && method === "POST")
+      return json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) });
+    if (path === "/v1/conversations/conv_1/events") {
+      const enc = new TextEncoder();
+      let push!: (frame: string) => void;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          push = (frame) => c.enqueue(enc.encode(frame));
+          push(`: ready\nid: 7\n\n`);
+          init!.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      follows.push({ signal: init!.signal!, push });
+      return { ok: true, status: 200, headers: new Headers(), body: stream } as unknown as Response;
+    }
+    return json({ error: { code: "not_found", message: "no" } }, 404);
+  }
   return {
     sent,
     follows,
@@ -265,13 +271,15 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     await until(() => w.button(HO.no));
     w.button(HO.no)!.click();
     await until(() => !w.card());
-    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+    // The answer stays as a line; the focus goes back to the input.
+    expect(w.notices()).toEqual([IT.offerNo]);
+    await until(() => w.root.activeElement === w.$(".ga-input"));
     w.person()!.click();
     await until(() => w.root.activeElement === w.card());
     w.card()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
     await until(() => !w.card());
     expect(w.$(".ga-panel")!.hidden).toBe(false);
-    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+    await until(() => w.root.activeElement === w.$(".ga-input"));
     await tick(50);
     expect(s.handoffs()).toEqual([]);
     expect(s.sent.filter((r) => r.method === "POST" && r.path !== "/v1/sessions").map((r) => r.path)).toEqual([]);
@@ -292,20 +300,25 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     });
     const w = tab();
     await until(() => w.$(".ga-input"));
+    listen(w);
     w.type("Voglio parlare con un operatore");
     await until(() => w.$(".ga-msg-assistant .ga-propose"));
     // Not an answer: nothing to rate or copy, no AI line of its own words.
     expect(w.$(".ga-msg-assistant .ga-actions")).toBeNull();
     expect(w.$(".ga-msg-assistant .ga-content")).toBeNull();
+    // What the visitor types next is not lost: the focus stays in the input; the question is read out once.
+    await tick(50);
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+    expect(w.said.filter((x) => x === HO.question)).toHaveLength(1);
     w.button(HO.yes)!.click();
     await until(() => s.handoffs().length === 1);
     expect(s.handoffs()[0]!.body).toEqual({ proposalId: "msg_a" });
-    // Answered: the question stays as a line, without buttons.
+    // Answered: the visitor's answer stays as a line, without buttons.
     await until(() => !w.$(".ga-propose"));
-    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(HO.question);
+    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
   });
 
-  it("the model's offer: its words, then the card; its step is not shown, and there is nothing to rate", async () => {
+  it("the model's offer: its words, then the card; its step is not shown; its words can be copied and rated", async () => {
     const said = "Per questa pratica posso metterti in contatto con l'ufficio.";
     const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: said, citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
     const reply = { id: "msg_b", conversationId: "conv_1", role: "assistant", content: "Prego.", citations: [], status: "complete", feedback: null, createdAt: iso(0) };
@@ -333,12 +346,13 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(answer.querySelector(".ga-content")!.textContent).toBe(said);
     expect(answer.querySelector(".ga-content")!.nextElementSibling!.className).toBe("ga-propose");
     expect(answer.textContent).not.toContain(IT.stepHandoff);
-    expect(answer.querySelector(".ga-actions")).toBeNull();
-    // The visitor writes on: the offer is past; its words stay, still nothing to rate.
+    expect(answer.querySelector(".ga-actions")).not.toBeNull();
+    // The visitor writes on: the offer is past; its words and their buttons stay, nothing of the card.
     w.type("Grazie, scrivo io");
     await until(() => w.$$(".ga-msg-assistant").length === 2 && !w.$(".ga-propose"));
     expect(answer.querySelector(".ga-content")!.textContent).toBe(said);
-    expect(answer.querySelector(".ga-actions")).toBeNull();
+    expect(answer.querySelector(".ga-actions")).not.toBeNull();
+    expect(answer.querySelector(".ga-system")).toBeNull();
   });
 
   it("outside operator hours the card also says when the team is back", async () => {
@@ -424,7 +438,7 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
       expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
       const box = w.busy()[0]!;
       expect(box.firstElementChild!.textContent).toBe(HO.busy);
-      expect([...box.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent, x.querySelector("b + span")!.textContent])).toEqual([
+      expect([...box.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent, x.querySelector(".ga-link-detail")!.textContent])).toEqual([
         [PAGE, IT.contactPage, "www.comune.example.com"],
         ["tel:+390612345678", IT.contactCall, "+39 06 1234 5678"],
         ["mailto:urp@comune.example.com", IT.contactMail, "urp@comune.example.com"],
@@ -504,5 +518,256 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
     await tick(1200);
     expect(w.busy()).toEqual([]);
     expect(w.$<HTMLTextAreaElement>(".ga-input")!.placeholder).toContain("Maria Rossi");
+  });
+});
+
+describe("the server's state and clock, the focus, the lines of an answered card (1.0.47)", () => {
+  const STORED = { "m-ai-a:wgt_1:conversation": "conv_1" };
+  const MIN = 60_000;
+  const message = (id: string, role: string, createdAt: string, more: Json = {}): Json => ({ id, conversationId: "conv_1", role, content: "", citations: [], status: "complete", feedback: null, createdAt, ...more });
+  const question = message("msg_u", "user", OLD, { content: "Mi serve un certificato" });
+  const offerRun = (createdAt: string): [string, Json][] => [
+    ["run.started", {}],
+    ["message.started", { messageId: "msg_a" }],
+    ["handoff.proposed", { messageId: "msg_a", ...HO, lang: "it" }],
+    ["message.completed", { message: message("msg_a", "assistant", createdAt, { handoffProposed: true }) }],
+    ["run.completed", { usage: null }],
+  ];
+  const reload = () => {
+    for (const handle of mounted.splice(0)) handle.destroy();
+    document.body.innerHTML = "";
+    return tab();
+  };
+
+  // ahead: how far the server's clock is ahead of the device's. The earlier request was cancelled a minute ago (server time).
+  for (const ahead of [0, 3 * MIN]) {
+    it(`an earlier request cancelled a minute ago: a typed request's card has its buttons (server clock ${ahead / MIN} min ahead)`, async () => {
+      server({
+        ahead,
+        conversation: conv({ handoffRequestedAt: iso(ahead - MIN), handoffEnded: "cancelled", handoffWaitingSince: null, handoffExpiresAt: null }),
+        messages: [question],
+        runs: [offerRun(iso(ahead))],
+      });
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      const w = tab();
+      await until(() => w.$(".ga-msg-user"));
+      w.type("Voglio parlare con un operatore");
+      await until(() => w.$(".ga-msg-assistant .ga-propose, .ga-msg-assistant .ga-system"));
+      await tick(50);
+      expect(w.button(HO.yes)).toBeDefined();
+    });
+  }
+
+  it("the device's clock 10 minutes ahead: the minutes waited are the server's, after Yes and after a reload", async () => {
+    const ahead = -10 * MIN;
+    const s = server({ ahead });
+    const w = tab();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
+    await until(() => w.button(HO.yes));
+    w.button(HO.yes)!.click();
+    await until(() => s.handoffs().length === 1 && !w.waitBar().hidden && s.follows.length === 1);
+    expect(w.$(".ga-wait-text")!.textContent).toBe(IT.handoffWaiting);
+    // The server says since when, by its clock.
+    s.update({ handoffRequestedAt: iso(ahead - 1000), handoffWaitingSince: iso(ahead - 1000), handoffExpiresAt: iso(ahead + 179_000) });
+    await tick(80);
+    expect(w.$(".ga-wait-text")!.textContent).toBe(IT.handoffWaiting);
+    // Two minutes later, by the server's clock: a reload says 2.
+    s.state.conversation = conv({ handoffRequestedAt: iso(ahead - 2 * MIN - 5000), handoffWaitingSince: iso(ahead - 2 * MIN - 5000), handoffExpiresAt: iso(ahead + MIN) });
+    const again = reload();
+    await until(() => !again.waitBar().hidden);
+    expect(again.$(".ga-wait-text")!.textContent).toBe(IT.handoffWaitingFor.replace("{n}", "2"));
+  });
+
+  it("handed back, asked again, the visitor asked the assistant meanwhile, then the end at the limit while no page showed it: the busy text after a reload", async () => {
+    const op = message("msg_op", "assistant", iso(-8 * MIN), { content: "Buongiorno, controllo.", author: { name: "Maria" } });
+    const q2 = message("msg_u2", "user", iso(-4 * MIN), { content: "Quali documenti servono?" });
+    const a2 = message("msg_a2", "assistant", iso(-4 * MIN + 5000), { content: "Serve un documento d'identità." });
+    // The server: the request's place in the queue is the hand-back (5 min ago); asked again 4.5 min ago; ended 1.5 min ago.
+    const ended = { handoffRequestedAt: iso(-5 * MIN), handoffAskedAt: iso(-4.5 * MIN), handoffEndedAt: iso(-1.5 * MIN), handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null };
+    server({ conversation: conv(ended), messages: [question, op, q2, a2] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.$$(".ga-msg-user").length === 2);
+    await tick(80);
+    expect(w.busy()).toHaveLength(1);
+  });
+
+  it("asked again after a hand-back by the assistant's offer, which ended at its limit: after a reload the busy text, the offer answered", async () => {
+    const op = message("msg_op", "assistant", iso(-18 * MIN), { content: "Buongiorno, controllo.", author: { name: "Maria" } });
+    const again = message("msg_u2", "user", iso(-6 * MIN), { content: "Voglio parlare con un operatore" });
+    const offer = message("msg_a2", "assistant", iso(-6 * MIN + 1000), { handoffProposed: true });
+    const ended = { handoffRequestedAt: iso(-15 * MIN), handoffAskedAt: iso(-5.5 * MIN), handoffEndedAt: iso(-2.5 * MIN), handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null };
+    server({ conversation: conv(ended), messages: [question, op, again, offer] });
+    // Another browser's answer, or none kept: the server alone says the offer was answered.
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.$$(".ga-msg-user").length === 2);
+    await tick(80);
+    expect({ busy: w.busy().length, card: !!w.card() }).toEqual({ busy: 1, card: false });
+  });
+
+  it("the conversation went on after the end at the limit: no busy text after a reload", async () => {
+    const later = message("msg_u2", "user", iso(-MIN), { content: "Quali documenti servono?" });
+    server({ conversation: conv({ handoffRequestedAt: iso(-10 * MIN), handoffAskedAt: iso(-10 * MIN), handoffEndedAt: iso(-7 * MIN), handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null }), messages: [question, later] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.$$(".ga-msg-user").length === 2);
+    await tick(80);
+    expect(w.busy()).toEqual([]);
+  });
+
+  it("an offer accepted whose request then ended at its limit is not offered again after a reload (the server's times)", async () => {
+    const offer = message("msg_a", "assistant", iso(-5 * MIN), { handoffProposed: true });
+    server({ conversation: conv({ handoffRequestedAt: iso(-4 * MIN), handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null }), messages: [question, offer] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.$(".ga-msg-assistant"));
+    await tick(80);
+    expect(w.card()).toBeNull();
+  });
+
+  it("the assistant's open offer closes when a person joins", async () => {
+    const s = server({ conversation: conv(), messages: [question, message("msg_a", "assistant", iso(-MIN), { handoffProposed: true })] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.card() && s.follows.length === 1);
+    s.update({ mode: "human", agentName: "Maria Rossi", handoffRequestedAt: null, handoffWaitingSince: null, handoffExpiresAt: null });
+    await until(() => w.notices().includes(IT.agentJoined.replace("{name}", "Maria Rossi")));
+    await tick(50);
+    expect(w.card()).toBeNull();
+  });
+
+  it("the card has the focus and a person joins: the focus stays in the panel, on the input", async () => {
+    const s = server({ conversation: conv(), messages: [question] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.person()?.hidden === false && s.follows.length === 1);
+    w.person()!.click();
+    await until(() => w.card() && w.root.activeElement === w.card());
+    s.update({ mode: "human", agentName: "Maria Rossi", handoffRequestedAt: iso(-1000), handoffWaitingSince: null, handoffExpiresAt: null });
+    await until(() => w.notices().includes(IT.agentJoined.replace("{name}", "Maria Rossi")));
+    expect(w.card()).toBeNull();
+    await until(() => w.root.activeElement === w.$(".ga-input"));
+  });
+
+  it("Yes pressed twice quickly sends one request", async () => {
+    const s = server();
+    const w = tab();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
+    await until(() => w.button(HO.yes));
+    const yes = w.button(HO.yes)!;
+    yes.click();
+    yes.click();
+    await until(() => s.handoffs().length >= 1 && w.$(".ga-handoff"));
+    await tick(80);
+    expect(s.handoffs()).toHaveLength(1);
+  });
+
+  it("the person button's card answered: one line of the answer, kept after a reload, as for the assistant's offer", async () => {
+    const s = server({ conversation: conv(), messages: [question] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    let w = tab();
+    await until(() => w.person()?.hidden === false && s.follows.length === 1);
+    w.person()!.click();
+    await until(() => w.button(HO.yes));
+    w.button(HO.yes)!.click();
+    await until(() => w.$(".ga-handoff"));
+    expect(w.notices()).toEqual([IT.offerYes]);
+    w = reload();
+    await until(() => w.$(".ga-handoff"));
+    expect(w.notices()).toEqual([IT.offerYes]);
+  });
+
+  it("the assistant's offer answered No: its line after a reload, not offered again", async () => {
+    server({ conversation: conv(), messages: [question, message("msg_a", "assistant", iso(-MIN), { handoffProposed: true })] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    let w = tab();
+    await until(() => w.card());
+    w.button(HO.no)!.click();
+    await until(() => !w.card());
+    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerNo);
+    w = reload();
+    await until(() => w.$(".ga-msg-assistant .ga-system"));
+    expect(w.card()).toBeNull();
+    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerNo);
+  });
+
+  it("while the strip shows the wait, the header does not say it again; the strip says the assistant can still help (not while paused)", async () => {
+    server({ conversation: conv({ handoffRequestedAt: iso(-MIN), handoffWaitingSince: iso(-MIN), handoffExpiresAt: iso(2 * MIN) }), messages: [question] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => !w.waitBar().hidden);
+    expect(w.$(".ga-wait-more")!.textContent).toBe(IT.handoffMeanwhile);
+    expect(w.$(".ga-wait-more")!.hidden).toBe(false);
+    expect(w.$(".ga-subtitle")!.textContent).toBe("");
+  });
+
+  it("the person button while waiting: the focus goes to the cancel button", async () => {
+    server({ conversation: conv({ handoffRequestedAt: iso(-MIN), handoffWaitingSince: iso(-MIN), handoffExpiresAt: iso(2 * MIN) }), messages: [question] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => !w.waitBar().hidden);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.$(".ga-wait button"));
+  });
+
+  it("long contacts break only after . @ / and -; the handoff message's link shows the same short text", async () => {
+    const page = "https://www.comune.sanmartinobuonalbergo.example.it/amministrazione-trasparente/uffici/contatti";
+    const email = "ufficio.relazioni.pubblico@comune.sanmartinobuonalbergo.example.it";
+    const s = server({
+      config: config({ url: page, email }),
+      conversation: conv({ handoffRequestedAt: iso(-179_000), handoffWaitingSince: iso(-179_000), handoffExpiresAt: iso(1000) }),
+      messages: [question],
+      route: (path, method) => (path === "/v1/conversations/conv_1/handoff" && method === "POST" ? json({ message: "Un operatore ti risponderà qui.", url: page, requestedAt: iso(0), expiresAt: iso(MIN) }) : undefined),
+    });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => s.follows.length === 1);
+    s.update({ handoffRequestedAt: iso(-180_000), handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null });
+    await until(() => w.busy().length === 1);
+    const details = [...w.busy()[0]!.querySelectorAll(".ga-link-detail")];
+    expect(details.map((d) => d.textContent)).toEqual(["www.comune.sanmartinobuonalbergo.example.it", "+39 06 1234 5678", email]);
+    // A line may break only after a dot, @, / or -.
+    expect(details[2]!.innerHTML).toBe(email.replace(/[.@/-]/g, "$&<wbr>"));
+    w.person()!.click();
+    await until(() => w.button(HO.yes));
+    w.button(HO.yes)!.click();
+    await until(() => w.$(".ga-handoff:not(.ga-busy) a"));
+    expect(w.$(".ga-handoff:not(.ga-busy) a")!.textContent).toContain("www.comune.sanmartinobuonalbergo.example.it");
+    expect(w.$(".ga-handoff:not(.ga-busy) a")!.textContent).not.toContain("contatti");
+  });
+});
+
+describe("the model's offer answered (1.0.47)", () => {
+  it("Yes: the visitor's answer under the assistant's words, also after a reload", async () => {
+    const said = "Per questa pratica posso metterti in contatto con l'ufficio.";
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: said, citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
+    const asked = { id: "msg_u1", conversationId: "conv_1", role: "user", content: "Orari dell'anagrafe", citations: [], status: "complete", feedback: null, createdAt: iso(-2000) };
+    const s = server({
+      // What a reload loads.
+      messages: [asked, message],
+      runs: [[
+        ["message.started", { messageId: "msg_a" }],
+        ["message.delta", { messageId: "msg_a", text: said }],
+        ["handoff.proposed", { messageId: "msg_a", ...HO, lang: "it" }],
+        ["message.completed", { message }],
+        ["run.completed", { usage: null }],
+      ]],
+    });
+    let w = tab();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.button(HO.yes));
+    w.button(HO.yes)!.click();
+    await until(() => s.handoffs().length === 1 && !w.card());
+    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
+    s.state.conversation = conv({ handoffRequestedAt: iso(0), handoffWaitingSince: iso(0), handoffExpiresAt: iso(179_000) });
+    for (const handle of mounted.splice(0)) handle.destroy();
+    document.body.replaceChildren();
+    w = tab();
+    await until(() => w.$(".ga-msg-assistant .ga-system"));
+    expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
   });
 });

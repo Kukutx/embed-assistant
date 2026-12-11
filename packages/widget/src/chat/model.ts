@@ -19,13 +19,14 @@ export interface ProposalTexts {
 
 /**
  * The assistant offers the visitor a person (1.0.47): the card with Yes and No while `open` (`busy` while Yes is sent);
- * a past offer shows no buttons. `texts`: the run's, else the settings' at the time it is drawn. `focus`: the card takes
- * the focus once drawn (a new offer, not one loaded again).
+ * a past offer shows the visitor's answer (`said`: Yes or No), else its question. `texts`: the run's, else the settings'
+ * at the time it is drawn. `focus`: the card takes the focus once drawn (the person button's).
  */
 export interface Proposal {
   open: boolean;
   busy?: boolean;
   focus?: boolean;
+  said?: "y" | "n" | undefined;
   texts?: ProposalTexts;
 }
 

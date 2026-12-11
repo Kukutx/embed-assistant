@@ -118,6 +118,7 @@ function setup(o: Setup = {}) {
     set: (k: string, v: string | null, w?: string) => void (v === null ? at(w).delete(k) : at(w).set(k, v)),
     sweep: vi.fn(),
     newIdempotencyKey: () => "key_1",
+    now: () => Date.now(),
     canStart: vi.fn(async () => true),
     createConversation: vi.fn(async () => conv()),
     uploadAttachment: vi.fn(async (_c: string, _b: Blob, name: string) => ({ id: `att_${name}`, mediaType: "image/png", name, size: 1 })),
@@ -2587,34 +2588,25 @@ describe("a request for a person, across pages and reloads", () => {
     expect(kept.store.has("handoff")).toBe(true);
   });
 
-  it("two tabs of one conversation keep each notice once; the long-wait line shows in one tab only", async () => {
-    vi.useFakeTimers();
-    try {
-      const items = [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })];
-      const a = setup();
-      await a.chat.send("Q1");
-      await a.chat.human.request();
-      const b = setup({ shared: a.store });
-      b.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
-      b.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: new Date().toISOString(), handoffEnded: null }));
-      await b.chat.load("conv_1");
-      await vi.advanceTimersByTimeAsync(121_000);
-      const waitLines = (s: ReturnType<typeof setup>) => s.chat.messages.filter((m) => m.content === T.handoffWaitLong).length;
-      expect(waitLines(a) + waitLines(b)).toBe(1);
-      for (const s of [a, b]) s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
-      // A reload in either tab: each notice once.
-      const c = setup({ shared: a.store });
-      c.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
-      c.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
-      await c.chat.load("conv_1");
-      expect(c.chat.messages.filter((m) => m.role === "notice").map((m) => m.handoff?.message ?? m.content)).toEqual([
-        "A person will answer here.",
-        T.handoffWaitLong,
-        T.agentJoined.replace("{name}", "Maria"),
-      ]);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("two tabs of one conversation keep each notice once", async () => {
+    const items = [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })];
+    const a = setup();
+    await a.chat.send("Q1");
+    await a.chat.human.request();
+    const b = setup({ shared: a.store });
+    b.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
+    b.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: new Date().toISOString(), handoffEnded: null }));
+    await b.chat.load("conv_1");
+    for (const s of [a, b]) s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    // A reload in either tab: each notice once.
+    const c = setup({ shared: a.store });
+    c.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
+    c.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
+    await c.chat.load("conv_1");
+    expect(c.chat.messages.filter((m) => m.role === "notice").map((m) => m.handoff?.message ?? m.content)).toEqual([
+      "A person will answer here.",
+      T.agentJoined.replace("{name}", "Maria"),
+    ]);
   });
 
   it("repeats are kept: asking twice, a person joining again after handing back; in their order after a reload", async () => {
@@ -2651,7 +2643,7 @@ describe("a request for a person, across pages and reloads", () => {
       const t = () => (JSON.parse(s.store.get("handoff")!) as { t: number }).t;
       const asked = t();
       await vi.advanceTimersByTimeAsync(HANDOFF_NOTE_MAX_MS - 60_000);
-      // Each page view saves the unread count and where the conversation's stream starts; the long-wait line was noted.
+      // Each page view saves the unread count and where the conversation's stream starts.
       s.chat.human.keep({ u: 1 });
       s.chat.human.keep({ e: "9" });
       expect(t()).toBe(asked);
@@ -2668,31 +2660,14 @@ describe("a request for a person, across pages and reloads", () => {
     }
   });
 
-  it("after a long wait while the widget is paused: no line saying the assistant can still help (1.0.46)", async () => {
+  it("a long wait adds nothing to the conversation (1.0.47: the strip says from the start that the assistant can still help)", async () => {
     vi.useFakeTimers();
     try {
       const s = setup();
       await s.chat.human.request();
-      s.view.pausedOnScreen.mockReturnValue(true);
-      await vi.advanceTimersByTimeAsync(121_000);
-      expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("after a long wait, a line says the assistant can still help; once per request", async () => {
-    vi.useFakeTimers();
-    try {
-      const s = setup();
-      await s.chat.human.request();
-      await vi.advanceTimersByTimeAsync(119_000);
-      expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffWaitLong });
-      s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW }) }));
-      await vi.advanceTimersByTimeAsync(300_000);
-      expect(s.chat.messages.filter((m) => m.content === T.handoffWaitLong)).toHaveLength(1);
+      const notices = s.chat.messages.filter((m) => m.role === "notice").length;
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(s.chat.messages.filter((m) => m.role === "notice")).toHaveLength(notices);
       // A person joins: no more waiting.
       s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
       expect(s.chat.human.pending).toBe(false);
@@ -2764,13 +2739,48 @@ describe("the limit on a wait for a person (1.0.47)", () => {
     expect(busy(s)).toEqual([]);
   });
 
-  it("with the limit near, no line saying the visitor can keep asking meanwhile; with a long limit, as before", async () => {
-    const s = await asked(3);
-    await vi.advanceTimersByTimeAsync(179_000);
-    expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
-    const long = await asked(30);
-    await vi.advanceTimersByTimeAsync(121_000);
-    expect(long.chat.messages.filter((m) => m.content === T.handoffWaitLong)).toHaveLength(1);
+  it("the device's clock 10 minutes ahead of the server's: the server is asked after the server's limit, not at once", async () => {
+    const SKEW = 10 * 60_000;
+    vi.setSystemTime(Date.parse(NOW) + SKEW);
+    const s = setup({ cfg: cfg() });
+    // The server's time, as its answers tell (client.ts: their Date header).
+    Object.assign(s.client, { now: () => Date.now() - SKEW });
+    s.client.handoff.mockResolvedValueOnce({ message: "A person will answer here.", url: null, requestedAt: NOW, expiresAt: at(180_000) } as never);
+    const waiting = conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: null, handoffWaitingSince: NOW, handoffExpiresAt: at(180_000) });
+    // Until the server's limit it says the visitor waits; after it, that the wait ended.
+    s.client.getConversation.mockImplementation(async () => (Date.now() - SKEW < Date.parse(NOW) + 180_000 ? waiting : ended("expired")));
+    await s.chat.human.request();
+    expect(s.chat.human.waitingSince).toBe(Date.now() - SKEW);
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(s.client.getConversation).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.client.getConversation).toHaveBeenCalledTimes(1);
+    expect({ pending: s.chat.human.pending, busy: busy(s).length }).toEqual({ pending: false, busy: 1 });
+  });
+
+  it("a check at the limit answered after a newer event (a person joined): its older answer changes nothing", async () => {
+    const s = await asked();
+    let answer!: (c: Conversation) => void;
+    s.client.getConversation.mockImplementationOnce(() => new Promise<Conversation>((r) => (answer = r)));
+    await vi.advanceTimersByTimeAsync(180_000 + EXPIRY_CHECK_MS);
+    expect(s.client.getConversation).toHaveBeenCalledTimes(1);
+    // The server read the conversation (still waiting) just before a person joined; the join's event arrives first.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW, handoffEnded: null, handoffWaitingSince: null, handoffExpiresAt: null }) }));
+    answer(conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: null, handoffWaitingSince: NOW, handoffExpiresAt: at(180_000) }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const notices = s.chat.messages.filter((m) => m.role === "notice" && m.content).map((m) => m.content);
+    expect({ mode: s.chat.human.mode, notices }).toEqual({ mode: "human", notices: [T.agentJoined.replace("{name}", "Maria")] });
+    expect(s.client.getConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("the end at the limit while the chat is closed: one unread item, read out as the busy text", async () => {
+    const s = await asked();
+    s.conversation.push(cev("conversation.updated", { conversation: ended("expired") }));
+    expect(s.view.unread).toHaveBeenCalledExactlyOnceWith(BUSY);
+    // A cancel is the visitor's own doing: nothing unread.
+    const c = await asked();
+    c.conversation.push(cev("conversation.updated", { conversation: ended("cancelled") }));
+    expect(c.view.unread).not.toHaveBeenCalled();
   });
 
   it("cancelled: the visitor is told once, also when the server's event follows", async () => {

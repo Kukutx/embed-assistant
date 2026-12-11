@@ -251,8 +251,9 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 /* while a request for a person waits (1.0.47): the minutes waited and the cancel button, above the composer */
 .ga-wait{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;flex:none;margin:6px 12px 0;padding:6px 8px 6px 12px;background:var(--ga-surface);color:var(--ga-fg);
   font-size:var(--ga-font-size-sm);line-height:1.45;border-radius:var(--ga-radius-md)}
-.ga-wait-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ga-accent)}
-.ga-wait-text{flex:1 1 12em;min-width:0}
+.ga-wait-dot{flex:none;align-self:flex-start;width:8px;height:8px;margin-top:calc(.725em - 4px);border-radius:50%;background:var(--ga-accent)}
+.ga-wait-body{flex:1 1 12em;min-width:0;display:flex;flex-direction:column}
+.ga-wait-more{color:var(--ga-muted);font-size:var(--ga-font-size-xs)}
 .ga-wait .ga-link-btn{flex:none;margin-inline-start:auto;min-height:32px}
 
 /* composer */
@@ -325,7 +326,7 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 /* The team's message keeps its own lines; a line in the visitor's language before it is small and grey, as notices are. */
 .ga-handoff>span{white-space:pre-line}
 .ga-handoff>.ga-handoff-lead{color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin-bottom:-4px}
-.ga-handoff a{color:var(--ga-accent-link)}
+.ga-handoff a{max-width:100%;color:var(--ga-accent-link);overflow-wrap:anywhere}
 .ga-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ga-system{text-align:center;color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin:4px 0}
 /* an offer of a person (1.0.47): the question, what happens, Yes and No */

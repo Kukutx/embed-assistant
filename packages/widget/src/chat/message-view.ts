@@ -36,8 +36,6 @@ export interface MessageDeps {
   focusInput(): void;
   /** The visitor's answer to an offer of a person (1.0.47): Yes asks for one, No sends nothing. */
   answer(vm: ViewMessage, yes: boolean): void;
-  /** A new offer's card takes the focus, unless the visitor is busy elsewhere (typing, or outside the chat). */
-  focusCard(card: HTMLElement): void;
 }
 
 export class MessageView {
@@ -220,8 +218,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     wrap.appendChild(list);
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
-  // An offer of a person with the assistant's words (1.0.47): the card after them, before the line under the message.
-  const offer = vm.proposal?.open && done ? proposalCard(d, vm, kept) : null;
+  // An offer of a person with the assistant's words (1.0.47): the card after them, before the line under the message; once
+  // answered, the visitor's answer (one gone by leaves the words alone).
+  const offer = (vm.proposal?.open || vm.proposal?.said) && done ? proposalCard(d, vm, kept) : null;
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
   const content = h("div", { class: `ga-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ga-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
@@ -268,8 +267,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const text = bare(vm.content);
   const repeats = !!said && text.includes(said);
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
-  // An offer of a person is not an answer (1.0.47): nothing to rate.
-  if (done && vm.content && !vm.author && !vm.proposal && !(said && text === said)) wrap.appendChild(actions(d, vm));
+  // An offer of a person alone is not an answer (1.0.47): nothing to copy or rate; the assistant's words with it are.
+  if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
   if (done && vm.suggestions.length && !chat.answering && last && d.nav.view !== "paused") {
     const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
@@ -326,9 +325,22 @@ function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
     ...parts.map((p, i) => h("span", { class: i < parts.length - 1 ? "ga-handoff-lead" : undefined, lang: p.lang, text: p.text })),
   );
   const href = ho.url ? webUrl(ho.url) : null;
-  if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
+  if (href) box.appendChild(link(t, href, "inline", {}, ...site(href)));
   return box;
 }
+
+/**
+ * A link's short text: its site's name (an address of mailto: by itself), breaking over lines only after . @ / and -
+ * (the same in the handoff message and the contacts).
+ */
+const site = (href: string) => breakable(new URL(href).host || new URL(href).pathname);
+
+/** A contact's text, breaking over lines only after . @ / and - (never inside a word). */
+const breakable = (s: string) =>
+  s
+    .replace(/[.@/-]/g, "$&\n")
+    .split("\n")
+    .flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 
 /**
  * An offer of a person (1.0.47): the question, what happens, Yes and No; Escape is No. A group named by its question, so
@@ -339,7 +351,8 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
   const p = vm.proposal!;
   const x = cardTexts(d.env, p.texts);
   if (!x) return h("span");
-  if (!p.open) return h("div", { class: "ga-system", lang: x.lang, text: x.question });
+  // Answered: what the visitor chose, in the widget's language; else its question, in the card's.
+  if (!p.open) return p.said ? h("div", { class: "ga-system", text: p.said === "y" ? d.env.t.offerYes : d.env.t.offerNo }) : h("div", { class: "ga-system", lang: x.lang, text: x.question });
   const q = h("p", { class: "ga-propose-q", id: `ga-pq-${vm.key}`, text: x.question });
   const line = h("p", { class: "ga-propose-line", id: `ga-pl-${vm.key}`, text: x.line });
   // Outside operator hours: when the team is back, in the language in use (the run's texts may be in another).
@@ -364,11 +377,11 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
   const again = kept && (kept === "card" ? card : kept === "yes" ? yes : kept === "no" ? no : null);
   if (again) requestAnimationFrame(() => again.isConnected && again.focus({ preventScroll: true }));
   else if (p.focus)
-    // Once on screen (not before: the message may be drawn again first).
+    // The person button's card, once on screen (not before: the message may be drawn again first).
     requestAnimationFrame(() => {
       if (!card.isConnected || !p.focus) return;
       p.focus = false;
-      d.focusCard(card);
+      card.focus({ preventScroll: true });
     });
   return card;
 }
@@ -377,20 +390,20 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
 function busyBox(env: Env, text: string): HTMLElement {
   const t = env.t;
   const ho = env.cfg?.handoff;
-  const items: [icon: string, label: string, detail: string, href: string | null][] = [];
+  const items: [icon: string, label: string, detail: (Node | string)[], href: string][] = [];
   if (ho?.afterWait === "contacts") {
     const page = webUrl(ho.url);
-    // The page by its site's name (an address of mailto: by itself): a long path would break over lines.
-    if (page) items.push(["link", t.contactPage, new URL(page).host || new URL(page).pathname, page]);
+    // The page by its site's name: a long path would take lines.
+    if (page) items.push(["link", t.contactPage, site(page), page]);
     // Phone and e-mail as the server checked them when they were saved.
-    if (ho.phone) items.push(["phone", t.contactCall, ho.phone, `tel:${ho.phone.replace(/[^\d+]/g, "")}`]);
-    if (ho.email) items.push(["mail", t.contactMail, ho.email, `mailto:${ho.email}`]);
+    if (ho.phone) items.push(["phone", t.contactCall, [ho.phone], `tel:${ho.phone.replace(/[^\d+]/g, "")}`]);
+    if (ho.email) items.push(["mail", t.contactMail, breakable(ho.email), `mailto:${ho.email}`]);
   }
   const box = h("div", { class: "ga-handoff ga-busy" }, h("span", { text }));
   if (items.length) {
     const list = h("div", { class: "ga-links" });
     for (const [icon, label, detail, href] of items) {
-      const a = link(t, href!, "card", { class: "ga-link-card" }, h("span", { class: "ga-link-text" }, h("b", { text: label }), h("span", { dir: "ltr", text: detail })));
+      const a = link(t, href, "card", { class: "ga-link-card" }, h("span", { class: "ga-link-text" }, h("b", { text: label }), h("span", { class: "ga-link-detail", dir: "ltr" }, ...detail)));
       a.insertAdjacentHTML("afterbegin", LINK_ICONS[icon]!);
       list.appendChild(a);
     }

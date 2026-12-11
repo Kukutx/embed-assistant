@@ -67,8 +67,8 @@ export interface ChatView {
   ackVersion(): string | null;
   /** Asks for the acknowledgement; `details`: the notice the server sent with its refusal. */
   askAck(details?: unknown): void;
-  /** A person on the team wrote (an unread badge while the panel is closed). */
-  unread(): void;
+  /** A person on the team wrote, or nobody joined in time (`text`, read out): an unread badge while the panel is closed. */
+  unread(text?: string): void;
   /**
    * Files the server did not take: back in the tray with the reason, and the question back in the box.
    * `off`: files cannot be attached in this chat at all.
@@ -973,12 +973,14 @@ export class ChatController {
         break;
       case "handoff.proposed": {
         // The assistant offers a person (1.0.47): nothing was sent to the team; the card asks the visitor. Its step is no
-        // step of its own ("Contacting the team" would say what did not happen). A new offer takes the focus.
+        // step of its own ("Contacting the team" would say what did not happen). It does not take the focus.
         const { messageId, ...texts } = e.data;
         vm.id ??= messageId;
         vm.tools = vm.tools.filter((x) => x.title !== this.d.env.t.stepHandoff);
         const open = this.human.offered(vm);
-        vm.proposal = { open, texts, focus: open && !replay };
+        vm.proposal = { open, texts };
+        // The focus stays where the visitor types; the question is read out once.
+        if (open && !replay) view.announce(texts.question);
         break;
       }
       case "handoff.requested": {
