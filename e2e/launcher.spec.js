@@ -459,10 +459,16 @@ test("beside the picture with text: the hint takes the bubble's place, and a poi
   await expect(hint(page)).toHaveAttribute("role", "status");
   await expect(label).toHaveCSS("visibility", "hidden");
   expect(await label.boundingBox()).toEqual(box);
+  // Closed with its ×, over the bubble's place: the greeting does not come back under the pointer that closed it.
   await page.getByRole("button", { name: "Dismiss" }).click();
-  await expect(label).toHaveCSS("visibility", "visible");
-  // The pointer on the far end of the bubble (the greeting is shorter): it shows and stays, the button keeps its size.
   await page.clock.resume();
+  await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 3 });
+  await page.waitForTimeout(300);
+  await expect(label).toHaveCSS("visibility", "visible");
+  await expect(hint(page)).toHaveCount(0);
+  // The pointer leaves, then rests on the far end of the bubble (the greeting is shorter): it shows and stays, the
+  // button keeps its size.
+  await page.mouse.move(box.x - 200, box.y - 200);
   await page.mouse.move(box.x + 8, box.y + box.height / 2);
   await expect(hintText(page)).toHaveText("Hi!");
   // Hovered, the button rises by 1 px as today's does (a short transition); then it stays put.

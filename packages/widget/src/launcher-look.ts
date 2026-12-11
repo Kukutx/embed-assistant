@@ -181,6 +181,8 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   /** The pointer on the button; the focus on it. */
   let hovered = false;
   let focused = false;
+  /** The hint was closed with its × right over the button: no greeting comes back until the pointer has left it. */
+  let shut = false;
   /** The hint on screen: "auto" (by itself, with its close button) or "hover" (pointer or focus); null without one. */
   let shown: "auto" | "hover" | null = null;
   // Open: the chat UI marks the button so (the loader's own state is not shared).
@@ -307,7 +309,11 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       close.className = "ga-teaser-close";
       close.textContent = "×";
       close.setAttribute("aria-label", LAUNCHER_TEXTS[known][1]);
-      close.addEventListener("click", end);
+      close.addEventListener("click", (e) => {
+        end();
+        const r = launcher.getBoundingClientRect();
+        shut = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      });
       hint.append(body, close, ask);
       hint.addEventListener("pointerenter", () => {
         onHint = true;
@@ -384,13 +390,13 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     launcher.addEventListener("pointerenter", (e) => {
       if (e.pointerType == "touch") return;
       hovered = true;
-      if (hover && !shown) show(0, "hover");
+      if (hover && !shown && !shut) show(0, "hover");
       else clearTimeout(leave);
       paint();
     });
     launcher.addEventListener("pointerleave", (e) => {
       if (e.pointerType == "touch") return;
-      hovered = false;
+      hovered = shut = false;
       away();
     });
   }

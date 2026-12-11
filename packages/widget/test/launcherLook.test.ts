@@ -717,6 +717,24 @@ describe("after the review of 1.0.47", () => {
     expect(hintText()).toBe("Orari?");
   });
 
+  it("a hint closed with its × over the button does not come back under the resting pointer; leaving and coming back shows the greeting", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    await load({ ...capsule, teaser: "Ciao!", teaserDelay: 1, teaserOnHover: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hintText()).toBe("Ciao!");
+    // Beside the picture the hint is in the bubble's place: once it goes, the pointer that closed it is on the button.
+    const r = launcher().getBoundingClientRect();
+    hint()!.querySelector(".ga-teaser-close")!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left, clientY: r.top }));
+    expect(hint()).toBeNull();
+    pointer(launcher(), "pointerenter");
+    expect(hint()).toBeNull();
+    expect(launcher().classList.contains("ga-hint-on")).toBe(false);
+    pointer(launcher(), "pointerleave");
+    pointer(launcher(), "pointerenter");
+    expect(hintText()).toBe("Ciao!");
+  });
+
   it("a greeting shown on keyboard focus stays while the focus is on the button, also over a rotating line's time", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     recordingApp();
