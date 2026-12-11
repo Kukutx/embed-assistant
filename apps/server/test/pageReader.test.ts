@@ -382,6 +382,15 @@ describe("page reader", () => {
     expect(readMain(`<div>${indexList}${indexParagraphs}</div>${threeSections}`)).toBe(threeSectionsText);
   });
 
+  it("keeps the heading before an index when the element that holds it has a second heading, even an empty one", () => {
+    expect(readMain(`<div><h3>Indice</h3><h4></h4></div>${indexList}${threeSections}`)).toBe(`### Indice\n\n${threeSectionsText}`);
+  });
+
+  it("does not count a link whose section has no heading as naming it", () => {
+    const body = `<p><a href="#a">Uno</a></p><p><a href="#b">Due</a></p><p><a href="#c">Uno</a></p><h2 id="a">Uno</h2><h2 id="b">Due</h2><span id="c">testo</span>`;
+    expect(readMain(body)).toBe("Uno\n\nDue\n\nUno\n\n## Uno\n\n## Due\n\ntesto");
+  });
+
   it("reads sitemap addresses with XML's character references only", () => {
     // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
     // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
@@ -490,7 +499,13 @@ describe("reading time", () => {
   });
 
   it("reads JSON-LD scripts left unclosed, and script tags without an end", () => {
-    for (const html of [page('<script type="application/ld+json">{}'.repeat(40000)), page("<script ".repeat(60000))]) {
+    const tags = [
+      page('<script type="application/ld+json">{}'.repeat(40000)),
+      page("<script ".repeat(60000)),
+      page(`${"<script ".repeat(300000)}>`),
+      page(`${"<script>".repeat(200000)}type=application/ld+json`),
+    ];
+    for (const html of tags) {
       let published: string | null = "";
       expect(ms(() => ({ published } = extractPage(html, `${site}/p`)))).toBeLessThan(2000);
       expect(published).toBeNull();
