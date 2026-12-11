@@ -519,6 +519,62 @@ test("the Resume confirmation cuts a long notice at a whole word only when that 
   }
 });
 
+test("the Resume confirmation counts only notices, cuts a notice only past 80 characters and at a space only from the 40th, and wraps a long address inside its box on a narrow screen", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const stamp = Date.now() % 100000;
+  const W = {
+    // Italian texts without a notice: nothing stays.
+    other: [`Resume other texts widget ${stamp}`, {}, { it: { subtitle: "Ciao", intro: "Benvenuti." } }],
+    // The last space within 80 characters is the 41st character (index 40): cut there; one earlier: cut at 80.
+    at40: [`Resume space at 40 widget ${stamp}`, { notice: `${"a".repeat(40)} ${"b".repeat(60)}` }],
+    at39: [`Resume space at 39 widget ${stamp}`, { notice: `${"a".repeat(39)} ${"b".repeat(61)}` }],
+    // 80 characters are shown whole; 81 are cut.
+    len80: [`Resume 80 characters widget ${stamp}`, { notice: "y".repeat(80) }],
+    len81: [`Resume 81 characters widget ${stamp}`, { notice: "y".repeat(81) }],
+    // A web address no browser breaks by itself (letters and dots only).
+    address: [`Resume address widget ${stamp}`, { notice: "Write to www.registryofficecertificates.example.com.onlinerequests.todayandtomorrow.info" }],
+  };
+  const ids = [];
+  for (const [name, theme, texts] of Object.values(W)) ids.push(await own.make(name, theme, texts));
+  try {
+    for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
+    await signIn(page);
+    await openPage(page, "widgets");
+    const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    const box = confirm.locator(".notice-stays .tool-text");
+    const resume = async (key) => {
+      await widgetRow(page, W[key][0]).getByRole("button", { name: "Resume" }).click();
+      await expect(confirm.locator(".confirm > p")).toHaveText(`Resume "${W[key][0]}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`);
+    };
+    const cancel = () => confirm.getByRole("button", { name: "Cancel" }).click();
+
+    await resume("other");
+    await expect(confirm.locator(".notice-stays")).toHaveCount(0);
+    await cancel();
+    for (const [key, shown] of [
+      ["at40", `${"a".repeat(40)}…`],
+      ["at39", `${"a".repeat(39)} ${"b".repeat(40)}…`],
+      ["len80", "y".repeat(80)],
+      ["len81", `${"y".repeat(80)}…`],
+    ]) {
+      await resume(key);
+      expect(await box.textContent()).toBe(shown);
+      await cancel();
+    }
+
+    // A phone held upright: the address wraps inside the box, and nothing runs past the dialog's edge.
+    await page.setViewportSize({ width: 360, height: 740 });
+    await resume("address");
+    await expect(box).toBeVisible();
+    expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await confirm.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    await cancel();
+  } finally {
+    await own.remove();
+  }
+});
+
 test("paused during a conversation: the conversation stays readable, the paused text, notice and link in the input's place (1.0.46)", async ({ browser, request, baseURL }) => {
   const widgetId = await pausableWidget(request, baseURL, "Pause mid-conversation widget");
   const headers = { authorization: `Bearer ${seed().adminKey}` };
