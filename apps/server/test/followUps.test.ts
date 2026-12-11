@@ -171,6 +171,49 @@ describe("short follow-ups (unit)", () => {
     expect((await turnPassages(t.find, t.findWords, { query: "costo carta d'identità", question: c, history: history(REGISTRY) })).sources.map((x) => x.chunkId)).toEqual(["card"]);
   });
 
+  it("leaves out the follow-up's own words that no passage has, unless none of its words is anywhere", async () => {
+    const hours = passage("hours", "Orari dell'anagrafe: lunedì 8:30-12:30, martedì 8:30-12:30.", { documentId: "doc_registry" });
+    const intro = passage("intro", "L'anagrafe rilascia certificati di residenza.", { documentId: "doc_registry" });
+    const events = ["concerto", "mercatino"].map((x) => passage(x, `Lunedì ${x} in piazza.`));
+    for (const q of ["e lunedì invece?", "e invece lunedì?", "e lunedì allora?"]) {
+      // "invece" and "allora" are in no passage: the Monday hours come first, as for «e lunedì?».
+      const s = stub({ [q]: events, [`${REGISTRY} ${q}`]: [intro, hours] });
+      const r = await turnPassages(s.find, s.findWords, { query: q, question: q, history: history(REGISTRY) });
+      expect(r.sources.map((x) => x.chunkId), q).toEqual(["hours", "concerto", "intro", "mercatino"]);
+      expect(r.earlierOnly, q).toBe(1);
+      // Rewritten («orari lunedì»), the second search still gives them.
+      const w = stub({ "orari lunedì": events, [`${REGISTRY} ${q}`]: [intro, hours] });
+      const rw = await turnPassages(w.find, w.findWords, { query: "orari lunedì", question: q, history: history(REGISTRY) });
+      expect(rw.sources.map((x) => x.chunkId), q).toEqual(["hours", "concerto", "mercatino"]);
+      expect(rw.earlierOnly, q).toBe(0);
+    }
+    // None of its words anywhere: they all count, nothing is asked for; as written, the earlier topic only.
+    const passport = "e il passaporto?";
+    const a = stub({ [passport]: [], [`${REGISTRY} ${passport}`]: [intro, hours] });
+    const pa = await turnPassages(a.find, a.findWords, { query: passport, question: passport, history: history(REGISTRY) });
+    expect(pa.sources.map((x) => x.chunkId)).toEqual(["intro", "hours"]);
+    expect(pa.earlierOnly).toBe(2);
+    const b = stub({ passaporto: [], [`${REGISTRY} ${passport}`]: [intro, hours] });
+    expect((await turnPassages(b.find, b.findWords, { query: "passaporto", question: passport, history: history(REGISTRY) })).sources).toEqual([]);
+    // No words of its own at all: every passage counts as asked for.
+    const g = stub({ grazie: [], [`${REGISTRY} grazie`]: [intro, hours] });
+    const gr = await turnPassages(g.find, g.findWords, { query: "grazie", question: "grazie", history: history(REGISTRY) });
+    expect(gr.sources.map((x) => x.chunkId)).toEqual(["intro", "hours"]);
+    expect(gr.earlierOnly).toBe(0);
+  });
+
+  it("does not count as the earlier topic's a passage the follow-up's own search found as a copy", async () => {
+    const tari = passage("tari", "La TARI si paga in due rate.", { documentId: "doc_tari" });
+    const text = "Lo sportello dei tributi riceve su appuntamento.";
+    const copy = passage("desk", text, { documentId: "doc_desk" });
+    // The follow-up's own search kept another page's copy of the same text, with this one as its copy.
+    const kept = passage("home", text, { documentId: "doc_home", copies: [copy] });
+    const s = stub({ "e la TARI?": [tari, kept], [`${REGISTRY} e la TARI?`]: [copy] });
+    const r = await turnPassages(s.find, s.findWords, { query: "e la TARI?", question: "e la TARI?", history: history(REGISTRY) });
+    expect(r.sources.map((x) => x.chunkId)).toEqual(["tari", "desk"]);
+    expect(r.earlierOnly).toBe(0);
+  });
+
   it("goes on with the follow-up's own passages when the search with the previous question fails, and logs it", async () => {
     const own = [passage("a", "Lunedì concerto in piazza.")];
     const warned: unknown[][] = [];
@@ -332,6 +375,9 @@ describe.skipIf(!DB)("short follow-ups (postgres)", () => {
     // The events the follow-up finds alone fill the other places.
     expect(next!.sources.filter((x) => EVENTS.includes(x.title))).toHaveLength(next!.sources.length - 1);
     expect(next!.searched).toBe(`e lunedì? | ${REGISTRY} e lunedì?`);
+    // A word no page has does not lose them.
+    const [, instead] = await converse(REGISTRY, "e lunedì invece?");
+    expect(mondayHours(instead!.sources[0]!)).toBe(true);
   });
 
   /** The passages of «e la TARI?» alone come first, in their order, with at most two of the earlier topic between them. */
@@ -404,6 +450,9 @@ describe.skipIf(!DB)("short follow-ups (postgres)", () => {
       // The Monday hours hold the follow-up's word: found for it, so not counted (the model did not search again).
       const [, monday] = await converse(REGISTRY, "e lunedì?");
       expect(monday!.unanswered).toBe(false);
+      // Without the rewrite, a word of thanks no page has gets only the earlier topic, uncited: counted too.
+      const [, thanks] = await converse(REGISTRY, "perfetto");
+      expect(thanks!.unanswered).toBe(true);
     } finally {
       model.cites = true;
     }

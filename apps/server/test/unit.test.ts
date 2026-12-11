@@ -477,6 +477,11 @@ describe("prompt", () => {
       "---\n**Fonti**\n1. [1] *Ufficio Anagrafe*\n2. [2] Eventi di dicembre.",
       "### Fonti consultate\n\n[1] Ufficio Anagrafe › Orari\n\n[2] - Eventi di dicembre",
       "[1] Orari",
+      // Indented lines, a rule and a label with a no-break space.
+      "  - [1]\n  - [2]",
+      "Fonti:\n  - [1] Ufficio Anagrafe\n  - [2] Eventi di dicembre",
+      "  ---\n[1][2]",
+      "Fonti:\u00a0[1] [2]",
     ]) {
       const answer = `${body}\n\n${tail}\n`;
       const r = citedAnswer(answer, office);

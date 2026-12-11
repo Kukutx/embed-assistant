@@ -97,9 +97,9 @@ export interface TurnPassages {
 /**
  * The passages for a turn: those found for its query and, for a short follow-up, also those found for the previous
  * question with it (`findWords`: by words only, no model called). First the passages of the second search that hold
- * more than half of the follow-up's own words: the earlier topic with what the follow-up asks ("e lunedì?": the
- * office's Monday hours), not the earlier topic with one word of a new one ("e gli orari della biblioteca?": the
- * registry's hours). Then the follow-up's own passages and, for a question searched as written (a rewritten one names
+ * more than half of the follow-up's own words (those some passage of either search has, when there are any): the
+ * earlier topic with what the follow-up asks ("e lunedì?", "e lunedì invece?": the office's Monday hours), not the
+ * earlier topic with one word of a new one ("e gli orari della biblioteca?": the registry's hours). Then the follow-up's own passages and, for a question searched as written (a rewritten one names
  * its topic already), the other passages of the earlier topic in turn, at most EARLIER_MOST of those when the
  * follow-up found passages itself: "e la TARI?" keeps the TARI first, and "e chi può chiederla?", whose words no page
  * has, still gets the earlier topic. Up to the passages of one search; the follow-up's own passages as they were when
@@ -120,12 +120,14 @@ export async function turnPassages(
     }),
   ]);
   if (!found) return { sources: own, also: null, earlierOnly: 0 };
-  const words = ownWords(p.question);
-  const asked = (x: SourcePassage) => {
-    if (!words.length) return true;
-    const have = new Set(searchTokens(`${x.title} ${x.heading ?? ""} ${x.content}`));
-    return 2 * words.filter((w) => termMatches(w, have)).length > words.length;
-  };
+  const read = new Map<SourcePassage, Set<string>>();
+  const wordsIn = (x: SourcePassage) => read.get(x) ?? read.set(x, new Set(searchTokens(`${x.title} ${x.heading ?? ""} ${x.content}`))).get(x)!;
+  // Words no passage of either search has ("invece" in "e lunedì invece?") say nothing about which passage was asked
+  // for, unless none of its words is anywhere ("e il passaporto?"): then all of them count, and nothing is asked for.
+  const all = ownWords(p.question);
+  const somewhere = all.filter((w) => [...own, ...found].some((x) => termMatches(w, wordsIn(x))));
+  const words = somewhere.length ? somewhere : all;
+  const asked = (x: SourcePassage) => !words.length || 2 * words.filter((w) => termMatches(w, wordsIn(x))).length > words.length;
   const first = found.filter(asked);
   const earlier = p.query === p.question ? found.filter((x) => !asked(x)).slice(0, own.length ? EARLIER_MOST : undefined) : [];
   if (!first.length && !earlier.length) return { sources: own, also, earlierOnly: 0 };
