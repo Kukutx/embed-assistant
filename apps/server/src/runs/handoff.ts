@@ -2,7 +2,7 @@ import type { HandoffResult, PageContext } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Actor } from "../auth/permissions.js";
 import type { Sql } from "../db/pool.js";
-import { getAssistant, handoffOf, toConversation, widgetPausedNow, type AssistantRow, type ConversationRow } from "../db/store.js";
+import { getAssistant, handoffOf, toConversation, waitExpiry, widgetPausedNow, type AssistantRow, type ConversationRow } from "../db/store.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
@@ -25,9 +25,9 @@ export interface HandoffParams {
   language?: VisitorLanguage | undefined;
   locales?: (string | null | undefined)[] | undefined;
   /**
-   * Only remind the team of the open request, never start one or put one back in the queue (1.0.47: a run that did not
-   * ask the visitor first because they were waiting). Without an open request on the locked row nothing changes, and
-   * the result is null.
+   * Only remind the team of the open request, never start one or put one back in the queue (1.0.47: a run of an
+   * assistant that asks first, which hands over only a visitor who waits). Without an open request on the locked row
+   * nothing changes, and the result is null: the run offers a person instead.
    */
   onlyOpen?: boolean | undefined;
 }
@@ -70,7 +70,7 @@ export async function requestHandoff(deps: HandoffDeps, p: HandoffParams): Promi
     if (conv.taken) return { at: conv.handoff_at, expires: null, notify: null, waiting: null };
     if (p.onlyOpen && (conv.fresh || conv.released)) return "none" as const;
     // Read after the lock (not with it: that statement sees the wait as it was before a request it waited for).
-    const [wait] = await tx<{ expires_at: Date }[]>`SELECT expires_at FROM handoff_waits WHERE conversation_id = ${conv.id}`;
+    const [wait] = await tx<{ handoff_expires_at: Date | null }[]>`SELECT ${waitExpiry(tx)} FROM conversations WHERE id = ${conv.id}`;
     let row: ConversationRow | undefined;
     if (conv.fresh) {
       [row] = await tx<ConversationRow[]>`
@@ -93,7 +93,7 @@ export async function requestHandoff(deps: HandoffDeps, p: HandoffParams): Promi
     }
     // A new wait (a new request, or back in the queue): with the limit, unless recorded outside the operator hours.
     let waiting: ConversationRow | null = null;
-    let expires = wait?.expires_at ?? null;
+    let expires = wait?.handoff_expires_at ?? null;
     if (row && (conv.fresh || conv.released)) {
       if (row.handoff_outside_at) {
         expires = null;
