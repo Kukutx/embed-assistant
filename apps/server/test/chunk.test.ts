@@ -376,7 +376,7 @@ describe("chunkText long paragraphs", () => {
     const words = "parola ".repeat(300).trim();
     const whole = (link: string) => chunkText(`Vedi ${link} e altro testo.`, "T").some((c) => c.content === link);
     for (const address of ["b", "b(c)d", "(b)", "b()"]) expect(whole(`[${words}](${address})`), address).toBe(true);
-    for (const address of ["", "b c", "b(c d)e", "b(c(d)e)", "b(c", "b\nc"]) expect(whole(`[${words}](${address})`), address).toBe(false);
+    for (const address of ["", "b c", "b(c d)e", "b(c(d)e)", "b(c(d)e", "b(c", "b\nc"]) expect(whole(`[${words}](${address})`), address).toBe(false);
     expect(whole(`[${words}\n](b)`)).toBe(false);
     // A sentence mark inside a link ends no sentence.
     const marked = `Si legge [qui. Altro](https://comune.example.it/a) e poi ${"a ".repeat(30)}fine. `.repeat(30);
