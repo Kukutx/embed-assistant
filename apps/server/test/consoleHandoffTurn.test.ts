@@ -128,6 +128,8 @@ describe("console: a turn that only handed the conversation over", () => {
     // Without a trace that says so, nothing is made up.
     expect(messageBody(handedOff).textContent).toBe("");
     expect(messageBody(handedOff, { handoff: false }).textContent).toBe("");
+    // An answer still being written is not one that handed over.
+    expect(messageBody({ ...handedOff, status: "streaming" }, { handoff: true }).textContent).toBe("");
     // A person's reply and a visitor's message are shown as written.
     expect(messageBody({ ...handedOff, author: { name: "Maria" } }, { handoff: true }).textContent).toBe("");
     expect(messageBody(question, { handoff: true }).textContent).toBe(question.content);

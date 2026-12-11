@@ -12,6 +12,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { newId } from "../src/lib/ids.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -427,6 +428,26 @@ describe.skipIf(!DB)("handing a request for a person over at once (postgres)", (
     expect(run).toEqual({ status: "failed", error_code: "executor_lost" });
     const done = await sql`SELECT 1 FROM jobs WHERE type = 'deliver_webhook' AND payload->>'body' LIKE ${`%"runId":"${r.run}"%`}`;
     expect(done).toHaveLength(0);
+  });
+
+  it("records the run's timings as any run's: its length, and whether the daily budget was used up", async () => {
+    const token = await session("main");
+    const plain = await ask(token, await conversation(token), "operatore per favore");
+    expect(plain.row.timings).toMatchObject({ firstTokenMs: null, extractive: "none", totalMs: expect.any(Number) });
+
+    // A widget whose daily budget is used up: its runs count as quotes because of the budget (the capacity report).
+    const w = (await admin("POST", "/widgets", { assistantId: sites.main!.assistantId, name: "Sito senza budget", allowedOrigins: [ORIGIN], dailyTokenBudget: 100 }, 201)).widget;
+    const [{ tenant_id: tenantId }] = await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM widgets WHERE id = ${w.id}`;
+    const spentConv = newId("cnv");
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES (${spentConv}, ${tenantId}, ${sites.main!.assistantId}, ${w.id}, 'anon:x', 'anonymous')`;
+    await sql`INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, input_tokens, output_tokens)
+              VALUES (${newId("run")}, ${tenantId}, ${spentConv}, ${w.id}, 'msg_x', 'completed', 'standard', 1, 100, 50)`;
+    sites.spent = { assistantId: sites.main!.assistantId, widgetId: w.id };
+    const spentToken = await session("spent");
+    const budget = await counting(async () => ask(spentToken, await conversation(spentToken), "operatore per favore"));
+    expect(budget.answerCalls).toBe(0);
+    expect(budget.out.types).toContain("handoff.requested");
+    expect(budget.out.row.timings).toMatchObject({ firstTokenMs: null, extractive: "budget", totalMs: expect.any(Number) });
   });
 
   it("hands over without a search when only quotes answer too", async () => {
