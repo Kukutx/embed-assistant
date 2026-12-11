@@ -250,6 +250,10 @@ export interface ConversationRow {
   title: string | null;
   handoff_at: Date | null;
   handoff_reason?: string | null;
+  /** 033: when the team was last told of the open request (set by every request since). */
+  handoff_notified_at?: Date | null;
+  /** 057: when the visitor's latest wait for a person started (see askedAt). */
+  handoff_asked_at?: Date | null;
   handoff_resolved_at?: Date | null;
   handoff_released_at?: Date | null;
   mode: "assistant" | "human";
@@ -420,6 +424,19 @@ export function handoffOf(h: HandoffConfig): Assistant["handoff"] {
 }
 
 type EndedFields = "mode" | "handoff_at" | "handoff_resolved_at" | "handoff_released_at" | "handoff_expired_at" | "handoff_cancelled_at";
+type AskedFields = "handoff_at" | "handoff_asked_at" | "handoff_notified_at";
+
+/**
+ * When the visitor's latest wait for a person started (1.0.47): the request, or asking again after a hand-back (then
+ * handoff_at keeps the hand-back time, the place in the inbox). The limit counts from it. A request recorded by an older
+ * version has no time of its own, or one older than the request: then its handoff_at. null when nobody asked (a person
+ * joined unasked).
+ */
+export function askedAt(r: Pick<ConversationRow, AskedFields>): Date | null {
+  if (!r.handoff_at) return null;
+  if (r.handoff_asked_at && r.handoff_asked_at >= r.handoff_at) return r.handoff_asked_at;
+  return r.handoff_notified_at ? r.handoff_at : null;
+}
 
 /**
  * How the latest request for a person ended, while the assistant answers: closed by the team, handed back by the
@@ -443,9 +460,18 @@ export function waitingSince(r: Pick<ConversationRow, "mode" | "handoff_at" | "h
   return r.handoff_released_at && r.handoff_released_at >= r.handoff_at ? r.handoff_released_at : r.handoff_at;
 }
 
-/** Since when the visitor waits for a person, as the visitor sees it: null once the team closed or handed it back, or someone joined. */
-export function visitorWaitingSince(r: Pick<ConversationRow, EndedFields>): Date | null {
-  return r.mode === "human" || handoffEnded(r) !== null ? null : waitingSince(r);
+/**
+ * Since when the visitor waits for a person, as the visitor sees it (from when they asked, also after a hand-back):
+ * null once the team closed or handed it back, or someone joined.
+ */
+export function visitorWaitingSince(r: Pick<ConversationRow, EndedFields | AskedFields>): Date | null {
+  return r.mode === "human" || handoffEnded(r) !== null ? null : (askedAt(r) ?? waitingSince(r));
+}
+
+/** When the latest request ended as handoffEnded says: closed (also at the limit or cancelled), or handed back. */
+export function handoffEndedAt(r: Pick<ConversationRow, EndedFields>): Date | null {
+  const ended = handoffEnded(r);
+  return ended === null ? null : ended === "released" ? r.handoff_released_at! : r.handoff_resolved_at!;
 }
 
 /** SQL on a conversations row, before an UPDATE changes it: the visitor waits for a person (as visitorWaitingSince). */
@@ -457,13 +483,14 @@ export const secondsBetween = (from: Date, to: Date): number => Math.max(0, Math
 
 /**
  * How long the visitor waited for the latest request that ended (a person joined, it ended at the limit, was cancelled,
- * closed or handed back): the `waitedSeconds` of the webhooks. null while waiting, without a request, and for a request
- * whose wait ended before 1.0.47 (not recorded then).
+ * closed or handed back), from when they asked (askedAt): the `waitedSeconds` of the webhooks. null while waiting,
+ * without a request, and for a request whose wait ended before 1.0.47 (not recorded then).
  */
-export function waitedSeconds(r: Pick<ConversationRow, EndedFields | "handoff_wait_ended_at">): number | null {
+export function waitedSeconds(r: Pick<ConversationRow, EndedFields | AskedFields | "handoff_wait_ended_at">): number | null {
   const ended = r.handoff_wait_ended_at;
-  if (!ended || !r.handoff_at || ended < r.handoff_at || visitorWaitingSince(r)) return null;
-  return secondsBetween(r.handoff_at, ended);
+  const asked = askedAt(r);
+  if (!ended || !asked || ended < asked || visitorWaitingSince(r)) return null;
+  return secondsBetween(asked, ended);
 }
 
 /** SQL: whether the message `table` names (an alias or the table) offers the visitor a person, as handoff_proposed. */
@@ -481,6 +508,8 @@ export const toConversation = (r: ConversationRow): Conversation => ({
   handoffEnded: handoffEnded(r),
   handoffWaitingSince: isoOrNull(visitorWaitingSince(r)),
   handoffExpiresAt: visitorWaitingSince(r) ? isoOrNull(r.handoff_expires_at ?? null) : null,
+  handoffAskedAt: isoOrNull(askedAt(r)),
+  handoffEndedAt: isoOrNull(handoffEndedAt(r)),
   mode: r.mode ?? "assistant",
   agentName: r.mode === "human" ? (r.assignee_name ?? null) : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
@@ -1025,6 +1054,18 @@ export async function insertMessage(
   return rows[0]!;
 }
 
+/**
+ * The answer `messageId` offers the visitor a person (1.0.47, the card), with the request's reason for when they accept.
+ * Stored as the offer is made, before the client is told: "yes" (`proposalId`) works from then on. finishMessage
+ * records whether the offer is all the answer is.
+ */
+export async function recordProposal(sql: Tx, m: { tenantId: string; conversationId: string; messageId: string; reason: string | null }): Promise<void> {
+  await sql`
+    INSERT INTO handoff_proposals (message_id, conversation_id, tenant_id, reason, offer_only)
+    VALUES (${m.messageId}, ${m.conversationId}, ${m.tenantId}, ${m.reason}, false)
+    ON CONFLICT (message_id) DO NOTHING`;
+}
+
 export async function finishMessage(
   sql: Tx,
   tenantId: string,
@@ -1035,7 +1076,8 @@ export async function finishMessage(
   mode: AnswerMode | null = null,
   /**
    * The answer offers the visitor a person (1.0.47): the request's reason, for when they accept, and whether the offer
-   * is all the answer is (no text). Stored in handoff_proposals with the answer, in one statement.
+   * is all the answer is (no text). Written to handoff_proposals with the answer, in one statement (the row itself is
+   * written when the offer is made, by recordProposal).
    */
   proposal: { reason: string | null; only: boolean } | null = null,
 ): Promise<MessageRow> {

@@ -17,6 +17,10 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_cancelled_at timestam
 -- When the visitor stopped waiting for the latest request (a person joined, it ended, was closed or handed back while
 -- waiting); null while waiting, and for requests that ended before this version. Wait = this minus handoff_at.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_wait_ended_at timestamptz;
+-- When the visitor's latest wait started: the request, or asking again after a hand-back (handoff_at then keeps the
+-- hand-back time, the place in the inbox). The limit counts from it. Older versions do not set it: a value older than
+-- handoff_at belongs to an earlier request.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_asked_at timestamptz;
 -- Assistant answers that offer the visitor a person (the yes/no card), written with the answer: the request's reason
 -- for when they accept (the visitor's words or the model's), and offer_only when the answer is that offer alone, with
 -- no text (Insights count it neither as a question nor as an answer). Gone with the conversation.
