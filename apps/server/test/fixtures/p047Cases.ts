@@ -1,7 +1,8 @@
 /**
  * Inputs whose outputs must stay byte for byte as in 1.0.46 while nothing new is set (1.0.47): public configs of
  * widgets and assistants, and prompts. The outputs of 1.0.46 (2f171a1) are in p047-1.0.46.json, written from these
- * inputs on that code.
+ * inputs on that code; its system prompts were written again with the sentence 1.0.47 adds to the citation rule
+ * (cited sources are shown under the answer), the one change made on purpose.
  */
 import type { SourcePassage } from "../../src/models/types.js";
 import type { buildSystemPrompt, buildUserTurn } from "../../src/runs/prompt.js";

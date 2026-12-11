@@ -1,7 +1,7 @@
 /**
  * 1.0.47 groundwork (operator hours, answer languages, form of address): what is stored and read, the API's checks,
  * the new server texts, and that nothing changes while nothing new is set (public configs and prompts are byte for
- * byte as in 1.0.46). The API part needs TEST_DATABASE_URL (the schema is dropped and recreated); it is skipped otherwise.
+ * byte as in 1.0.46, apart from the citation rule's new sentence). The API part needs TEST_DATABASE_URL (the schema is dropped and recreated); it is skipped otherwise.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -40,7 +40,7 @@ import { PUBLIC_CASES, promptCases } from "./fixtures/p047Cases.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const SITE = "https://www.example.org";
-/** Outputs of 1.0.46 (2f171a1) for the inputs of p047Cases.ts. */
+/** Outputs of 1.0.46 (2f171a1) for the inputs of p047Cases.ts; system prompts with the citation rule's new sentence of 1.0.47. */
 const BEFORE = JSON.parse(readFileSync(new URL("./fixtures/p047-1.0.46.json", import.meta.url), "utf8")) as { publicConfig: Record<string, string>; prompts: Record<string, string> };
 
 /** Stored values that could not be read, as the server would log them. */
@@ -54,7 +54,7 @@ afterEach(() => {
 const week = { timeZone: "Europe/Rome", weekly: { mon: [{ from: "09:00", to: "13:00" }] } };
 
 describe("nothing changes while nothing new is set", () => {
-  it("writes every prompt byte for byte as 1.0.46", () => {
+  it("writes every prompt byte for byte as 1.0.46, apart from the citation rule's new sentence", () => {
     const digest = (t: string) => createHash("sha256").update(t).digest("hex");
     const now: Record<string, string> = {};
     for (const [name, p] of promptCases(AnswerStyle.parse)) now[name] = digest(p.system ? buildSystemPrompt(p.system) : buildUserTurn(p.user!));
