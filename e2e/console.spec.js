@@ -1492,6 +1492,81 @@ test("keeps lists readable when the window is not wide (Italian)", async ({ page
   }
 });
 
+test("names the model of an answer in words, keeps long values inside their cards, and a long e-mail on one line in the menu (Italian)", async ({ page, request }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // A model of its own alias, which no assistant uses: never called.
+  const created = await request.post("/v1/admin/model-connections", {
+    headers,
+    data: { name: "Server del Comune", provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "big-model-instruct", aliases: ["details"] },
+  });
+  expect(created.status()).toBe(201);
+  const conn = await created.json();
+  const question = "A che ora apre l'ufficio tributi?";
+  // A user whose e-mail is longer than the menu is wide.
+  await signInAs(page, "admin", { lang: "it" });
+  await page.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
+  const runId = await page.evaluate(
+    async ([widgetId, question]) => {
+      const post = (path, body, token) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-answer-details-visitor-0001" });
+      const conv = await post("/v1/conversations", {}, token);
+      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      for (let i = 0; i < 100; i++) {
+        const { status } = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+        if (status === "completed") return run.id;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      throw new Error(`run ${run.id} did not complete`);
+    },
+    [seed().widgetId, question],
+  );
+  // As if that model had written a long answer.
+  await withTestDatabase(
+    (sql) => sql`UPDATE runs SET deployment_id = ${conn.id}, input_tokens = 12345678, output_tokens = 987654, first_token_ms = 123456,
+      finished_at = coalesce(started_at, created_at) + interval '754 seconds' WHERE id = ${runId}`,
+  );
+
+  // The menu's footer: one line, cut with an ellipsis, the whole e-mail in the title and in the text read out.
+  const name = page.locator(".side .who .name");
+  const email = (await name.textContent()) ?? "";
+  expect(email).toMatch(/@example\.com$/);
+  const footer = await name.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), ellipsis: getComputedStyle(el).textOverflow }));
+  expect(footer).toEqual({ cut: true, lines: 1, ellipsis: "ellipsis" });
+  await expect(page.locator(".side summary.who")).toHaveAttribute("title", email);
+
+  const details = page.getByRole("dialog", { name: "Dettagli della risposta" });
+  const open = async () => {
+    await openPage(page, "conversations");
+    await page.getByRole("button", { name: question }).first().click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Dettagli" }).click();
+    await expect(details).toBeVisible();
+    // Each card: its label, then the lines of its value; and whether it scrolls sideways.
+    return details.locator(".stat").evaluateAll((els) =>
+      els.map((el) => ({ text: [el.querySelector(".k"), ...el.firstElementChild.children].map((x) => x.textContent).join(" | "), sideways: el.scrollWidth > el.clientWidth })),
+    );
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  };
+  try {
+    // The model by its name and where it runs; the alias and the deployment's id only in the tooltip.
+    const cards = await open();
+    expect(cards.filter((c) => c.sideways)).toEqual([]);
+    expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe("Modello | big-model-instruct | Server del Comune");
+    await expect(details.locator(".stat", { hasText: "Modello" }).locator("[title]")).toHaveAttribute("title", `standard → ${conn.id}`);
+    expect(cards.map((c) => c.text)).toContain("Token in entrata / in uscita | 12.345.678 / 987.654");
+    await close();
+  } finally {
+    await request.delete(`/v1/admin/model-connections/${conn.id}`, { headers });
+  }
+  // Disconnected since: no longer configured, with its id, wrapped inside the card.
+  const cards = await open();
+  expect(cards.filter((c) => c.sideways)).toEqual([]);
+  expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe(`Modello | Non più configurato | ${conn.id}`);
+});
+
 test("switches the console language and keeps it after a reload", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
