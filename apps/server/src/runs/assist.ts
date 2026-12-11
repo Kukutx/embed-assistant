@@ -1,6 +1,7 @@
 import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage, TextTurn } from "../models/types.js";
-import { coversPassage, coversQuestion } from "../knowledge/retrieve.js";
+import type { Logger } from "pino";
+import { coversPassage } from "../knowledge/retrieve.js";
 import { cjkPairs, foldLanguage, queryParts, queryTokens, searchTokens, termMatches } from "../knowledge/tokenize.js";
 import { languageName, type Language } from "../i18n/messages.js";
 
@@ -81,38 +82,71 @@ function ownWords(question: string): string[] {
   return [...new Set([...parts.words, ...parts.cjk.flatMap(cjkPairs)])];
 }
 
+/** The passages of a turn, and where they come from. */
+export interface TurnPassages {
+  sources: SourcePassage[];
+  /** What the second search looked for (the previous question with the follow-up), if it ran and answered. */
+  also: string | null;
+  /**
+   * Of `sources`, the passages only the earlier topic gave: neither found by the follow-up's own search nor holding
+   * its words. An answer that has only these and cites none counts as one without an answer (insights/unanswered.ts).
+   */
+  earlierOnly: number;
+}
+
 /**
  * The passages for a turn: those found for its query and, for a short follow-up, also those found for the previous
  * question with it (`findWords`: by words only, no model called). First the passages of the second search that hold
- * enough of the follow-up's own words (as a keyword hit must hold the question's): the earlier topic with what the
- * follow-up asks ("e lunedì?": the office's Monday hours). Then the follow-up's own passages and, for a question searched
- * as written (a rewritten one names its topic already), the other passages of the earlier topic in turn, at most
- * EARLIER_MOST of those when the follow-up found passages itself: "e la TARI?" keeps the TARI first, and "e chi può
- * chiederla?", whose words no page has, still gets the earlier topic. Up to the passages of one search; the follow-up's
- * own passages as they were when the second search adds none. `also`: what the second search looked for, if any.
+ * more than half of the follow-up's own words: the earlier topic with what the follow-up asks ("e lunedì?": the
+ * office's Monday hours), not the earlier topic with one word of a new one ("e gli orari della biblioteca?": the
+ * registry's hours). Then the follow-up's own passages and, for a question searched as written (a rewritten one names
+ * its topic already), the other passages of the earlier topic in turn, at most EARLIER_MOST of those when the
+ * follow-up found passages itself: "e la TARI?" keeps the TARI first, and "e chi può chiederla?", whose words no page
+ * has, still gets the earlier topic. Up to the passages of one search; the follow-up's own passages as they were when
+ * the second search adds none, or fails (logged: the turn goes on with its own passages).
  */
 export async function turnPassages(
   find: (q: string) => Promise<SourcePassage[]>,
   findWords: (q: string) => Promise<SourcePassage[]>,
-  p: { query: string; question: string; history: TextTurn[] },
-): Promise<{ sources: SourcePassage[]; also: string | null }> {
+  p: { query: string; question: string; history: TextTurn[]; log?: Pick<Logger, "warn"> },
+): Promise<TurnPassages> {
   const also = withPreviousQuestion(p.question, p.history);
-  if (!also) return { sources: await find(p.query), also: null };
-  const [own, found] = await Promise.all([find(p.query), findWords(also)]);
+  if (!also) return { sources: await find(p.query), also: null, earlierOnly: 0 };
+  const [own, found] = await Promise.all([
+    find(p.query),
+    findWords(also).catch((err: unknown) => {
+      p.log?.warn({ err: err instanceof Error ? err.message : String(err) }, "search with the previous question failed; the follow-up's own passages only");
+      return null;
+    }),
+  ]);
+  if (!found) return { sources: own, also: null, earlierOnly: 0 };
   const words = ownWords(p.question);
   const asked = (x: SourcePassage) => {
     if (!words.length) return true;
     const have = new Set(searchTokens(`${x.title} ${x.heading ?? ""} ${x.content}`));
-    return coversQuestion(words.filter((w) => termMatches(w, have)).length, words.length);
+    return 2 * words.filter((w) => termMatches(w, have)).length > words.length;
   };
   const first = found.filter(asked);
   const earlier = p.query === p.question ? found.filter((x) => !asked(x)).slice(0, own.length ? EARLIER_MOST : undefined) : [];
-  if (!first.length && !earlier.length) return { sources: own, also };
-  return { sources: merged([...first, ...inTurn(own, earlier)], queryTokens(also)), also };
+  if (!first.length && !earlier.length) return { sources: own, also, earlierOnly: 0 };
+  const sources = merged([...first, ...inTurn(own, earlier)], queryTokens(also));
+  const theirs = new Set([...own, ...first].flatMap((x) => [x, ...(x.copies ?? [])]).map(passageKey));
+  const earlierOnly = sources.filter((x) => ![x, ...(x.copies ?? [])].some((c) => theirs.has(passageKey(c)))).length;
+  return { sources, also, earlierOnly };
+}
+
+/**
+ * The text answers that only quote passages judge them against: with the previous question's words when they were
+ * searched for a follow-up searched as written; the rewrite alone when the question was rewritten (it names its topic).
+ */
+export function quotesQueryOf(turn: Pick<TurnPassages, "also"> | null, query: string, question: string): string {
+  return turn?.also && query === question ? turn.also : query;
 }
 
 /** `a` and `b` taken in turn, `a` first. */
 const inTurn = <T>(a: T[], b: T[]): T[] => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter((x): x is T => x !== undefined);
+
+const passageKey = (x: SourcePassage) => x.chunkId ?? `${x.documentId}:${x.content.slice(0, 200)}`;
 
 /**
  * Passages in order, each once: not one given already or set aside as a copy of one, nor another page's copy of a
@@ -120,16 +154,15 @@ const inTurn = <T>(a: T[], b: T[]): T[] => Array.from({ length: Math.max(a.lengt
  * PASSAGES, numbered again.
  */
 function merged(list: SourcePassage[], tokens: string[]): SourcePassage[] {
-  const key = (x: SourcePassage) => x.chunkId ?? `${x.documentId}:${x.content.slice(0, 200)}`;
   const taken = new Set<string>();
   const perDoc = new Map<string, number>();
   const out: SourcePassage[] = [];
   for (const x of list) {
     if (out.length >= PASSAGES) break;
-    if (taken.has(key(x)) || x.copies?.some((c) => taken.has(key(c)))) continue;
+    if (taken.has(passageKey(x)) || x.copies?.some((c) => taken.has(passageKey(c)))) continue;
     if ((perDoc.get(x.documentId) ?? 0) >= (x.verified ? 1 : 2)) continue;
     if (coversPassage(out.filter((o) => o.documentId !== x.documentId), x, tokens)) continue;
-    for (const c of [x, ...(x.copies ?? [])]) taken.add(key(c));
+    for (const c of [x, ...(x.copies ?? [])]) taken.add(passageKey(c));
     perDoc.set(x.documentId, (perDoc.get(x.documentId) ?? 0) + 1);
     out.push(x);
   }

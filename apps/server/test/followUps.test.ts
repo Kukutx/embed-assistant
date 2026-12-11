@@ -14,8 +14,9 @@ import type { Services } from "../src/http/env.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
-import type { ChatChunk, ChatModel, ChatRequest, SourcePassage, TextTurn } from "../src/models/types.js";
-import { turnPassages, withPreviousQuestion } from "../src/runs/assist.js";
+import type { Reranker } from "../src/models/rerank.js";
+import type { ChatChunk, ChatModel, ChatRequest, EmbeddingModel, SourcePassage, TextTurn } from "../src/models/types.js";
+import { quotesQueryOf, turnPassages, withPreviousQuestion } from "../src/runs/assist.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -68,6 +69,8 @@ describe("short follow-ups (unit)", () => {
     // The registry's introduction lacks "lunedì": after them, in turn with the follow-up's own. The event both searches found comes once.
     expect(r.sources.map((x) => x.chunkId)).toEqual(["hours", "concerto", "intro", "mercatino", "mostra", "cinema"]);
     expect(r.sources.map((x) => x.index)).toEqual([1, 2, 3, 4, 5, 6]);
+    // Only the introduction comes from the earlier topic alone.
+    expect(r.earlierOnly).toBe(1);
   });
 
   it("keeps a new topic's passages first, with at most two of the earlier topic, and the earlier topic when the follow-up finds nothing", async () => {
@@ -77,18 +80,21 @@ describe("short follow-ups (unit)", () => {
     const r = await turnPassages(s.find, s.findWords, { query: "e la TARI?", question: "e la TARI?", history: history(REGISTRY) });
     expect(r.sources.map((x) => x.chunkId)).toEqual(["tari1", "r1", "tari2", "r2"]);
     expect(r.also).toBe(`${REGISTRY} e la TARI?`);
+    expect(r.earlierOnly).toBe(2);
     // "chiederla" is in no page: the earlier topic's passages, all of them.
     const canteen = ["m1", "m2", "m3", "m4"].map((id) => passage(id, `Iscrizione alla mensa scolastica, passo ${id}.`));
     const t = stub({ "iscrizione mensa scolastica e chi può chiederla?": canteen });
     const u = await turnPassages(t.find, t.findWords, { query: "e chi può chiederla?", question: "e chi può chiederla?", history: history("iscrizione mensa scolastica") });
     expect(u.sources.map((x) => x.chunkId)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(u.earlierOnly).toBe(4);
     // Rewritten by a model, a question names its topic: the earlier topic comes only with the follow-up's words.
     const w = stub({ "previsioni del meteo": [], [`${REGISTRY} e il meteo?`]: registry });
     const meteo = await turnPassages(w.find, w.findWords, { query: "previsioni del meteo", question: "e il meteo?", history: history(REGISTRY) });
-    expect(meteo).toEqual({ sources: [], also: `${REGISTRY} e il meteo?` });
+    expect(meteo).toEqual({ sources: [], also: `${REGISTRY} e il meteo?`, earlierOnly: 0 });
     const x = stub({ "tari": tari, [`${REGISTRY} e la TARI?`]: [...registry, passage("tari3", "Sportello TARI: orari dell'anagrafe.")] });
     const rewritten = await turnPassages(x.find, x.findWords, { query: "tari", question: "e la TARI?", history: history(REGISTRY) });
     expect(rewritten.sources.map((y) => y.chunkId)).toEqual(["tari3", "tari1", "tari2"]);
+    expect(rewritten.earlierOnly).toBe(0);
     // Nothing added by the previous question: the follow-up's own passages exactly as its search gave them, even two
     // pages with the same text that the search kept.
     const text = "La TARI si paga in due rate, a giugno e a dicembre, con il modello F24 inviato a casa.";
@@ -110,7 +116,7 @@ describe("short follow-ups (unit)", () => {
       const s = stub({ [question]: own });
       const r = await turnPassages(s.find, s.findWords, { query: question, question, history: [...h] });
       expect(s.asked).toEqual([`own:${question}`]);
-      expect(r).toEqual({ sources: own.map((p) => ({ ...p, index: 1 })), also: null });
+      expect(r).toEqual({ sources: own.map((p) => ({ ...p, index: 1 })), also: null, earlierOnly: 0 });
     }
   });
 
@@ -129,6 +135,8 @@ describe("short follow-ups (unit)", () => {
     const r = await turnPassages(s.find, s.findWords, { query: "e quindi?", question: "e quindi?", history: history(REGISTRY) });
     expect(r.sources.map((x) => x.chunkId)).toEqual(["p1", "p2", "v1", "c2"]);
     expect(r.sources[0]!.copies!.map((c) => c.index)).toEqual([1]);
+    // All of them asked for: no words of its own to lack.
+    expect(r.earlierOnly).toBe(0);
   });
 
   it("leaves out a passage of another page that repeats the text of one taken already", async () => {
@@ -140,20 +148,65 @@ describe("short follow-ups (unit)", () => {
     const r = await turnPassages(s.find, s.findWords, { query: "e lunedì?", question: "e lunedì?", history: history(REGISTRY) });
     expect(r.sources.map((x) => x.chunkId)).toEqual(["office", "market"]);
   });
+
+  it("takes an earlier topic's passage as asked for when it has more than half of the follow-up's own words", async () => {
+    // «e gli orari della biblioteca?», rewritten: the registry's hours share one of its two words, the library's both.
+    const registryHours = passage("registry", "Orari dell'anagrafe: lunedì 8:30-12:30.");
+    const libraryHours = passage("library", "Orari della biblioteca comunale: martedì 9-18.");
+    const library = ["b1", "b2", "b3"].map((id) => passage(id, `Biblioteca comunale, servizio ${id}.`));
+    const q = "e gli orari della biblioteca?";
+    const s = stub({ "orari di apertura della biblioteca": library, [`${REGISTRY} ${q}`]: [registryHours, libraryHours] });
+    const r = await turnPassages(s.find, s.findWords, { query: "orari di apertura della biblioteca", question: q, history: history(REGISTRY) });
+    expect(r.sources.map((x) => x.chunkId)).toEqual(["library", "b1", "b2", "b3"]);
+    // As written, the registry's hours come only in turn with the follow-up's own passages.
+    const w = stub({ [q]: library, [`${REGISTRY} ${q}`]: [registryHours, libraryHours] });
+    const written = await turnPassages(w.find, w.findWords, { query: q, question: q, history: history(REGISTRY) });
+    expect(written.sources.map((x) => x.chunkId)).toEqual(["library", "b1", "registry", "b2", "b3"]);
+    expect(written.earlierOnly).toBe(1);
+    // Three words of its own: two of them are more than half, one is not.
+    const c = "e il costo della carta d'identità?";
+    const card = passage("card", "Carta d'identità elettronica: si chiede all'anagrafe.");
+    const cost = passage("cost", "Il costo dei certificati è di 16 euro.");
+    const t = stub({ "costo carta d'identità": [], [`${REGISTRY} ${c}`]: [cost, card] });
+    expect((await turnPassages(t.find, t.findWords, { query: "costo carta d'identità", question: c, history: history(REGISTRY) })).sources.map((x) => x.chunkId)).toEqual(["card"]);
+  });
+
+  it("goes on with the follow-up's own passages when the search with the previous question fails, and logs it", async () => {
+    const own = [passage("a", "Lunedì concerto in piazza.")];
+    const warned: unknown[][] = [];
+    const log = { warn: (...args: unknown[]) => void warned.push(args) } as never;
+    const fails = async (): Promise<SourcePassage[]> => Promise.reject(new Error("connection lost"));
+    const r = await turnPassages(async () => own, fails, { query: "e lunedì?", question: "e lunedì?", history: history(REGISTRY), log });
+    expect(r).toEqual({ sources: own, also: null, earlierOnly: 0 });
+    expect(warned).toHaveLength(1);
+    expect(JSON.stringify(warned[0])).toContain("connection lost");
+    // Its own search failing still fails the turn, as before.
+    await expect(turnPassages(fails, async () => own, { query: "e lunedì?", question: "e lunedì?", history: history(REGISTRY), log })).rejects.toThrow("connection lost");
+  });
+
+  it("judges quotes against a rewrite alone, and against the previous question too for a question as written", () => {
+    const also = `${REGISTRY} e la biblioteca?`;
+    expect(quotesQueryOf({ also }, "biblioteca comunale", "e la biblioteca?")).toBe("biblioteca comunale");
+    expect(quotesQueryOf({ also }, "e la biblioteca?", "e la biblioteca?")).toBe(also);
+    expect(quotesQueryOf({ also: null }, "e la biblioteca?", "e la biblioteca?")).toBe("e la biblioteca?");
+    expect(quotesQueryOf(null, "orari?", "orari?")).toBe("orari?");
+  });
 });
 
-/** A model that records what it was given and cites its first passage. */
+/** A model that records what it was given and cites its first passage (or none, see `cites`). */
 class Recorder implements ChatModel {
   readonly id = "recorder";
   readonly provider = "test";
   readonly model = "recorder";
   requests: ChatRequest[] = [];
+  /** Whether it cites its first passage, or says it does not know. */
+  cites = true;
   available() {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     this.requests.push(req);
-    yield { type: "text", text: req.sources.length ? "Ecco [1]." : "Non lo so." };
+    yield { type: "text", text: req.sources.length && this.cites ? "Ecco [1]." : "Non lo so." };
     yield { type: "usage", inputTokens: 1, outputTokens: 1 };
   }
 }
@@ -208,7 +261,7 @@ describe.skipIf(!DB)("short follow-ups (postgres)", () => {
   const converse = async (...questions: string[]) => {
     const token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: `follow-ups-${Math.random().toString(36).slice(2)}-abcdefghijklmnop` } }), 201)).token as string;
     const conv = (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
-    const out: { sources: SourcePassage[]; searched: string | null }[] = [];
+    const out: { sources: SourcePassage[]; searched: string | null; unanswered: boolean | null }[] = [];
     for (const content of questions) {
       const before = model.requests.length;
       const r = await json(req("POST", `/v1/conversations/${conv}/runs`, { token, body: { content } }), 202);
@@ -218,14 +271,19 @@ describe.skipIf(!DB)("short follow-ups (postgres)", () => {
         await new Promise((ok) => setTimeout(ok, 20));
       }
       expect(model.requests.length).toBe(before + 1);
-      const [row] = await sql<{ retrieval_query: string | null }[]>`SELECT retrieval_query FROM runs WHERE id = ${r.run.id}`;
-      out.push({ sources: model.requests.at(-1)!.sources, searched: row!.retrieval_query });
+      const [row] = await sql<{ retrieval_query: string | null; unanswered: boolean | null }[]>`SELECT retrieval_query, unanswered FROM runs WHERE id = ${r.run.id}`;
+      out.push({ sources: model.requests.at(-1)!.sources, searched: row!.retrieval_query, unanswered: row!.unanswered });
     }
     return out;
   };
   /** The keyword search for one text, as a first question gets it. */
   const alone = (query: string) => retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [sourceId], access: ["public"], query });
   const ids = (list: SourcePassage[]) => list.map((x) => x.chunkId);
+  /** The passages the console's preview gives the model for one question after `earlier`. */
+  const preview = async (question: string, earlier: TextTurn[]) => {
+    await json(req("POST", "/v1/admin/assistants/preview", { token: adminKey, body: { assistantId, question, history: earlier } }), 200);
+    return model.requests.at(-1)!.sources;
+  };
   const mondayHours = (x: SourcePassage) => x.title === "Ufficio Anagrafe" && x.content.includes("lunedì 8:30-12:30");
 
   beforeAll(async () => {
@@ -304,13 +362,53 @@ describe.skipIf(!DB)("short follow-ups (postgres)", () => {
   });
 
   it("gives the console's preview (one answer without a conversation) the same passages", async () => {
-    const preview = async (question: string, earlier: TextTurn[]) => {
-      await json(req("POST", "/v1/admin/assistants/preview", { token: adminKey, body: { assistantId, question, history: earlier } }), 200);
-      return model.requests.at(-1)!.sources;
-    };
     const monday = await preview("e lunedì?", history(REGISTRY));
     expect(mondayHours(monday[0]!)).toBe(true);
+    // The history as a run reads it: two questions in a row (no answer between them) are one, with both their words.
+    const twice: TextTurn[] = [{ role: "user", content: REGISTRY }, { role: "user", content: "grazie" }];
+    expect(mondayHours((await preview("e lunedì?", twice))[0]!)).toBe(true);
     await tariFirst(await preview("e la TARI?", history(REGISTRY)));
     expect(ids(await preview("orari?", []))).toEqual(ids(await alone("orari?")));
+  });
+
+  it("searches the previous question by words only: no embeddings model or reranker is called for it", async () => {
+    const embedded: string[] = [];
+    const reranked: string[] = [];
+    const embeddings: EmbeddingModel = { id: "toy", model: "toy", embed: async (texts) => (embedded.push(...texts), texts.map(() => [])) };
+    const reranker: Reranker = { id: "order", model: "order", rerank: async (query, docs) => (reranked.push(query), docs.map((_, i) => i)) };
+    const m = s.models as unknown as { embeddings: EmbeddingModel | null; reranker: Reranker | null };
+    m.embeddings = embeddings;
+    m.reranker = reranker;
+    try {
+      await converse(REGISTRY, "e lunedì?");
+      await preview("e lunedì?", history(REGISTRY));
+    } finally {
+      m.embeddings = null;
+      m.reranker = null;
+    }
+    // The follow-up's own search used both, in the widget and in the preview; the second search neither.
+    expect(embedded.filter((x) => x === "e lunedì?")).toHaveLength(2);
+    expect(reranked.filter((x) => x === "e lunedì?")).toHaveLength(2);
+    for (const x of [...embedded, ...reranked]) expect(x).not.toContain(`${REGISTRY} e lunedì?`);
+  });
+
+  it("counts a short follow-up that got only the earlier topic, and cites none of it, as a question without an answer", async () => {
+    // No page names a passport: alone it finds nothing, with the previous question the registry.
+    expect(await alone("e il passaporto?")).toEqual([]);
+    try {
+      model.cites = false;
+      const [, passport] = await converse(REGISTRY, "e il passaporto?");
+      expect(passport!.sources.length).toBeGreaterThan(0);
+      expect(passport!.sources.every((x) => x.title === "Ufficio Anagrafe")).toBe(true);
+      expect(passport!.unanswered).toBe(true);
+      // The Monday hours hold the follow-up's word: found for it, so not counted (the model did not search again).
+      const [, monday] = await converse(REGISTRY, "e lunedì?");
+      expect(monday!.unanswered).toBe(false);
+    } finally {
+      model.cites = true;
+    }
+    // An answer from the earlier topic that cites it is an answer.
+    const [, cited] = await converse(REGISTRY, "e il passaporto?");
+    expect(cited!.unanswered).toBe(false);
   });
 });

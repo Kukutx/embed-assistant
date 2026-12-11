@@ -14,9 +14,9 @@ import { metrics } from "../lib/metrics.js";
 import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
-import { auxAlias, contextualQuery, helperModels, turnPassages } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels, quotesQueryOf, turnPassages } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, trimHistory, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -151,9 +151,10 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
       const q = await contextualQuery(helpers, { alias: aux, question, history, useModel: a.query_rewrite, signal });
-      // As a widget run: a short follow-up is searched with the previous question too, by its words only.
-      const turn = await turnPassages((x) => find(x), (x) => find(x, [], { embeddings: null }), { query: q, question, history });
-      searched = turn.also ?? q;
+      // As a widget run: a short follow-up is searched with the previous question too, by its words only, in the
+      // history as a run reads it.
+      const turn = await turnPassages((x) => find(x), (x) => find(x, [], { embeddings: null }), { query: q, question, history: trimHistory(history), log: deps.log });
+      searched = quotesQueryOf(turn, q, question);
       return turn.sources;
     })(),
   ]);
