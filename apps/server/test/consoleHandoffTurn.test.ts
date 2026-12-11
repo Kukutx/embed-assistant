@@ -133,9 +133,12 @@ describe("console: a turn that only handed the conversation over", () => {
     expect(messageBody(question, { handoff: true }).textContent).toBe(question.content);
   });
 
-  it("offers no correction of an answer without text", () => {
-    expect(correctButton([question, handedOff], 1, "ast_1")).toBeNull();
-    expect(correctButton([question, { ...handedOff, content: "  \n" }], 1, "ast_1")).toBeNull();
-    expect(correctButton([question, answered], 1, "ast_1")?.textContent).toBe("Correct this answer");
+  it("offers no correction of a turn that only handed over, and one of any other answer", () => {
+    expect(correctButton([question, handedOff], 1, "ast_1", { handoff: true })).toBeNull();
+    expect(correctButton([question, { ...handedOff, content: "  \n" }], 1, "ast_1", { handoff: true })).toBeNull();
+    expect(correctButton([question, answered], 1, "ast_1", { handoff: true })?.textContent).toBe("Correct this answer");
+    // A model may end without text after a tool: that answer can still be corrected.
+    expect(correctButton([question, handedOff], 1, "ast_1", { handoff: false })?.textContent).toBe("Correct this answer");
+    expect(correctButton([question, handedOff], 1, "ast_1")?.textContent).toBe("Correct this answer");
   });
 });

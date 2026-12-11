@@ -50,11 +50,19 @@ describe("a message that only asks for a person", () => {
       "Quiero hablar con una persona",
       "Je voudrais parler à un conseiller",
       "Est-ce que je peux parler à quelqu’un ?",
+      "Je voudrais parler à une personne",
+      "Je voudrais parler à une conseillère",
+      "Je voudrais parler à une vraie personne",
       "Ich möchte mit einem Mitarbeiter sprechen",
+      "Ich möchte mit einer Person sprechen",
       "Quero falar com um atendente",
+      "operatore per favore grazie",
+      "voglio un operatore",
       "转人工",
       "我要人工客服",
       "你好，请帮我转人工，谢谢",
+      "请问可以转人工吗",
+      "我要人工服务，麻烦了",
       "可以跟真人聊吗？",
       "オペレーターと話したいです",
       "すみません、担当者に繋いでください",
@@ -75,9 +83,20 @@ describe("a message that only asks for a person", () => {
       "转人工，护照要什么材料？",
       "人工客服电话是多少",
       "パスポートについて担当者と相談したい",
+      // In person or at the counter: a visit, which an answer may need to explain.
+      "Posso parlare con qualcuno di persona?",
+      "È possibile parlare con un operatore allo sportello?",
+      "Can I talk to someone in person?",
+      "Quiero hablar con alguien en persona",
+      "Je voudrais parler à quelqu'un en personne",
+      "Ich möchte persönlich mit einem Mitarbeiter sprechen",
+      "Quero falar pessoalmente com um atendente",
       // Languages without server texts: the model tells the visitor in theirs.
       "상담원 연결해 주세요",
       "Vreau să vorbesc cu un operator",
+      "оператор пожалуйста",
+      "konsultant",
+      "proszę konsultant",
     ]) {
       expect(asksForPerson(t), t).toBe(true);
       expect(onlyAsksForPerson(t), t).toBe(false);
@@ -89,14 +108,20 @@ describe("a message that only asks for a person", () => {
       "Non voglio parlare con un operatore",
       "I don't want to talk to a human",
       "Ich möchte nicht mit einem Menschen sprechen",
-      // "personne" after "ne" is nobody: asksForPerson takes it for a request, the request words do not.
-      "Je ne veux parler à personne",
+      "Ich möchte nicht mit einer Person sprechen",
       "我不要人工客服",
       "オペレーターと話したくない",
       "How do I pay the waste tax?",
       "operatore ecologico orari",
+      // Thanks without a please: thanking an operator, not asking for one.
+      "grazie operatore",
+      "non voglio un operatore",
       "",
     ]) expect(onlyAsksForPerson(t), t).toBe(false);
+    // French "personne" with no article after "à" is nobody, with or without "ne": no request at all.
+    for (const t of ["Je ne veux parler à personne", "Je veux parler à personne", "je peux parler à personne ?", "Je ne veux parler avec personne"]) {
+      expect(asksForPerson(t), t).toBe(false);
+    }
   });
 });
 
@@ -131,12 +156,15 @@ class HelperModel implements ChatModel {
   readonly provider = "test";
   readonly model = "helper";
   readonly kinds: string[] = [];
+  /** Run while the team's summary is written (another server ending the run meanwhile). */
+  onSummary: (() => Promise<unknown>) | null = null;
   available() {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     const kind = /Summarize a support conversation/.test(req.system) ? "summary" : /standalone search query/.test(req.system) ? "rewrite" : /follow-up questions/.test(req.system) ? "suggestions" : "check";
     this.kinds.push(kind);
+    if (kind === "summary") await this.onSummary?.();
     yield { type: "text", text: kind === "summary" ? "- Il visitatore chiede un operatore" : kind === "rewrite" ? "carta d'identità" : kind === "suggestions" ? "" : "{}" };
     yield { type: "usage", inputTokens: 40, outputTokens: 8 };
   }
@@ -221,7 +249,7 @@ describe.skipIf(!DB)("handing a request for a person over at once (postgres)", (
     // Every helper call there is: a safety check, rewriting follow-ups, suggestions.
     const common = { sourceIds: [src.id], mainLanguage: "it", queryRewrite: true, followUps: true, guardrails: { moderation: true } };
     const setups: Record<string, Record<string, unknown>> = {
-      main: { modelAlias: "standard", handoff: HANDOFF },
+      main: { modelAlias: "standard", handoff: HANDOFF, guardrails: { moderation: true, blockedTerms: ["adesso"] } },
       off: { modelAlias: "standard", handoff: { ...HANDOFF, enabled: false } },
       quotes: { modelAlias: "quotes", handoff: HANDOFF },
     };
@@ -256,6 +284,10 @@ describe.skipIf(!DB)("handing a request for a person over at once (postgres)", (
     expect([direct.row.input_tokens, direct.row.output_tokens]).toEqual([40, 8]);
     expect(direct.of("run.completed")!.data).toEqual({ usage: { inputTokens: 40, outputTokens: 8 }, answerMode: null });
     expect(direct.of("message.completed")!.data).toMatchObject({ message: { role: "assistant", content: "", citations: [], status: "complete" }, answerMode: null });
+    // Stored with no mode of its own: not an answer that quotes.
+    expect(direct.of("message.completed")!.data.message.mode ?? null).toBeNull();
+    const [stored0] = await sql<{ answer_mode: string | null }[]>`SELECT answer_mode FROM messages WHERE id = ${direct.of("message.started")!.data.messageId}`;
+    expect(stored0!.answer_mode).toBeNull();
 
     // The same handoff the tool gives, on a message that also asks something.
     const viaTool = await ask(token, await conversation(token), "Vorrei parlare con un operatore: quali documenti servono per il passaporto?");
@@ -330,18 +362,68 @@ describe.skipIf(!DB)("handing a request for a person over at once (postgres)", (
 
   it("leaves it to the model when the handoff message is in another language, or the visitor attached a file", async () => {
     const token = await session("main");
-    // Russian has no server texts: the model says in Russian that the team was notified (the page is in Russian, so the
-    // message is taken as Russian; without that, too short to tell, it gets the message as written either way).
-    expect(onlyAsksForPerson("оператор пожалуйста")).toBe(true);
-    const foreign = await counting(async () => ask(token, await conversation(token), "оператор пожалуйста", { context: { locale: "ru" } }));
+    // Russian has no server texts: the model says in Russian that the team was notified (the visitor wrote in Russian
+    // before; "operator please" alone shows no language).
+    const russian = await conversation(token);
+    await ask(token, russian, "Как получить паспорт в Италии?");
+    expect(onlyAsksForPerson("operator please")).toBe(true);
+    const foreign = await counting(() => ask(token, russian, "operator please"));
     expect(foreign.answerCalls).toBe(2);
     expect(foreign.out.types).toEqual(expect.arrayContaining(["tool.started", "handoff.requested"]));
+    // Words of a language without server texts, too short to tell which: the model too.
+    const words = await counting(async () => ask(token, await conversation(token), "оператор пожалуйста"));
+    expect(words.answerCalls).toBe(2);
+    expect(words.out.types).toEqual(expect.arrayContaining(["tool.started", "handoff.requested"]));
 
     const conv = await conversation(token);
     const file = await json(req("POST", `/v1/conversations/${conv}/attachments?name=nota.txt`, { token, raw: new TextEncoder().encode("Pratica di residenza"), type: "text/plain" }), 201);
     const withFile = await counting(() => ask(token, conv, "operatore per favore", { attachmentIds: [file.id] }));
     expect(withFile.answerCalls).toBe(2);
     expect(withFile.out.types).toEqual(expect.arrayContaining(["tool.started", "handoff.requested"]));
+  });
+
+  it("keeps the model's path for a visit in person or at the counter", async () => {
+    const token = await session("main");
+    const inPerson = await counting(async () => ask(token, await conversation(token), "Posso parlare con qualcuno di persona?"));
+    expect(inPerson.answerCalls).toBe(1);
+    expect(inPerson.out.types).not.toContain("handoff.requested");
+    expect(inPerson.out.of("message.completed")!.data.message.content).toBe("Risposta.");
+    const counter = await counting(async () => ask(token, await conversation(token), "È possibile parlare con un operatore allo sportello?"));
+    expect(counter.answerCalls).toBe(2);
+    expect(counter.out.types).toEqual(expect.arrayContaining(["retrieval.completed", "tool.started", "handoff.requested"]));
+  });
+
+  it("refuses a request for a person with a blocked term, as any message with one", async () => {
+    const token = await session("main");
+    const conv = await conversation(token);
+    expect(onlyAsksForPerson("vorrei parlare con un operatore adesso")).toBe(true);
+    const r = await counting(() => ask(token, conv, "vorrei parlare con un operatore adesso"));
+    expect([r.answerCalls, r.searches]).toEqual([0, 0]);
+    expect(r.out.types).not.toContain("handoff.requested");
+    const [run] = await sql<{ guardrail: string | null }[]>`SELECT guardrail FROM runs WHERE id = ${r.out.run}`;
+    expect(run!.guardrail).toBe("term");
+    expect((await json(req("GET", `/v1/conversations/${conv}`, { token }), 200)).handoffRequestedAt ?? null).toBeNull();
+  });
+
+  it("writes nothing more once another server ended the run meanwhile", async () => {
+    const token = await session("main");
+    const conv = await conversation(token);
+    helper.onSummary = () => sql`UPDATE runs SET status = 'failed', finished_at = now(), error_code = 'executor_lost' WHERE conversation_id = ${conv} AND finished_at IS NULL`;
+    let r: Awaited<ReturnType<typeof ask>>;
+    try {
+      r = await ask(token, conv, "operatore per favore");
+    } finally {
+      helper.onSummary = null;
+    }
+    // The answer is stored before the run's end is written; then nothing more is.
+    const types = async () => (await sql<{ type: string }[]>`SELECT type FROM run_events WHERE run_id = ${r.run} ORDER BY seq`).map((x) => x.type);
+    for (let i = 0; i < 100 && !(await types()).includes("message.completed"); i++) await new Promise((ok) => setTimeout(ok, 20));
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect(await types()).toEqual(["run.started", "message.started", "handoff.requested", "message.completed"]);
+    const [run] = await sql<{ status: string; error_code: string | null }[]>`SELECT status, error_code FROM runs WHERE id = ${r.run}`;
+    expect(run).toEqual({ status: "failed", error_code: "executor_lost" });
+    const done = await sql`SELECT 1 FROM jobs WHERE type = 'deliver_webhook' AND payload->>'body' LIKE ${`%"runId":"${r.run}"%`}`;
+    expect(done).toHaveLength(0);
   });
 
   it("hands over without a search when only quotes answer too", async () => {

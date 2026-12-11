@@ -6,7 +6,7 @@ Contents: [How it works](#how-it-works-in-one-minute) · [Before you start](#bef
 
 ## How it works in one minute
 
-1. In the chat, a visitor presses **Talk to a person**, or the assistant suggests it because it cannot help.
+1. In the chat, a visitor presses **Talk to a person** or asks for one in their own words ("I'd like to talk to an operator"), or the assistant suggests it because it cannot help. A message that only asks for a person is passed on at once: in the conversation, the assistant's turn reads "Handed off to a person".
 2. The visitor reads the message your administrator set (for example "I've passed your request to a member of staff. We'll get back to you as soon as possible.") and "Waiting for an operator".
 3. The request appears in the console under **Inbox**, tab **Waiting**. Until someone takes over, the assistant keeps answering the visitor's new messages.
 4. You **take over** and write. The visitor sees your replies at once, with your name.

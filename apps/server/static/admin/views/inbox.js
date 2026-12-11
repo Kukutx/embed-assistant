@@ -219,7 +219,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
         h(
           "div",
           { class: `bubble ${m.role === "user" ? "visitor" : m.author ? "person" : "ai"}` },
-          h("div", { class: "who" }, m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"), traceButton(traces.get(m.id)), correctButton(msgs.items, i, state?.assistantId)),
+          h("div", { class: "who" }, m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"), traceButton(traces.get(m.id)), correctButton(msgs.items, i, state?.assistantId, traces.get(m.id))),
           messageBody(m, traces.get(m.id)),
           attachmentThumbs(id, m),
           h("div", { class: "small muted", text: fmtDate(m.createdAt) }),
