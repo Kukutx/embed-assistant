@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03bfdd28eed 100644
+index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..aa5fa335a7912b5fdb9952162d491be5ac8e68eb 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -4640,6 +4640,10 @@ var HTMLElement = class HTMLElement extends Node {
@@ -67,7 +67,17 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  		let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
  		const matchLength = matchText.length;
  		const tagStartPos = markupPattern.lastIndex - matchLength;
-@@ -5081,13 +5118,13 @@ function base_parse(data, options = {}) {
+@@ -5071,6 +5108,9 @@ function base_parse(data, options = {}) {
+ 			continue;
+ 		}
+ 		if (lowerCaseTagName) tagName = tagName.toLowerCase();
++		// A browser keeps what follows the end of the body or of the page in the body (the "after body" modes
++		// of HTML): such an end tag closes nothing.
++		if (leadingSlash && /^(?:body|html)$/i.test(tagName)) continue;
+ 		if (!leadingSlash) {
+ 			const attrs = {};
+ 			for (let attMatch; attMatch = kAttributePattern.exec(attributes);) {
+@@ -5081,13 +5121,13 @@ function base_parse(data, options = {}) {
  			if (!closingSlash && !options.preserveTagNesting) {
  				var _kElementsClosedByOpe;
  				while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
@@ -83,7 +93,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  					currentParent = arr_back(stack);
  				}
  				noNestedTagIndex = stack.length;
-@@ -5095,10 +5132,10 @@ function base_parse(data, options = {}) {
+@@ -5095,10 +5135,10 @@ function base_parse(data, options = {}) {
  			const tagEndPos = markupPattern.lastIndex;
  			const tagStartPos = tagEndPos - matchLength;
  			currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
@@ -96,7 +106,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
-@@ -5115,14 +5152,14 @@ function base_parse(data, options = {}) {
+@@ -5115,14 +5155,14 @@ function base_parse(data, options = {}) {
  			if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
  			if (currentParent.rawTagName === tagName) {
  				currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -113,7 +123,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  						currentParent = arr_back(stack);
  						continue;
  					}
-@@ -5134,22 +5171,22 @@ function base_parse(data, options = {}) {
+@@ -5134,22 +5174,22 @@ function base_parse(data, options = {}) {
  						const possibleContainer = stack[stack.length - 2];
  						if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
  							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -140,7 +150,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  					}
  				}
  				break;
-@@ -5165,21 +5202,22 @@ function base_parse(data, options = {}) {
+@@ -5165,21 +5205,22 @@ function base_parse(data, options = {}) {
  function parse$1(data, options = {}) {
  	const stack = base_parse(data, options);
  	const [root] = stack;
@@ -179,7 +189,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03b
  	return root;
  }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54c9e078de 100644
+index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..07c1f16ac73e9a1f14c27a844b9cdc8eb57c8b62 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -4636,6 +4636,10 @@ var HTMLElement = class HTMLElement extends Node {
@@ -247,7 +257,17 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  		let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
  		const matchLength = matchText.length;
  		const tagStartPos = markupPattern.lastIndex - matchLength;
-@@ -5077,13 +5114,13 @@ function base_parse(data, options = {}) {
+@@ -5067,6 +5104,9 @@ function base_parse(data, options = {}) {
+ 			continue;
+ 		}
+ 		if (lowerCaseTagName) tagName = tagName.toLowerCase();
++		// A browser keeps what follows the end of the body or of the page in the body (the "after body" modes
++		// of HTML): such an end tag closes nothing.
++		if (leadingSlash && /^(?:body|html)$/i.test(tagName)) continue;
+ 		if (!leadingSlash) {
+ 			const attrs = {};
+ 			for (let attMatch; attMatch = kAttributePattern.exec(attributes);) {
+@@ -5077,13 +5117,13 @@ function base_parse(data, options = {}) {
  			if (!closingSlash && !options.preserveTagNesting) {
  				var _kElementsClosedByOpe;
  				while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
@@ -263,7 +283,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  					currentParent = arr_back(stack);
  				}
  				noNestedTagIndex = stack.length;
-@@ -5091,10 +5128,10 @@ function base_parse(data, options = {}) {
+@@ -5091,10 +5131,10 @@ function base_parse(data, options = {}) {
  			const tagEndPos = markupPattern.lastIndex;
  			const tagStartPos = tagEndPos - matchLength;
  			currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
@@ -276,7 +296,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
-@@ -5111,14 +5148,14 @@ function base_parse(data, options = {}) {
+@@ -5111,14 +5151,14 @@ function base_parse(data, options = {}) {
  			if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
  			if (currentParent.rawTagName === tagName) {
  				currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -293,7 +313,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  						currentParent = arr_back(stack);
  						continue;
  					}
-@@ -5130,22 +5167,22 @@ function base_parse(data, options = {}) {
+@@ -5130,22 +5170,22 @@ function base_parse(data, options = {}) {
  						const possibleContainer = stack[stack.length - 2];
  						if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
  							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -320,7 +340,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  					}
  				}
  				break;
-@@ -5161,21 +5198,22 @@ function base_parse(data, options = {}) {
+@@ -5161,21 +5201,22 @@ function base_parse(data, options = {}) {
  function parse$1(data, options = {}) {
  	const stack = base_parse(data, options);
  	const [root] = stack;
@@ -359,7 +379,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54
  	return root;
  }
 diff --git a/dist/index.umd.js b/dist/index.umd.js
-index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db750798ae8cfbc 100644
+index 25171caa0cc1e7229942f9a7c484f2be913ad403..93c1aec6342aa05bb135085b054b487da4cb032f 100644
 --- a/dist/index.umd.js
 +++ b/dist/index.umd.js
 @@ -4643,6 +4643,10 @@
@@ -427,7 +447,17 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db75079
  			let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
  			const matchLength = matchText.length;
  			const tagStartPos = markupPattern.lastIndex - matchLength;
-@@ -5084,13 +5121,13 @@
+@@ -5074,6 +5111,9 @@
+ 				continue;
+ 			}
+ 			if (lowerCaseTagName) tagName = tagName.toLowerCase();
++			// A browser keeps what follows the end of the body or of the page in the body (the "after body" modes
++			// of HTML): such an end tag closes nothing.
++			if (leadingSlash && /^(?:body|html)$/i.test(tagName)) continue;
+ 			if (!leadingSlash) {
+ 				const attrs = {};
+ 				for (let attMatch; attMatch = kAttributePattern.exec(attributes);) {
+@@ -5084,13 +5124,13 @@
  				if (!closingSlash && !options.preserveTagNesting) {
  					var _kElementsClosedByOpe;
  					while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
@@ -443,7 +473,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db75079
  						currentParent = arr_back(stack);
  					}
  					noNestedTagIndex = stack.length;
-@@ -5098,10 +5135,10 @@
+@@ -5098,10 +5138,10 @@
  				const tagEndPos = markupPattern.lastIndex;
  				const tagStartPos = tagEndPos - matchLength;
  				currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
@@ -456,7 +486,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db75079
  					const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  					if (element_should_be_ignore(tagName)) {
  						const text = data.substring(tagEndPos, textEndPos);
-@@ -5118,14 +5155,14 @@
+@@ -5118,14 +5158,14 @@
  				if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
  				if (currentParent.rawTagName === tagName) {
  					currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -473,7 +503,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db75079
  							currentParent = arr_back(stack);
  							continue;
  						}
-@@ -5137,22 +5174,22 @@
+@@ -5137,22 +5177,22 @@
  							const possibleContainer = stack[stack.length - 2];
  							if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
  								currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
@@ -500,7 +530,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db75079
  						}
  					}
  					break;
-@@ -5168,21 +5205,22 @@
+@@ -5168,21 +5208,22 @@
  	function parse$1(data, options = {}) {
  		const stack = base_parse(data, options);
  		const [root] = stack;

@@ -552,6 +552,38 @@ describe("page reader", () => {
  * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
  * the time of the code it guards.
  */
+describe("stray end tags", () => {
+  // A browser keeps what follows a stray </body> or </html> in the body (HTML's "after body" modes): so does the reader.
+  const read = (body: string) => extractPage(`<!doctype html><html lang="it"><head><title>Art. 2 | Legge</title></head><body>${body}</body></html>`, `${site}/legge`).text;
+  const content = "<p>Art. 2. Il sindaco rappresenta il comune.</p>";
+
+  it("keeps what follows a stray </html> or </body>", () => {
+    for (const stray of ["</html>", "</body>", "</body></html>", "</html></body>", "</BODY>", "</html >", "</body></html></body></html>"]) {
+      const text = read(`<header><a href="/">Legge</a></header><main><h1>Art. 2</h1><nav><p>Indice degli articoli.</p></nav>${stray}${content}</main>`);
+      expect(text, stray).toContain("Il sindaco rappresenta il comune.");
+      // Still inside its main landmark, as in a browser: the header stays out.
+      expect(text, stray).not.toContain("Legge\n");
+    }
+  });
+
+  it("keeps the main landmark when the stray tag comes before it", () => {
+    const text = read(`<header><a href="/">Legge</a></header></html><main><h1>Art. 2</h1>${content}</main>`);
+    expect(text).toBe("# Art. 2\n\nArt. 2. Il sindaco rappresenta il comune.");
+  });
+
+  it("reads what follows the page's own end, as a browser puts it in the body", () => {
+    const text = extractPage(`<!doctype html><html><head><title>T</title></head><body><p>Prima parte del testo.</p></body></html><p>Seconda parte del testo.</p>`, `${site}/p`).text;
+    expect(text).toBe("Prima parte del testo.\n\nSeconda parte del testo.");
+  });
+
+  it("ignores end tags in comments, scripts and templates as before", () => {
+    for (const inside of [`<!-- </html> -->`, `<script>var s = "</body></html>";</script>`, `<template><p>x</p></html></template>`, `<textarea></html></textarea>`]) {
+      const text = read(`<main>${inside}${content}</main>`);
+      expect(text, inside).toContain("Il sindaco rappresenta il comune.");
+    }
+  });
+});
+
 describe("reading time", () => {
   const ms = (read: () => void) => {
     const t = performance.now();
