@@ -16,6 +16,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawl } from "../src/knowledge/crawl.js";
+import { HTML_LIMITS } from "../src/knowledge/html.js";
 import { ingestJob } from "../src/knowledge/ingest.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
@@ -113,6 +114,13 @@ const site = {
   canonical: {} as Record<string, string>,
   /** /p/<name> answers 404 for these names. */
   gonePages: [] as string[],
+  /** /p/<name> and /w/a<i> (with its links at the end) hold more elements than a sync reads, for these names. */
+  bigPages: [] as string[],
+  bigWebsite: [] as string[],
+  /** Those of the large pages that ask not to be indexed, also not to have their links followed, or only the latter. */
+  bigNoindex: [] as string[],
+  bigNofollow: [] as string[],
+  bigFollowNone: [] as string[],
   /** How long a page of the website waits before it answers, by path. */
   delay: (_path: string) => 0,
   /** Paths of the website fetched, in order. */
@@ -173,7 +181,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         rs
           .writeHead(200, { "content-type": "text/html" })
           .end(`<!doctype html><html><head><title>${title}</title>${canonical ? `<link rel="canonical" href="${canonical}">` : ""}</head><body><main><h1>${title}</h1>${body}</main></body></html>`);
-      const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}/p/${n}</loc></url>`).join("")}</urlset>`;
+      // A name that starts with "/" is listed as that path (such as /r/<name>, a redirect to /p/<name>).
+      const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/p/${n}`}</loc></url>`).join("")}</urlset>`;
       const websiteUrlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/w/${n}`}</loc></url>`).join("")}</urlset>`;
       if (u.pathname === "/sm.xml") return xml(urlset(site.sitemap));
       if (u.pathname === "/robots.txt") {
@@ -191,9 +200,20 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       const file = /^\/f\/([\w-]+)\.xml$/.exec(u.pathname);
       if (file) return file[1] === site.failFile ? void rs.writeHead(500).end("down") : xml(urlset([file[1]!]));
       if (u.pathname === "/llms.txt") return void rs.writeHead(200, { "content-type": "text/plain" }).end(`# Site\n\n${site.llms.map((n) => `- [Page ${n}](/p/${n})`).join("\n")}\n`);
+      const moved = /^\/r\/([\w-]+)$/.exec(u.pathname);
+      if (moved) return void rs.writeHead(301, { location: `/p/${moved[1]}` }).end();
       const page = /^\/p\/([\w-]+)$/.exec(u.pathname);
       if (page && site.failPages.includes(page[1]!)) return void rs.writeHead(500).end("down");
       if (page && site.gonePages.includes(page[1]!)) return void rs.writeHead(404).end("not found");
+      const noindex = (name: string) =>
+        site.bigNofollow.includes(name)
+          ? `<meta name="robots" content="noindex, nofollow">`
+          : site.bigNoindex.includes(name)
+            ? `<meta name="robots" content="noindex">`
+            : site.bigFollowNone.includes(name)
+              ? `<meta name="robots" content="nofollow">`
+              : "";
+      if (page && site.bigPages.includes(page[1]!)) return html(`Page ${page[1]}`, `${noindex(page[1]!)}<p>This is page ${page[1]}, with enough text to be stored and searched.</p>${"<i></i>".repeat(HTML_LIMITS.elements)}<p>The end of page ${page[1]}.</p>`);
       if (page) return html(`Page ${page[1]}`, `<p>This is page ${page[1]}, with enough text to be stored and searched.</p>`);
       if (u.pathname.startsWith("/w/")) {
         site.fetched.push(u.pathname);
@@ -205,6 +225,14 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         if (site.closedWebsite.includes(name)) return void rs.writeHead(403).end("forbidden");
         if (u.pathname === "/w/") return html("Start", `<p>The start page of the test site, linking its sections.</p>${site.sections.map((i) => `<a href="/w/a${i}">a${i}</a>`).join(" ")}`);
         const section = /^\/w\/a(\d)$/.exec(u.pathname);
+        if (section && site.bigWebsite.includes(name)) {
+          // With validators: a page read in part is fetched again in full, never replayed from a 304.
+          if (rq.headers["if-none-match"] === '"big"') return void rs.writeHead(304).end();
+          const i = section[1];
+          return void rs
+            .writeHead(200, { "content-type": "text/html", etag: '"big"' })
+            .end(`<!doctype html><html><head><title>Section a${i}</title></head><body><main><h1>Section a${i}</h1>${noindex(name)}<p>Section a${i} of the test site, grown too large to read whole.</p>${"<i></i>".repeat(HTML_LIMITS.elements)}<a href="/w/b${i}1">1</a> <a href="/w/b${i}0">0</a></main></body></html>`);
+        }
         if (section && site.sections.includes(Number(section[1]))) return html(`Section a${section[1]}`, `<p>Section a${section[1]} of the test site, with two pages.</p><a href="/w/b${section[1]}1">1</a> <a href="/w/b${section[1]}0">0</a>`, site.canonical[name]);
         const orphan = /^\/w\/(o\d+)$/.exec(u.pathname);
         if (orphan) return html(`Orphan ${orphan[1]}`, `<p>Page ${orphan[1]}, listed in the site's sitemap and linked from no page.</p>`);
@@ -597,6 +625,80 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     site.websiteSitemap = [];
     site.sections = [0, 1, 2, 3];
   }, 60_000);
+
+  it("reads the beginning of a page too large to read whole, says so, and removes nothing below it on a website", async () => {
+    site.sections = [0, 1];
+    const id = await create("Site with a large section", "website", `${base}/w/`, { maxPages: 50 });
+    const all = ["", "a0", "a1", "b00", "b01", "b10", "b11"];
+    expect(await docs(id)).toEqual(all);
+    const text = async (name: string) =>
+      (await sql<{ content: string }[]>`SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.source_id = ${id} AND d.external_id LIKE ${`%/w/${name}`} ORDER BY c.ord`).map((r) => r.content).join("\n");
+    // a1 grows past the limits with its links at the end: the pages only it links to are not reached, and they stay,
+    // also at the next sync (the page is read again, not replayed from a 304).
+    site.bigWebsite = ["a1"];
+    for (let i = 0; i < 2; i++) {
+      const big = await sync(id);
+      // The note names the page read in part, as the site's own address.
+      expect(big).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1, url: `${base}/w/a1` } }] });
+      expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts) and the pages linked only from there, so nothing was removed");
+      expect(await docs(id)).toEqual(all);
+    }
+    expect(await text("a1")).toContain("grown too large to read whole");
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { type: "website", reason: "pages_cut", count: 1, linked: 1, url: `${base}/w/a1` } }]);
+    // One that stores nothing (noindex) still hides the pages linked from its rest.
+    site.bigNoindex = ["a1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1 } }] });
+    expect(await docs(id)).toEqual(all);
+    site.bigNoindex = [];
+    // One stored that asks that its links not be followed hides nothing either: only its own beginning is kept.
+    site.bigFollowNone = ["a1"];
+    const begun = await sync(id);
+    expect(begun).toMatchObject({
+      status: "succeeded",
+      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts)",
+      syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/w/a1` } }],
+    });
+    expect(begun.syncNotes[0]!.params).not.toHaveProperty("linked");
+    expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
+    expect(await text("a1")).toContain("grown too large to read whole");
+    // With another whose links are followed, both count, and nothing is removed; the note names the one that hides pages.
+    site.bigWebsite = ["a0", "a1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 2, linked: 1, url: `${base}/w/a0` } }] });
+    expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
+    site.bigFollowNone = [];
+    site.bigWebsite = [];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    expect(await docs(id)).toEqual(all);
+    site.bigWebsite = ["a1"];
+    // One that stores nothing and asks that its links not be followed hides nothing: the read is complete, and the
+    // pages only it linked to go, as for such a page read whole.
+    site.bigNofollow = ["a1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01"]);
+    site.bigNofollow = [];
+    site.bigWebsite = [];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+
+    // A sitemap's page read in part hides no other: the page taken off the list goes.
+    site.sitemap = range(1, 4);
+    const list = await create("Sitemap with a large page", "sitemap", `${base}/sm.xml`, { maxPages: 50 });
+    expect(await docs(list)).toEqual(range(1, 4));
+    // Page 2 is listed through a redirect: the note names the address it ends at. Page 3 asks not to be indexed: it
+    // stores nothing, so nothing of it is missing.
+    site.sitemap = ["1", "/r/2", "3"];
+    site.bigPages = ["2", "3"];
+    site.bigNoindex = ["3"];
+    expect(await sync(list)).toMatchObject({
+      status: "succeeded",
+      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8,388,608 characters of HTML (scripts, styles, comments and noscript aside), 100,000 elements or 200,000 texts)",
+      syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/p/2` } }],
+    });
+    expect(await docs(list)).toEqual(["1", "2"]);
+    site.bigPages = [];
+    site.bigNoindex = [];
+    site.sitemap = [];
+    site.sections = [0, 1, 2, 3];
+  }, 120_000);
 
   it("removes the document of a page it found gone also in a read in part", async () => {
     // A website over its page limit: the start page, then a0 and a1 of four sections.

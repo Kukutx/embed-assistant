@@ -152,6 +152,45 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
       url: params.url,
     };
   }
+  if (code === "pages_cut") {
+    // On a website whose links are followed, the pages linked only from the rest of the page were not reached, and stay.
+    // `url`: the (first) page read in part; with more than one, said to be one of them.
+    const count = fmtNumber(params.count);
+    const urlLabel = params.count > 1 ? tx("One of them:") : null;
+    const todo = plural(
+      params.count,
+      tx("If the rest is needed, ask whoever runs the site to split the page."),
+      tx("If the rest is needed, ask whoever runs the site to split the pages."),
+    );
+    if (!params.linked) {
+      return {
+        said: plural(
+          params.count,
+          tx("A page is too large to read whole: only its beginning is in the knowledge."),
+          tx("{0} pages are too large to read whole: only their beginning is in the knowledge.", count),
+        ),
+        todo,
+        url: params.url,
+        urlLabel,
+      };
+    }
+    return {
+      said: goneRemoved
+        ? plural(
+            params.count,
+            tx("A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing else was removed."),
+            tx("{0} pages are too large to read whole: only their beginning is in the knowledge. The pages linked only from the rest of them were not reached, so nothing else was removed.", count),
+          )
+        : plural(
+            params.count,
+            tx("A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing was removed."),
+            tx("{0} pages are too large to read whole: only their beginning is in the knowledge. The pages linked only from the rest of them were not reached, so nothing was removed.", count),
+          ),
+      todo,
+      url: params.url,
+      urlLabel,
+    };
+  }
   if (code !== "page_limit") return null;
   if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
   if (type === "website") {
@@ -173,13 +212,16 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
 /** The last sync read the source only in part: a reason other than the pages found gone it removed (as Overview counts). */
 const readInPart = (s) => (s.syncNotes ?? []).some((n) => n.code !== "gone_removed");
 
+/** A label before an address, if any; a full-width colon (Chinese) carries its own space. */
+const addressLabel = (label) => (label ? `${label}${label.endsWith("：") ? "" : " "}` : null);
+
 /** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 function syncNotes(s) {
   const notes = s.syncNotes ?? [];
   const goneRemoved = notes.some((n) => n.code === "gone_removed");
   const lines = notes.map((n) => partialRead(n.code, s.type, n.params, goneRemoved)).filter(Boolean);
   return lines.length
-    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, address(l.url)) : null)))
+    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, addressLabel(l.urlLabel), address(l.url)) : null)))
     : null;
 }
 
@@ -997,6 +1039,8 @@ function uploadProblem(r) {
     case "file_unreadable":
       return tx("The file could not be read: it may be damaged or protected by a password, or have no text in it.");
     case "file_too_large":
+      // The limits themselves (`pageLimits`) are in the server's words under Technical details.
+      if (r.pageLimits) return tx("The file has too much content to read whole: split it into smaller files.");
       return r.limit ? tx("The file is too large (at most {0}).", fmtBytes(r.limit)) : tx("The file is too large.");
     default:
       return null;
@@ -1020,7 +1064,7 @@ function uploadDialog(s) {
             out.replaceChildren(
               h(
                 "table",
-                {},
+                { class: "stacked" },
                 headRow(tx("File"), tx("Result"), tx("Title")),
                 h(
                   "tbody",
@@ -1029,15 +1073,16 @@ function uploadDialog(s) {
                     h(
                       "tr",
                       {},
-                      h("td", { dir: "auto", text: r.name }),
+                      // A name breaks only where it does not fit, not to make room for the technical details.
+                      h("td", { dir: "auto", "data-label": tx("File"), style: "overflow-wrap:break-word", text: r.name }),
                       h(
                         "td",
-                        {},
+                        { "data-label": tx("Result") },
                         r.error
-                          ? h("div", { class: "bad" }, uploadProblem(r) ?? tx("This file could not be added."), uploadProblem(r) ? null : technicalDetails(r.error))
+                          ? h("div", { class: "bad" }, uploadProblem(r) ?? tx("This file could not be added."), uploadProblem(r) && !r.pageLimits ? null : technicalDetails(r.error))
                           : h("span", { class: "badge ok", text: r.changed ? tx("saved") : tx("unchanged") }),
                       ),
-                      h("td", { class: "small muted", dir: "auto", text: r.title ?? "" }),
+                      h("td", { class: "small muted", dir: "auto", "data-label": r.title ? tx("Title") : "", text: r.title ?? "" }),
                     ),
                   ),
                 ),

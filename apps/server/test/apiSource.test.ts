@@ -13,6 +13,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { DocumentReadError } from "../src/knowledge/extract.js";
+import { HTML_LIMITS } from "../src/knowledge/html.js";
 import { ApiNoText, decodeEntities, itemDate, previewApi, readApiPages, renderItem, storedSettings, syncApi, valueAt, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
 import { ingestJob, ingestSource } from "../src/knowledge/ingest.js";
 import { createLogger } from "../src/lib/log.js";
@@ -225,6 +227,14 @@ describe("api source mapping", () => {
     const own = cfg({ fields: { title: "t", body: "b", url: "u" } });
     expect((await renderItem({ t: "T", b: "B", u: "/x/1" }, own, `${base}/api/v1/news`)).doc!.url).toBe(`${base}/x/1`);
     expect((await renderItem({ t: "T", b: "B", u: "javascript:alert(1)" }, own, base)).doc!.url).toBeNull();
+  });
+
+  it("refuses an item whose HTML is too large to read whole, rather than store its beginning as all of it", async () => {
+    const big = { id: "1", t: "Albo", b: `<p>Primo atto.</p>${"<p>atto".repeat(HTML_LIMITS.elements)}` };
+    for (const c of [{ bodyFormat: "html" }, { bodyFormat: "text" }, { bodyFormat: "html", template: "{{t}}: {{b}}" }]) {
+      await expect(renderItem(big, cfg({ fields: { id: "id", title: "t", body: "b" }, ...c }), base)).rejects.toThrow(DocumentReadError);
+    }
+    expect((await renderItem({ ...big, b: "<p>Primo atto.</p>" }, cfg({ fields: { id: "id", title: "t", body: "b" }, bodyFormat: "html" }), base)).doc!.content).toBe("# Albo\n\nPrimo atto.");
   });
 });
 
