@@ -518,15 +518,17 @@ class App {
 
   /**
    * Focus on a desktop open: the input if shown, else the paused screen's text (read first, before its links), the view's
-   * search box or first control, else the close button.
+   * search box or first control, else the close button. `view`: the view itself, so no on-screen keyboard opens.
    */
-  private focusView() {
-    const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
-        this.body.querySelector<HTMLElement>(".ga-search-input") ??
-        this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
-        this.closeBtn)
-      : this.composer.input;
+  private focusView(view?: boolean) {
+    const el = view
+      ? this.body
+      : this.composer.footer.hidden
+        ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
+          this.body.querySelector<HTMLElement>(".ga-search-input") ??
+          this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
+          this.closeBtn)
+        : this.composer.input;
     el.focus({ preventScroll: true });
   }
 
@@ -731,8 +733,7 @@ class App {
     this.searchAck = new PrivacyAck(env, client, () => this.asked(), () => {
       if (this.nav.view !== "help") return;
       void this.help.show();
-      if (this.pointerInput) this.body.focus();
-      else this.focusView();
+      this.focusView(this.pointerInput);
     });
     const composer = (this.composer = new Composer({
       env,
