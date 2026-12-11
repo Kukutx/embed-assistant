@@ -1975,6 +1975,13 @@ export const AdminConversation = z.object({
    * and for a wait that ended before 1.0.47.
    */
   handoffWaitedSeconds: z.number().int().nullable().optional(),
+  /**
+   * When the visitor's latest wait for a person started (1.0.47), as the visitor's Conversation says it: the request,
+   * or asking again after a hand-back, while `waitingSince` keeps the hand-back time for the queue. The wait's limit
+   * counts from it. Kept after the wait ends (the visitor waits while `waitingSince` is set and `handoffEnded` is null);
+   * null when nobody asked for a person.
+   */
+  handoffAskedAt: Timestamp.nullable().optional(),
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),
