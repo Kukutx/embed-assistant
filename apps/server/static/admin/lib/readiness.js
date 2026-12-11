@@ -54,34 +54,53 @@ export const onlyIn = (s) => [
 ];
 
 /**
+ * A long notice up to its last whole word within 80 characters when that keeps at least half of them, else its first
+ * 80 characters, never half of an emoji (see cut() in src/mcp/approval.ts).
+ */
+const shortNotice = (s) => {
+  if (s.length <= 80) return s;
+  const space = s.lastIndexOf(" ", 80);
+  const out = s.slice(0, space >= 40 ? space : 80);
+  return `${/[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out}…`;
+};
+
+/**
  * Under the Resume question: a notice is part of the widget's texts, not of the pause, so it stays on the start screen
  * once the chat answers again (a notice written for the pause would go on saying it is closed). The main texts' notice
- * as visitors read it, else the languages whose texts have one; then where to remove it: Edit in the Widgets list, the
- * field itself in the widget's form (`inForm`). null without a notice.
+ * as visitors read it, and the languages whose texts have their own (those visitors read that one instead); then where
+ * to remove them: Edit in the Widgets list, the fields themselves in the widget's form (`inForm`). null without a notice.
  */
 export const noticeAfterResume = (w, inForm = false) => {
   const main = (w.theme?.notice ?? "").trim().replace(/\s+/g, " ");
-  const codes = main
-    ? []
-    : Object.entries(w.texts ?? {})
-        .filter(([, t]) => Boolean(t?.notice?.trim()))
-        .map(([code]) => code);
+  const codes = Object.entries(w.texts ?? {})
+    .filter(([, t]) => Boolean(t?.notice?.trim()))
+    .map(([code]) => code);
   if (!main && !codes.length) return null;
+  const n = codes.length;
+  const languages = n ? languagesInSentence(codes) : "";
   const where = h("p", {
     class: "muted",
     text: !inForm
-      ? tx("If it is no longer needed, remove it with Edit.")
-      : main
+      ? plural(n + (main ? 1 : 0), tx("If it is no longer needed, remove it with Edit."), tx("If they are no longer needed, remove them with Edit."))
+      : !n
         ? tx("If it is no longer needed, remove it from the Notice field of this form.")
-        : codes.length === 1
-          ? tx("If it is no longer needed, remove it from the Notice field in that language's tab of this form.")
-          : tx("If it is no longer needed, remove it from the Notice field in each of those languages' tabs of this form."),
+        : !main
+          ? plural(n, tx("If it is no longer needed, remove it from the Notice field in that language's tab of this form."), tx("If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form."))
+          : plural(n, tx("If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab."), tx("If they are no longer needed, remove them from the Notice field of this form and from the one in each of those languages' tabs.")),
   });
-  if (!main) return h("div", { class: "notice-stays" }, h("strong", { text: tx("The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.", languagesInSentence(codes)) }), where);
-  // As text, whatever quotes or markup it has; a long one up to the last whole word within 80 characters.
-  const end = main.lastIndexOf(" ", 80);
-  const shown = main.length > 80 ? `${main.slice(0, end > 0 ? end : 80)}…` : main;
-  return h("div", { class: "notice-stays" }, h("strong", { text: tx("This notice stays after resuming too, on the start screen:") }), h("div", { class: "tool-text", dir: "auto", text: shown }), where);
+  if (!main) {
+    const lead = plural(n, tx("The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.", languages), tx("The notices for visitors who use the chat in {0} stay after resuming too, on the start screen.", languages));
+    return h("div", { class: "notice-stays" }, h("strong", { text: lead }), where);
+  }
+  return h(
+    "div",
+    { class: "notice-stays" },
+    h("strong", { text: tx("This notice stays after resuming too, on the start screen:") }),
+    // As text, whatever quotes or markup it has.
+    h("div", { class: "tool-text", dir: "auto", text: shortNotice(main) }),
+    n ? h("p", { text: plural(n, tx("The notice for visitors who use the chat in {0} stays too.", languages), tx("The notices for visitors who use the chat in {0} stay too.", languages)) }) : null,
+    where,
+  );
 };
 
 /** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */
