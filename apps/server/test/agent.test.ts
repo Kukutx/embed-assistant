@@ -408,7 +408,8 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(run.userMessage.content).toBe("and for how long? mail me at [email]");
     await allEvents(run.run.id);
     const [r] = await sql<{ retrieval_query: string; source_count: number }[]>`SELECT retrieval_query, source_count FROM runs WHERE id = ${run.run.id}`;
-    expect(r!.retrieval_query).toBe("refund policy duration");
+    // The rewrite, and the previous question with the short follow-up (a second search, by words), both masked.
+    expect(r!.retrieval_query).toBe("refund policy duration | Tell me about refunds and for how long? mail me at [email]");
     expect(r!.source_count).toBeGreaterThan(0);
     expect(model.requests.at(-1)!.question).not.toContain("jane.doe");
 
