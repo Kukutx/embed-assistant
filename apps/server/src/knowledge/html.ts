@@ -78,7 +78,7 @@ function readableEnd(html: string, limits: typeof HTML_LIMITS, lowerCase: boolea
     // Not inside a character reference, nor between the halves of a character.
     const amp = data.lastIndexOf("&", end - 1);
     if (amp >= from && /^#?[a-zA-Z0-9]*$/.test(data.slice(amp + 1, end))) end = amp;
-    else if (end > from && /[\uDC00-\uDFFF]/.test(data[end]!)) end--;
+    else if (end > from && /[\uDC00-\uDFFF]/.test(data[end]!) && /[\uD800-\uDBFF]/.test(data[end - 1]!)) end--;
     return page(end);
   };
   /** Where the text since the last markup starts (none before the first). */
@@ -733,14 +733,18 @@ function repeats(label: string, there: (word: string) => boolean): boolean {
 
 /**
  * Where the page's text can be cut without changing its words: before a character that is no letter, number or mark,
- * no part of a character reference, and neither cased nor (when the text has a capital sigma, whose small form
- * depends on the letters around it) case-ignorable, as "." and "'" are; or after a character reference that stands
- * for such a character, as `&nbsp;` does.
+ * and neither cased nor (when the text has a capital sigma, whose small form depends on the letters around it)
+ * case-ignorable, as "." and "'" are; written ("#" and ";" where no character reference can hold them), or as a
+ * character reference (`&nbsp;`, or an "&" that starts none: the decoder reads each "&" on its own).
  */
-const WORD_CUT = /[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}&#;\uD800-\uDFFF]/gu;
-const WORD_CUT_NO_SIGMA = /[^\p{L}\p{N}\p{M}\p{Cased}&#;\uD800-\uDFFF]/gu;
-/** A character reference ended by ";", which the decoder reads to that ";" whatever follows. */
-const REFERENCE = /&(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);/g;
+const WORD_CUT = /[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}&#;\uD800-\uDFFF]|#(?<!&#)|;(?<!&#?[0-9A-Za-z]*;)/gu;
+const WORD_CUT_NO_SIGMA = /[^\p{L}\p{N}\p{M}\p{Cased}&#;\uD800-\uDFFF]|#(?<!&#)|;(?<!&#?[0-9A-Za-z]*;)/gu;
+const CUT_CHAR = /^[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}]$/u;
+const CUT_CHAR_NO_SIGMA = /^[^\p{L}\p{N}\p{M}\p{Cased}]$/u;
+/** All the decoder may read as one character reference from an "&", whatever follows. */
+const REFERENCE = /&(?:#[xX][0-9a-fA-F]*;?|#[0-9]*;?|[0-9A-Za-z]*;?)/y;
+/** What the ends of headings may read in all beyond twice the page's text; past it they add no word. */
+const READ_MORE = 8 * 1024 * 1024;
 /** Pieces of the page's text read at once for its words: about this long, ending at a cut. */
 const PIECE = 4096;
 /** A run of letters and numbers at least this long, within a heading's first or last part, is read shortened. */
@@ -776,6 +780,8 @@ class HeadingWords {
   private readonly runEnds: number[] = [];
   private readonly runDigits: number[] = [];
   private readonly longest: number;
+  /** What the ends of headings may still read. */
+  private budget = 0;
 
   constructor(main: HTMLElement, wanted: Set<string>) {
     this.wanted = wanted;
@@ -801,12 +807,24 @@ class HeadingWords {
       } else open.push({ el: child as HTMLElement, next: 0, start: length });
     }
     const text = (this.text = parts.join(""));
-    const cutAt = decode(text).includes("\u03A3") ? WORD_CUT : WORD_CUT_NO_SIGMA;
-    const cutChar = new RegExp(`^${cutAt.source}$`, "u");
-    const standsForCut = new Map<string, boolean>();
-    // The next cut before a character, and after a reference, found so far.
+    this.budget = 2 * text.length + READ_MORE;
+    const sigma = decode(text).includes("\u03A3");
+    const cutAt = sigma ? WORD_CUT : WORD_CUT_NO_SIGMA;
+    const cutChar = sigma ? CUT_CHAR : CUT_CHAR_NO_SIGMA;
+    const known = new Map<string, boolean>();
+    const standsForCut = (ref: string) => {
+      let cuts = known.get(ref);
+      if (cuts === undefined) {
+        cuts = cutChar.test(String.fromCodePoint(decode(ref).codePointAt(0)!));
+        if (ref.length <= 64) known.set(ref, cuts);
+      }
+      return cuts;
+    };
+    // Where headings end: one that ends inside a reference reads only its beginning.
+    const ends = [...new Set([...this.range.values()].map(([, end]) => end))].sort((x, y) => x - y);
+    // The next cut before a written character, and before a reference, found so far.
     let beforeChar = -1;
-    let afterReference = -1;
+    let beforeReference = -1;
     for (let from = 0; from < text.length; ) {
       const least = from + PIECE;
       let to = text.length;
@@ -815,22 +833,20 @@ class HeadingWords {
           cutAt.lastIndex = least;
           beforeChar = cutAt.exec(text)?.index ?? text.length;
         }
-        if (afterReference < least) {
-          afterReference = text.length;
-          REFERENCE.lastIndex = least;
-          for (let ref = REFERENCE.exec(text); ref; ref = REFERENCE.exec(text)) {
-            let cuts = standsForCut.get(ref[0]);
-            if (cuts === undefined) {
-              const char = decode(ref[0]);
-              standsForCut.set(ref[0], (cuts = char.length === String.fromCodePoint(char.codePointAt(0)!).length && cutChar.test(char)));
-            }
+        if (beforeReference < least) {
+          beforeReference = text.length;
+          for (let at = text.indexOf("&", least); at !== -1; at = text.indexOf("&", at + 1)) {
+            REFERENCE.lastIndex = at;
+            const ref = REFERENCE.exec(text)![0];
+            let cuts = standsForCut(ref);
+            for (let i = upperBound(ends, at); cuts && i < ends.length && ends[i]! < at + ref.length; i++) cuts = standsForCut(ref.slice(0, ends[i]! - at));
             if (cuts) {
-              afterReference = ref.index + ref[0].length;
+              beforeReference = at;
               break;
             }
           }
         }
-        to = Math.min(beforeChar, afterReference);
+        to = Math.min(beforeChar, beforeReference);
       }
       const piece = this.cuts.length - 1;
       for (const word of words(decode(text.slice(from, to)))) {
@@ -882,11 +898,23 @@ class HeadingWords {
     return i < at.length && at[i]! <= last;
   }
 
-  /** The words looked for in the text from `start` to `end`, read once (headings left open end together). */
+  /**
+   * The words looked for in the text from `start` to `end`, read once (headings left open end together), within the
+   * budget: past it (pages made to be read slowly) none, so that fewer links count as naming their section.
+   */
   private part(start: number, end: number): string[] {
     const key = `${start} ${end}`;
     let found = this.parts.get(key);
-    if (!found) this.parts.set(key, (found = [...new Set(words(decode(this.shortened(start, end))).filter((w) => this.wanted.has(w)))]));
+    if (!found) {
+      found = [];
+      const text = this.budget > 0 ? this.shortened(start, end) : "";
+      if (text.length > this.budget) this.budget = 0;
+      else if (text) {
+        this.budget -= text.length;
+        found = [...new Set(words(decode(text)).filter((w) => this.wanted.has(w)))];
+      }
+      this.parts.set(key, found);
+    }
     return found;
   }
 

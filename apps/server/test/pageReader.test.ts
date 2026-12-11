@@ -479,6 +479,20 @@ describe("page reader", () => {
     expect(joined("registra&#46;ione").endsWith("\n\nRegistrazione")).toBe(true);
     // A long run of letters is read shortened, after the digits of a character reference it starts with.
     expect(kept(`${links}${open(false)} uno&#x${"0".repeat(300)}41${"g".repeat(1000)} due tre ${lorem(600)}`)).toBe(true);
+    // And with its ends as written: "uno&eacute" and the run after it are one word.
+    const heads = `<h2 id="h0">A <span><h2 id="h1">B <span><h2 id="h2">C <span>`;
+    const label = (body: string) => readMain(body).split("\n\n").at(-1);
+    expect(label(`<p><a href="#h0">Uno</a></p><p><a href="#h1">Due</a></p><p><a href="#h2">Tre</a></p>${heads} due tre uno&eacute${"x".repeat(3000)} ${lorem(600)}`)).toBe("Tre");
+    // A capital sigma before "." and a capital letter is no final sigma in a text read in parts either ("ⓧ" is cased).
+    expect(label(`<p><a href="#h1">Uno</a></p><p><a href="#h2">Due</a></p><p><a href="#h0">Οδός</a></p>${heads} uno due ${"x".repeat(5000)}ⓧΟΔΟΣ.ΑΒΓ ${lorem(600)}`)).toBe("Οδός");
+    // Parts end before a "#" or ";" that no reference holds, and before an "&" that stands for no letter, even as far as
+    // a heading that ends inside the reference reads it.
+    const named = (word: string, rest: string) =>
+      readMain(`<p><a href="#h1">Due</a></p><p><a href="#h2">Tre</a></p><p><a href="#h0">${word}</a></p><h2 id="h0">A <span><h3 id="h1">Due</h3><h3 id="h2">Tre</h3>${"x".repeat(5000)} ${"x".repeat(5000)}ⓧ${rest} ${lorem(600)}`).includes(`Due\n\nTre\n\n${word}`) === false;
+    expect(named("Caffè", "caff&#233;")).toBe(true);
+    expect(named("Caffè", "caff&egrave;")).toBe(true);
+    expect(named("Caffè", "caff&egrave;ria")).toBe(false);
+    expect(named("Οδός", "ΟΔΟ&#x3A3</span></h2>abcdef")).toBe(true);
   });
 
   it("reads sitemap addresses with XML's character references only", () => {
@@ -635,6 +649,12 @@ describe("reading time", () => {
     // Words joined by a reference to a space: every heading holds the links' word, and the links go.
     expect(ms(() => (text = extractPage(html(200, "Registro&nbsp;".repeat(75000)), `${site}/p`).text))).toBeLessThan(2000);
     expect(text.startsWith("## RegistroRegistro")).toBe(true);
+    // Words parted only by "&", "#" or ";", or one word of character references.
+    const spaced = (fill: string) => page(`${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${fill.repeat(2 ** 20 / fill.length)}`);
+    for (const fill of ["12;", "x&", "x#", "&#1234567890", "caff&egrave;"]) {
+      expect(ms(() => (text = extractPage(spaced(fill), `${site}/p`).text))).toBeLessThan(2000);
+      if (fill !== "caff&egrave;") expect(text.startsWith("## Registro")).toBe(true);
+    }
   });
 
   it("reads a long run of spaces with no line end after it", () => {
@@ -679,12 +699,17 @@ describe("very large pages", () => {
     expect(cutHtml("<p>aaaa</p><b>x</b>", { chars: 13, elements: 9, texts: 99 })).toEqual({ html: "<p>aaaa</p>", cut: true });
     expect(cutHtml(`<p>${"a".repeat(60)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
     expect(cutHtml(`<p>${"a".repeat(36)}\u{1F600}\u{1F600}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(36)}`, cut: true });
+    expect(cutHtml(`<p>${"a".repeat(37)}\uDC00b</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
+    // A page of exactly the limit is whole.
+    expect(cutHtml(`<p>${"a".repeat(33)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(33)}</p>`, cut: false });
     // Nor inside a character reference.
     expect(cutHtml(`<p>${"a".repeat(30)} caff&egrave; e altro</p>`, limits)).toEqual({ html: `<p>${"a".repeat(30)} caff`, cut: true });
     // Each text between two tags or comments counts, as the parser makes one of each: end tags and comments split them.
     expect(cutHtml("x</b>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x</b>x</b>x</b>", cut: true });
     expect(cutHtml("x<!---->".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x<!---->x<!---->x<!---->", cut: true });
     expect(cutHtml("<![CDATA[x]]>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "<![CDATA[x]]>".repeat(3), cut: true });
+    // "<!--->" is no comment to the parser: one text with what is around it.
+    expect(cutHtml("x<!--->y", { chars: 99, elements: 9, texts: 1 })).toEqual({ html: "x<!--->y", cut: false });
   });
 
   it("counts neither scripts, styles nor comments, never cuts inside one, and counts what looks like one but is not", () => {
@@ -704,6 +729,9 @@ describe("very large pages", () => {
       expect(cutHtml(page, limits).cut).toBe(true);
     }
     expect(cutHtml(`<P>x<SCRIPT>${"<p>x".repeat(20)}</SCRIPT><p>a<p>b`, limits).cut).toBe(false);
+    // Without capitals after "<" the end tag is the one written so; noscript holds no tags either.
+    expect(cutHtml("<sCRIPT>x</sCRIPT><p>a<p>b<p>c<p>d", { chars: 999, elements: 3, texts: 99 })).toEqual({ html: "<sCRIPT>x</sCRIPT><p>a<p>b", cut: true });
+    expect(cutHtml(`<noscript>${"<p>x".repeat(20)}</noscript><p>a`, limits).cut).toBe(false);
     // A beginning with no capital tags is read as written, where only "</script>" ends a script: it is measured so.
     const mixed = "<script>x</sCRIPT><style>y</script><p>1<p>2<p>3<p>4</style><p>5<B>";
     expect(cutHtml(mixed, { chars: 999, elements: 3, texts: 99 })).toEqual({ html: "<script>x</sCRIPT><style>y</script><p>1<p>2", cut: true });
@@ -712,6 +740,12 @@ describe("very large pages", () => {
     // The text of a <pre> is one text, its tags none.
     expect(cutHtml(`<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, limits)).toEqual({ html: `<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, cut: false });
     expect(cutHtml(`<pre>${"x".repeat(200)}</pre>`, limits)).toEqual({ html: `<pre>${"x".repeat(95)}`, cut: true });
+    expect(cutHtml(`<PRE>${"x".repeat(200)}</PRE>`, limits)).toEqual({ html: `<PRE>${"x".repeat(95)}`, cut: true });
+    // A <pre> of spaces alone makes no text, closed or not; any other is one.
+    const three = { chars: 99, elements: 9, texts: 2 };
+    expect(cutHtml("<pre> </pre>x</b>x</b>", three).cut).toBe(false);
+    expect(cutHtml("x</b>x</b><pre>  ", three).cut).toBe(false);
+    expect(cutHtml("x</b>x</b><pre>y</pre>", three)).toEqual({ html: "x</b>x</b><pre>", cut: true });
   });
 
   it("reads the beginning of a page with too many elements or characters, and says so", async () => {
