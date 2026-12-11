@@ -82,7 +82,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hi
 :host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + ${SIZE} + 12px);bottom:calc(var(--ga-offset-y,20px) + ${SIZE}/2);
 transform:translateY(${SHIFT});align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
 max-width:min(300px,calc(100vw - 52px - var(--ga-offset-x,20px) - ${SIZE}));animation:ga-capsule-in .2s ease-out}
-.ga-lines{display:grid}
+.ga-lines{display:grid;align-items:center}
 .ga-line{grid-area:1/1;visibility:hidden}
 .ga-line.ga-now{visibility:visible;animation:ga-line-in .25s ease-out}
 @keyframes ga-capsule-in{from{opacity:0;transform:translate(${from},${SHIFT})}to{opacity:1;transform:translateY(${SHIFT})}}
