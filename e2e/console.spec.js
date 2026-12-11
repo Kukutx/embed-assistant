@@ -1494,10 +1494,11 @@ test("keeps lists readable when the window is not wide (Italian)", async ({ page
 
 test("names the model of an answer in words, keeps long values inside their cards, and a long e-mail on one line in the menu (Italian)", async ({ page, request }) => {
   const headers = { authorization: `Bearer ${seed().adminKey}` };
-  // A model of its own alias, which no assistant uses: never called.
+  // A model of its own alias, which no assistant uses: never called. Its name is shown as text, never as markup.
+  const connName = "Server <b>del</b> Comune & Co";
   const created = await request.post("/v1/admin/model-connections", {
     headers,
-    data: { name: "Server del Comune", provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "big-model-instruct", aliases: ["details"] },
+    data: { name: connName, provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "big-model-instruct", aliases: ["details"] },
   });
   expect(created.status()).toBe(201);
   const conn = await created.json();
@@ -1541,11 +1542,21 @@ test("names the model of an answer in words, keeps long values inside their card
     await page.getByRole("button", { name: question }).first().click();
     await page.locator("dialog[open]").last().getByRole("button", { name: "Dettagli" }).click();
     await expect(details).toBeVisible();
-    // Each card: its label, then the lines of its value; and whether it scrolls sideways.
+    // Each card: its label, then the lines of its value; whether it scrolls sideways; its row, and how far below its
+    // label its value starts.
     return details.locator(".stat").evaluateAll((els) =>
-      els.map((el) => ({ text: [el.querySelector(".k"), ...el.firstElementChild.children].map((x) => x.textContent).join(" | "), sideways: el.scrollWidth > el.clientWidth })),
+      els.map((el) => {
+        const [label, value] = [el.querySelector(".k"), el.firstElementChild];
+        return {
+          text: [label, ...value.children].map((x) => x.textContent).join(" | "),
+          sideways: el.scrollWidth > el.clientWidth,
+          row: Math.round(el.getBoundingClientRect().top),
+          under: Math.round(value.getBoundingClientRect().top - label.getBoundingClientRect().bottom),
+        };
+      }),
     );
   };
+  const modelCard = details.locator(".stat", { hasText: "Modello" });
   const close = async () => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
@@ -1554,9 +1565,15 @@ test("names the model of an answer in words, keeps long values inside their card
     // The model by its name and where it runs; the alias and the deployment's id only in the tooltip.
     const cards = await open();
     expect(cards.filter((c) => c.sideways)).toEqual([]);
-    expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe("Modello | big-model-instruct | Server del Comune");
-    await expect(details.locator(".stat", { hasText: "Modello" }).locator("[title]")).toHaveAttribute("title", `standard → ${conn.id}`);
+    const model = cards.find((c) => c.text.startsWith("Modello"));
+    expect(model?.text).toBe(`Modello | big-model-instruct | ${connName}`);
+    await expect(modelCard.locator("b")).toHaveCount(0);
+    // The tooltip is the whole card's, label and padding included.
+    await expect(modelCard).toHaveAttribute("title", `standard → ${conn.id}`);
     expect(cards.map((c) => c.text)).toContain("Token in entrata / in uscita | 12.345.678 / 987.654");
+    // Each value starts right under its label, also beside the model's card, which holds a second line.
+    expect(cards.filter((c) => c.row === model.row).length).toBeGreaterThan(1);
+    expect([...new Set(cards.map((c) => c.under))]).toEqual([model.under]);
     await close();
   } finally {
     await request.delete(`/v1/admin/model-connections/${conn.id}`, { headers });
@@ -1565,6 +1582,11 @@ test("names the model of an answer in words, keeps long values inside their card
   const cards = await open();
   expect(cards.filter((c) => c.sideways)).toEqual([]);
   expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe(`Modello | Non più configurato | ${conn.id}`);
+  await close();
+  // No model answered (a request for a person handed over at once): none named, the alias asked for in the tooltip.
+  await withTestDatabase((sql) => sql`UPDATE runs SET deployment_id = NULL WHERE id = ${runId}`);
+  expect((await open()).find((c) => c.text.startsWith("Modello"))?.text).toBe("Modello | —");
+  await expect(modelCard).toHaveAttribute("title", "standard");
 });
 
 test("switches the console language and keeps it after a reload", async ({ page }) => {
