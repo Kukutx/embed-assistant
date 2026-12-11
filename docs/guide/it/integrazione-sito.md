@@ -163,7 +163,7 @@ connect-src 'self' https://assistente.example.com
 img-src     'self' blob:
 ```
 
-- Se l'icona del widget è il **Logo dell'organizzazione**, aggiungi a `img-src` il server dell'assistente (`img-src 'self' blob: https://assistente.example.com`): il logo arriva da lì. Se l'amministratore ha scelto un'**Immagine da un indirizzo web**, aggiungi invece il dominio di quell'immagine. Se la policy blocca l'immagine, la chat mostra la sua icona predefinita.
+- Se l'icona del widget è il **Logo dell'organizzazione**, aggiungi a `img-src` il server dell'assistente (`img-src 'self' blob: https://assistente.example.com`): il logo arriva da lì. Se l'amministratore ha scelto un'**Immagine da un indirizzo web**, aggiungi invece il dominio di quell'immagine, e quello dell'**Immagine animata**, se impostata. Se la policy blocca l'immagine, la chat mostra la sua icona predefinita (se blocca l'immagine animata, resta quella fissa).
 - Con i browser attuali non serve nulla in `style-src` per la chat, né `'unsafe-inline'`.
 - Se la policy usa i nonce, metti il nonce sul tag `script` (`nonce="…"`): la chat lo usa per ciò che carica. I browser molto vecchi, privi dei «constructed stylesheets», richiedono quel nonce anche in `style-src`.
 

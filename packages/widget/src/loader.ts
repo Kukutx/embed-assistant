@@ -6,6 +6,7 @@
  * It renders the launcher immediately and downloads the chat UI only on first use.
  * It distrusts the page it runs on: see "Host pages" in docs/security.md.
  */
+import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import {
   chooseLanguage,
   renderLauncher,
@@ -282,21 +283,24 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     waiting.forEach((fn) => fn(err));
   };
 
+  /** One of the widget's files beside the loader: the chat UI, or the launcher styles (launcher-look.ts). */
+  const addScript = (file: string) =>
+    new Promise<void>((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = assetBase + file;
+      s.async = true;
+      s.crossOrigin = "anonymous";
+      const nonce = script?.nonce || options.nonce;
+      if (nonce) s.nonce = nonce;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("failed to load chat UI"));
+      document.head.appendChild(s);
+    });
+
   function loadApp(): Promise<void> {
     const l = lang;
     loading ??= Promise.all([
-      new Promise<void>((resolve, reject) => {
-        if (window.__mAiAMount) return resolve();
-        const s = document.createElement("script");
-        s.src = assetBase + __APP_FILE__;
-        s.async = true;
-        s.crossOrigin = "anonymous";
-        const nonce = script?.nonce || options.nonce;
-        if (nonce) s.nonce = nonce;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error("failed to load chat UI"));
-        document.head.appendChild(s);
-      }),
+      window.__mAiAMount || addScript(__APP_FILE__),
       // The texts of the language in use, beside the chat UI (which holds English), so it opens in that language.
       // A request still running after 3 seconds is stopped by a timer (browsers without AbortSignal.timeout too), so
       // it does not hold the chat up: English then, and the chat UI asks again.
@@ -454,7 +458,7 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
           throw err;
         }
         type Texts = { launcherLabel?: string | null; teaser?: string | null };
-        const cfg = (await res.json()) as LanguageConfig & {
+        const cfg = (await res.json()) as PublicWidgetConfig & LanguageConfig & {
           theme: SavedTheme & Look & Texts & { position: string; teaserDelay?: number };
           texts?: Record<string, Texts>;
           features?: { storage?: string };
@@ -469,10 +473,21 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
         applyBaseTheme(root, themeFor(theme));
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, theme), false);
         // Paused with the chat hidden: no button (the chat UI shows it for a request for a person still open).
-        if (launcher) launcher.hidden = (cfg.paused || {}).mode == "hide";
+        const hide = (cfg.paused || {}).mode == "hide";
+        // The button styles and hints of 1.0.47 are a file of their own, for the widgets that use them; the button
+        // waits for it (else it would change its look on screen).
+        const look = launcher && (theme.launcherStyle || theme.launcherSize || theme.teaserOnHover || theme.iconUrlAnimated || theme.teaserMode);
+        if (launcher) launcher.hidden = hide || !!look;
         emit("ready");
+        const teaser = () => scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
+        if (look)
+          addScript(__LOOK_FILE__)
+            .then(() => window.__mAiALook!(launcher!, options, cfg, api, teaser))
+            // Not loaded: the button as without the styles.
+            .catch(teaser)
+            .finally(() => hide || (launcher!.hidden = false));
         if (options.open || options.inline) api.open();
-        else scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
+        else if (!look) teaser();
         // A request for a person still open (set by the chat UI): it loads now to follow the replies (unread badge).
         if (stored("handoff")) void loadApp();
       })

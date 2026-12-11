@@ -36,6 +36,13 @@ const appFile = `assistant.${hash}.js`;
 await writeFile(`dist/${appFile}`, appCode);
 await writeFile("dist/assistant.js", appCode);
 
+// The button styles and moving hints of 1.0.47 (launcher-look.ts): fetched by the loader only for the widgets that use
+// them, so the default button's weight does not grow.
+const lookChunk = await build({ ...common, entryPoints: ["src/launcher-look.ts"] });
+const lookCode = lookChunk.outputFiles[0].contents;
+const lookFile = `launcher.${createHash("sha256").update(lookCode).digest("hex").slice(0, 10)}.js`;
+await writeFile(`dist/${lookFile}`, lookCode);
+
 // The loader keeps `?.` as written. For chrome90 esbuild rewrites every `a?.b` as `a == null ? void 0 : a.b` (126 B gzip
 // here, paid on every page view), only because V8 8.0-9.0 (Chrome 80-90) mishandle spread arguments in a call inside an
 // optional chain, `a?.(...b)` or `a?.b(...c)` (crbug.com/v8/11558; Babel's bugfix-v8-spread-parameters-in-optional-chaining
@@ -45,7 +52,7 @@ const loader = await build({
   ...common,
   entryPoints: ["src/loader.ts"],
   supported: { "optional-chain": true },
-  define: { __VERSION__: JSON.stringify(pkg.version), __APP_FILE__: JSON.stringify(appFile) },
+  define: { __VERSION__: JSON.stringify(pkg.version), __APP_FILE__: JSON.stringify(appFile), __LOOK_FILE__: JSON.stringify(lookFile) },
 });
 await writeFile("dist/loader.js", loader.outputFiles[0].contents);
 
@@ -55,7 +62,7 @@ await writeFile("dist/markdown.js", markdown.outputFiles[0].contents);
 // The built-in icons and the text colour on the accent, so the console's preview draws the button as the widget does.
 const look = await build({ ...common, format: "esm", entryPoints: ["src/shared.ts"] });
 await writeFile("dist/look.js", look.outputFiles[0].contents);
-await writeFile("dist/manifest.json", JSON.stringify({ version: pkg.version, loader: "loader.js", app: appFile }, null, 2));
+await writeFile("dist/manifest.json", JSON.stringify({ version: pkg.version, loader: "loader.js", app: appFile, launcher: lookFile }, null, 2));
 
 // The interface texts of each language but English (which the chat UI holds): dist/i18n/<code>.json, fetched only for
 // the language in use (src/i18n/load.ts). UTF-8 JSON: fetch reads it as UTF-8 whatever the charset, so letters stay unescaped.
@@ -77,6 +84,14 @@ const { CLOSE_ICON } = await import(`data:text/javascript;base64,${Buffer.from(l
 for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the open panel's stacking (--ga-z-index-open)", "--ga-z-index-open"], ["the panel's rules (.ga-panel)", ".ga-panel"]]) {
   if (!text || loader.outputFiles[0].text.includes(text)) {
     console.error(`widget: loader.js holds ${what}, which only the open chat needs: keep it in the chat UI`);
+    process.exit(1);
+  }
+}
+// What only the button styles and moving hints of 1.0.47 need stays in their own file (launcher-look.ts), checked by
+// their class names on both files, so a renamed class cannot pass unseen.
+for (const text of ["ga-l-capsule", "ga-line", "ga-hint-on"]) {
+  if (!lookChunk.outputFiles[0].text.includes(text) || loader.outputFiles[0].text.includes(text)) {
+    console.error(`widget: loader.js holds the button styles' "${text}", or ${lookFile} lacks it: keep them in launcher-look.ts`);
     process.exit(1);
   }
 }
@@ -172,7 +187,7 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
 );
 
 // ASCII only: a CDN may serve the chunks without a charset on a page in another encoding (write \u escapes in regexes).
-for (const [name, out] of [["loader.js", loader], [appFile, app], ["markdown.js", markdown], ["look.js", look]]) {
+for (const [name, out] of [["loader.js", loader], [appFile, app], [lookFile, lookChunk], ["markdown.js", markdown], ["look.js", look]]) {
   const at = out.outputFiles[0].text.search(/[\u0080-￿]/);
   if (at >= 0) {
     console.error(`widget: ${name} has a non-ASCII character at ${at}: ${JSON.stringify(out.outputFiles[0].text.slice(at - 30, at + 10))}`);
@@ -181,7 +196,7 @@ for (const [name, out] of [["loader.js", loader], [appFile, app], ["markdown.js"
 }
 
 const kb = (b) => `${(b.length / 1024).toFixed(1)} KB`;
-console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].contents)}, ${appFile} ${kb(appCode)}, ${langFiles.map(([n, b]) => `${n} ${kb(b)}`).join(", ")}`);
+console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].contents)}, ${appFile} ${kb(appCode)}, ${lookFile} ${kb(lookCode)}, ${langFiles.map(([n, b]) => `${n} ${kb(b)}`).join(", ")}`);
 
 // Size budget: catches a runtime import that drags a library (e.g. zod from the protocol package) into the bundle.
 // The loader runs on every page view, so it also has a gzip budget (what visitors actually download).
@@ -241,17 +256,20 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
 // they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
 // name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
-const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
+// Loader, same budgets (2026-12-11, 1.0.47; measured 19,768 / 8,455 B, 235 / 120 B more than 19,533 / 8,335): the hook
+// that fetches the button styles and moving hints only for a widget that sets them, and the name of that file (a second
+// hash, counted as above). Their code is that file (launcher.<hash>.js, 12,138 / 4,893 B), with its own budget.
+const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024, look: 14 * 1024 };
 const HASH_GZIP = 8;
 const loaderGzip = Math.max(
   gzipSync(loader.outputFiles[0].contents).length,
-  gzipSync(loader.outputFiles[0].text.replace(appFile, appFile.replace(/[0-9a-f]{10}/, "0".repeat(10)))).length + HASH_GZIP,
+  gzipSync(loader.outputFiles[0].text.replace(appFile, appFile.replace(/[0-9a-f]{10}/, "0".repeat(10))).replace(lookFile, lookFile.replace(/[0-9a-f]{10}/, "1".repeat(10)))).length + 2 * HASH_GZIP,
 );
 console.log(`widget ${pkg.version}: loader.js gzip ${loaderGzip} B with the hash at most (budget ${Math.floor(BUDGET.loaderGzip)} B)`);
-if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
+if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app || lookCode.length > BUDGET.look) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
   console.error(
-    `widget bundle over budget (loader ${kb(loader.outputFiles[0].contents)} / ${limit(BUDGET.loader)}, gzip ${(loaderGzip / 1024).toFixed(1)} KB / ${limit(BUDGET.loaderGzip)}, app ${kb(appCode)} / ${limit(BUDGET.app)})`,
+    `widget bundle over budget (loader ${kb(loader.outputFiles[0].contents)} / ${limit(BUDGET.loader)}, gzip ${(loaderGzip / 1024).toFixed(1)} KB / ${limit(BUDGET.loaderGzip)}, app ${kb(appCode)} / ${limit(BUDGET.app)}, ${lookFile} ${kb(lookCode)} / ${limit(BUDGET.look)})`,
   );
   process.exit(1);
 }

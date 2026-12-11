@@ -667,6 +667,11 @@ function widgetLook(f, t, assistantsList) {
   const darkWarn = h("p", { class: "notice warn small", id: id() });
   const brandNote = h("p", { id: id() });
   const urlField = field(tx("Image address"), f.iconUrl, tx("A square image at an https:// address. If it cannot be loaded (for example, the website blocks images from other addresses), the widget shows the built-in icon."));
+  const movingField = field(
+    tx("Moving image (optional)"),
+    f.iconUrlAnimated,
+    tx("An https:// address of the same picture in motion, played once (for example an animated WebP). The button plays it for 5 seconds when the page opens, with the hint and on hover; otherwise, and for visitors who reduce motion, it shows the still image."),
+  );
   const stage = h("div", { class: "wl", "aria-hidden": "true" });
   const caption = h("p", { class: "small muted", text: tx("The image at the address is not shown in this preview.") });
   let look = null;
@@ -694,6 +699,8 @@ function widgetLook(f, t, assistantsList) {
 
     urlField.hidden = choice !== "url";
     f.iconUrl.required = choice === "url";
+    // A moving image stands in for a still one only.
+    movingField.hidden = choice !== "url" && choice !== "brand";
     caption.hidden = choice !== "url";
     brandNote.hidden = choice !== "brand";
     brandNote.className = logo ? "small muted" : "notice warn small";
@@ -714,7 +721,17 @@ function widgetLook(f, t, assistantsList) {
     };
     const label = look ? look.shortLabel(f.launcherLabel.value) : f.launcherLabel.value.trim();
     const name = assistantsList.find((a) => a.id === f.assistantId.value)?.name || tx("Assistant");
-    stage.style.cssText = `--wl-accent:${used};--wl-text:${text}`;
+    // The button's style: without one, a pill with the button text, else round. A pill or a bubble without text shows the built-in name.
+    const style = f.launcherStyle.value || (label ? "pill" : "icon");
+    const words = style === "pill" || style === "avatar-capsule" ? label || tx("Virtual assistant") : "";
+    const iconSize = style === "avatar" || style === "avatar-capsule" ? (image ? 56 : 30) : words ? 22 : 30;
+    const button = h(
+      "div",
+      { class: `wl-launcher ${style}${f.launcherShape.value === "square" && style !== "avatar" && style !== "avatar-capsule" ? " square" : ""}${image ? " img" : ""}` },
+      style === "avatar-capsule" ? h("span", { class: "wl-disc" }, picture(iconSize)) : picture(iconSize),
+      words ? h("span", { class: "wl-words", text: words }) : null,
+    );
+    stage.style.cssText = `--wl-accent:${used};--wl-text:${text};--wl-size:${f.launcherSize.value || 56}px`;
     stage.replaceChildren(
       h(
         "div",
@@ -722,10 +739,10 @@ function widgetLook(f, t, assistantsList) {
         h("span", { class: `wl-avatar${image ? " img" : ""}` }, picture(image ? 28 : 18)),
         h("span", { class: "wl-name", text: name }),
       ),
-      h("div", { class: `wl-launcher${label ? " pill" : ""}${f.launcherShape.value === "square" ? " square" : ""}` }, picture(label ? 22 : 30), label ? h("span", { text: label }) : null),
+      button,
     );
   }
-  for (const el of [f.icon, f.preset, f.mode, f.launcherShape, f.assistantId]) el.addEventListener("change", update);
+  for (const el of [f.icon, f.preset, f.mode, f.launcherShape, f.launcherStyle, f.launcherSize, f.assistantId]) el.addEventListener("change", update);
   for (const el of [f.accent, f.iconUrl, f.launcherLabel]) el.addEventListener("input", update);
   update();
   loadLook().then((m) => {
@@ -742,16 +759,27 @@ function widgetLook(f, t, assistantsList) {
       h(
         "div",
         { class: "two" },
-        h("div", { class: "wl-col" }, field(tx("Icon"), f.icon), brandNote, urlField),
+        h("div", { class: "wl-col" }, field(tx("Icon"), f.icon), brandNote, urlField, movingField),
         h("div", { class: "wl-col" }, h("p", { class: "small muted", text: tx("Preview") }), stage, caption),
       ),
       h("div", { class: "two" }, field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice.")), field(tx("Button shape"), f.launcherShape)),
+      h(
+        "div",
+        { class: "two" },
+        field(
+          tx("Button style"),
+          f.launcherStyle,
+          tx("Picture: the icon or image fills a round button with a ring in the accent color. Picture with text: the button text in a bubble beside it, where the hint also shows. Without button text, a pill or a bubble shows the built-in name in the visitor's language."),
+        ),
+        field(tx("Button size"), f.launcherSize),
+      ),
     ),
-    /** An image at an address keeps the saved built-in icon, shown when the image cannot be loaded. */
+    /** An image at an address keeps the saved built-in icon, shown when the image cannot be loaded. A moving image only with a still one. */
     value: () => {
       const choice = f.icon.value;
-      if (choice !== "url") return { icon: choice, iconUrl: null };
-      return { icon: t.icon && t.icon !== "brand" ? t.icon : "chat", iconUrl: textOrNull(f.iconUrl) };
+      const iconUrlAnimated = choice === "url" || choice === "brand" ? (textOrNull(f.iconUrlAnimated) ?? undefined) : undefined;
+      if (choice !== "url") return { icon: choice, iconUrl: null, iconUrlAnimated };
+      return { icon: t.icon && t.icon !== "brand" ? t.icon : "chat", iconUrl: textOrNull(f.iconUrl), iconUrlAnimated };
     },
   };
 }
@@ -881,8 +909,22 @@ function widgetForm(w, assistantsList, done, settings = null) {
     launcherShape: choice([AS_STYLE(), ["circle", tx("Round")], ["square", tx("Square")]], t.launcherShape ?? ""),
     iconUrl: h("input", { type: "url", value: t.iconUrl ?? "", placeholder: "https://…/logo.svg" }),
     launcherLabel: h("input", { value: t.launcherLabel ?? "", maxlength: 40, placeholder: tx("none (icon only)") }),
+    launcherStyle: choice(
+      [
+        ["", tx("Round, or a pill with the button text")],
+        ["icon", tx("Round")],
+        ["pill", tx("Pill with text")],
+        ["avatar", tx("Picture")],
+        ["avatar-capsule", tx("Picture with text")],
+      ],
+      t.launcherStyle ?? "",
+    ),
+    launcherSize: choice([["", tx("Standard (56 px)")], ["64", tx("Large (64 px)")], ["72", tx("Extra large (72 px)")]], t.launcherSize ? String(t.launcherSize) : ""),
+    iconUrlAnimated: h("input", { type: "url", value: t.iconUrlAnimated ?? "", placeholder: "https://…/avatar.webp" }),
     teaser: h("input", { value: t.teaser ?? "", maxlength: 140, placeholder: tx("none") }),
     teaserDelay: h("input", { type: "number", min: 0, max: 120, value: String(t.teaserDelay ?? 8) }),
+    teaserMode: choice([["", tx("Once per visit")], ["rotate", tx("With the suggested questions, in turn")]], t.teaserMode === "rotate" ? "rotate" : ""),
+    teaserOnHover: h("input", { type: "checkbox", checked: t.teaserOnHover === true }),
     zIndex: h("input", { type: "number", min: 0, max: 2147483647, value: t.zIndex ?? "", placeholder: tx("As in the style") }),
     zIndexOpen: h("input", { type: "number", min: 0, max: 2147483647, value: t.zIndexOpen ?? "", placeholder: tx("As in the style") }),
     offsetX: h("input", { type: "number", min: 0, max: 400, value: t.offsetX ?? "", placeholder: tx("As in the style") }),
@@ -996,8 +1038,13 @@ function widgetForm(w, assistantsList, done, settings = null) {
             ...look.value(),
             launcherShape: f.launcherShape.value || undefined,
             launcherLabel: textOrNull(f.launcherLabel),
+            // The button settings of 1.0.47: left out at their defaults, so the widget stays as it was.
+            launcherStyle: f.launcherStyle.value || undefined,
+            launcherSize: f.launcherSize.value ? Number(f.launcherSize.value) : undefined,
             teaser: textOrNull(f.teaser),
             teaserDelay: Number(f.teaserDelay.value) || 0,
+            teaserMode: f.teaserMode.value || undefined,
+            teaserOnHover: f.teaserOnHover.checked || undefined,
             zIndex: numberOrNull(f.zIndex),
             zIndexOpen: numberOrNull(f.zIndexOpen),
             offsetX: numberOrNull(f.offsetX),
@@ -1085,6 +1132,16 @@ function widgetForm(w, assistantsList, done, settings = null) {
     ),
     look.box,
     h("div", { class: "two" }, field(tx("Hint message"), f.teaser, tx("Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.")), field(tx("Show hint after (seconds)"), f.teaserDelay)),
+    h(
+      "div",
+      { class: "two" },
+      field(
+        tx("How the hint shows"),
+        f.teaserMode,
+        tx("With the suggested questions: the hint message, then the assistant's suggested questions in the visitor's language, 4 seconds each, at most three rounds per page. A click on a question asks it. Closing the hint or opening the chat stops it for the rest of the visit; for visitors who reduce motion, only the hint message shows."),
+      ),
+      checkWithHint(f.teaserOnHover, tx("Show the hint message on hover"), tx("When the pointer is on the button, and when it has the keyboard focus. It goes a second after the pointer leaves, or with Esc.")),
+    ),
     h(
       "fieldset",
       { class: "box" },

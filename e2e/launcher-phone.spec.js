@@ -1,0 +1,60 @@
+import { answeringAssistant, buttonPictures, expect, openPaused, test } from "./helpers.js";
+
+// The button styles and hints of 1.0.47 on a phone (touch): a tap opens the chat and leaves no hint behind, the
+// picture with text and its hint stay on the screen, and a tap on a question asks it.
+const Q1 = "How do I renew my identity card?";
+
+let town;
+test.beforeAll(async ({ request }) => {
+  town = await answeringAssistant(request);
+});
+test.afterAll(async ({ request }) => {
+  await town?.remove(request);
+});
+
+const hint = (page) => page.locator(".ga-teaser");
+
+test("a tap opens the chat and leaves no hint behind", async ({ page, request }) => {
+  const w = await town.widget(request, { launcherStyle: "pill", launcherLabel: "Ask the town", teaserOnHover: true, teaser: "Questions?", teaserDelay: 120 });
+  await page.goto(`/demo?widget=${w.id}`);
+  const button = page.getByRole("button", { name: "Ask the town" });
+  await button.tap();
+  // On a phone the chat covers the screen, the button included.
+  await expect(page.getByRole("dialog", { name: "Town assistant" })).toBeVisible();
+  await expect(hint(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Close chat" }).first().tap();
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(1500);
+  await expect(hint(page)).toHaveCount(0);
+});
+
+test("the picture with text and its rotating hint fit the screen; a tap on a question asks it", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  const w = await town.widget(request, {
+    launcherStyle: "avatar-capsule",
+    launcherSize: 64,
+    launcherLabel: "Ask the town",
+    iconUrl: pictures.still,
+    teaserMode: "rotate",
+    teaser: "Questions about the registry office? Ask me.",
+    teaserDelay: 2,
+  });
+  await openPaused(page, w.id);
+  const width = page.viewportSize().width;
+  const button = page.getByRole("button", { name: "Ask the town" });
+  const bubble = await button.locator(".ga-launcher-label").boundingBox();
+  expect(bubble.x).toBeGreaterThanOrEqual(0);
+  await page.clock.runFor(2000);
+  await expect(hint(page)).toBeVisible();
+  // The hint takes the bubble's place, inside the screen.
+  await expect(button.locator(".ga-launcher-label")).toBeHidden();
+  const box = await hint(page).boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  await page.clock.runFor(4000);
+  await expect(page.locator(".ga-teaser-text")).toHaveText(Q1);
+  await page.clock.resume();
+  await page.locator(".ga-teaser-text").tap();
+  await expect(page.locator(".ga-msg-user").last()).toContainText(Q1);
+});

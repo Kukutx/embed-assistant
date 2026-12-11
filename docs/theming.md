@@ -177,6 +177,27 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
 | `zIndex`, `zIndexOpen`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
 
+## Button styles and hints
+
+Saved per widget since 1.0.47 (console: *Icon of the button and the header* and the hint fields; or `theme` in the
+admin API). There is no page attribute for them. A widget that sets none of them looks and behaves as before, and its
+page loads nothing more; one that sets any of them loads one small extra file next to the chat UI
+(`launcher.<hash>.js`, about 5 KB compressed) once the config is read, and shows the button when it is there.
+
+| Field | Meaning |
+|---|---|
+| `launcherStyle` | `icon`: round, the button text only names it. `pill`: the icon and the button text (without one, the built-in name in the visitor's language). `avatar`: the image (`iconUrl`) fills a round button, with a ring in the accent colour. `avatar-capsule`: the round image with the button text in a bubble beside it; the hint shows in that bubble's place. Absent: as before, round, or a pill when there is a button text. |
+| `launcherSize` | `56` (as without it), `64` or `72` px. Sets `--ga-launcher-size`. |
+| `teaserMode` | `once` (as without it): the hint message once per tab. `rotate`: the hint message, then the assistant's suggested questions in the visitor's language (at most 6; while only quotes answer, those the sources answer), 4 seconds each, then 8 seconds without, at most three rounds per page. A click on the hint message opens the chat; a click on a question asks it, as `MAiA.ask()`. Without suggested questions, the hint shows once. |
+| `teaserOnHover` | `true`: the hint message also shows while the pointer is on the button or the button has keyboard focus, and goes a second after the pointer leaves the button and the hint, or with Esc. A touch does not show it. |
+| `iconUrlAnimated` | The same picture as `iconUrl`, moving (an `https://` address, for example an animated WebP that plays once). Shown in place of the still image for the first 5 seconds after the page loads, while a hint shows by itself and on hover; the still image otherwise. Without `iconUrl` it is not used. |
+
+Motion stops by itself or with one action ([WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide)):
+the hint's × (or Esc while the focus is in the widget) and opening the chat end the rotation and the moving image for
+the rest of the tab. With the system setting to reduce motion, nothing moves: the hint message shows once, still, and
+the moving image is never loaded. A rotating hint is not announced to screen readers line by line; the single hint of
+`once` is, as before.
+
 ## Languages
 
 The widget's own texts (buttons, labels, notices) exist in eight languages: `en`, `it`, `zh`, `es`, `fr`, `de`,

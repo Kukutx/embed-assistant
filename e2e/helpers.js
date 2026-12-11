@@ -223,3 +223,80 @@ export async function bilingualWidget(request) {
     },
   };
 }
+
+/**
+ * An assistant whose two suggested questions its manual source answers (no model here: a suggested question shows once
+ * the sources answer it), `widget(request, theme, extra)` to make widgets of it on the demo page's origin, and
+ * `remove(request)` (each test passes its own request: Playwright does not share beforeAll's).
+ */
+export async function answeringAssistant(request) {
+  const origin = `http://localhost:${process.env.E2E_PORT ?? 8788}`;
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const src = await request.post("/v1/admin/sources", { headers, data: { name: "Registry office", type: "manual" } });
+  expect(src.status(), await src.text()).toBe(201);
+  const source = await src.json();
+  for (const [externalId, title, content] of [
+    ["card", "How do I renew my identity card", "To renew your identity card, book an appointment at the registry office and bring a photo and the expired card."],
+    ["hours", "When is the registry office open", "The registry office is open from Monday to Friday, 9:00 to 12:30, and on Thursday afternoon."],
+  ]) {
+    const put = await request.put(`/v1/admin/sources/${source.id}/documents`, { headers, data: { externalId, title, content } });
+    expect(put.ok(), await put.text()).toBe(true);
+  }
+  const made = await request.post("/v1/admin/assistants", {
+    headers,
+    data: { name: "Town assistant", suggestions: ["How do I renew my identity card?", "When is the registry office open?"], mainLanguage: "en", sourceIds: [source.id] },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const assistant = await made.json();
+  const ready = async () => (await (await request.get(`/v1/admin/assistants/${assistant.id}/suggestions`, { headers })).json()).lists.flatMap((l) => l.items.map((i) => i.quotesReady));
+  await expect.poll(ready, { timeout: 20_000 }).toEqual([true, true]);
+  const widgets = [];
+  return {
+    widget: async (request, theme, extra = {}) => {
+      const created = await request.post("/v1/admin/widgets", { headers, data: { name: "Button test", assistantId: assistant.id, allowedOrigins: [origin], defaultLocale: "en", theme, ...extra } });
+      expect(created.status(), await created.text()).toBe(201);
+      const { widget } = await created.json();
+      widgets.push(widget.id);
+      return widget;
+    },
+    remove: async (request) => {
+      for (const id of widgets) await request.delete(`/v1/admin/widgets/${id}`, { headers });
+      await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+      await request.delete(`/v1/admin/sources/${source.id}`, { headers });
+    },
+  };
+}
+
+/**
+ * A still and a moving picture for a widget's button, served at https://images.example.test/ (the demo page allows
+ * images from https sites): `still.svg`, and `moving.svg`, animated. Returns the addresses the page requested.
+ */
+export async function buttonPictures(page) {
+  const face = (extra) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#dbe7f5"/><circle cx="48" cy="38" r="17" fill="#3d5a80"/><path d="M14 96c4-22 18-32 34-32s30 10 34 32z" fill="#3d5a80"/>${extra}</svg>`;
+  const requested = [];
+  await page.route("https://images.example.test/**", (route) => {
+    requested.push(route.request().url());
+    const moving = route.request().url().endsWith("/moving.svg");
+    const body = face(moving ? '<circle cx="76" cy="20" r="9" fill="#e07a5f"><animate attributeName="r" values="9;4;9" dur="1s" repeatCount="3"/></circle>' : "");
+    return route.fulfill({ status: 200, contentType: "image/svg+xml", body });
+  });
+  return { still: "https://images.example.test/still.svg", moving: "https://images.example.test/moving.svg", requested };
+}
+
+/**
+ * Opens the demo page with `widgetId` and the page's time stopped: the widget's timers then run only with
+ * page.clock.runFor (page.clock.resume lets time flow again). Returns once the button shows.
+ */
+export async function openPaused(page, widgetId) {
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.goto(`/demo?widget=${widgetId}`);
+  await expect
+    .poll(async () => {
+      if (await page.locator(".ga-launcher").isVisible()) return true;
+      await page.clock.runFor(20);
+      return false;
+    })
+    .toBe(true);
+}

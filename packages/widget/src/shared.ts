@@ -1,12 +1,15 @@
 /** Contract between the tiny loader and the lazily loaded app bundle. */
+import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 
 declare global {
   const __VERSION__: string;
   const __APP_FILE__: string;
+  const __LOOK_FILE__: string;
   interface Window {
     MAiA?: MAiAApi;
     EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
     __mAiAMount?: (ctx: MountContext) => AppHandle;
+    __mAiALook?: LauncherLook;
   }
 }
 
@@ -157,6 +160,13 @@ export interface MountContext {
   /** The texts of the language the loader chose, fetched beside the chat UI: [code, the file's content or a falsy value]. */
   strings?: [string, unknown];
 }
+
+/**
+ * The button styles and moving hints of 1.0.47 (launcher-look.ts), a file of its own that the loader fetches only for a
+ * widget that uses them, once the public config is read: the button, the embed options, the config, the page API, and
+ * the loader's own hint (the teaser once per browser tab, as without these styles).
+ */
+export type LauncherLook = (launcher: HTMLButtonElement, options: WidgetOptions, cfg: PublicWidgetConfig, api: MAiAApi, teaser: () => void) => void;
 
 export interface AppHandle {
   open(): void;

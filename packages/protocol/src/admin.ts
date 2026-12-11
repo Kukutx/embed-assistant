@@ -854,6 +854,12 @@ export const PRIVACY_ACK_TEXTS: Readonly<Record<string, string>> = {
   pt: "Li o [aviso de privacidade]",
 };
 
+/** Styles of the floating button (1.0.47): see `launcherStyle`. */
+export const LAUNCHER_STYLES = ["icon", "pill", "avatar", "avatar-capsule"] as const;
+export type LauncherStyle = (typeof LAUNCHER_STYLES)[number];
+/** Sizes of the floating button in px (1.0.47); 56 is the size without the setting. */
+export const LAUNCHER_SIZES = [56, 64, 72] as const;
+
 /**
  * Theme fields added in 1.0.41, written once for the theme input and both responses.
  * Absent or null = the preset's default.
@@ -885,6 +891,33 @@ const ThemeExtras = {
   sections: z.boolean().optional(),
   /** Floating button shape; absent = the preset's (round in every built-in preset). */
   launcherShape: z.enum(["circle", "square"]).optional(),
+  /**
+   * Floating button (1.0.47). `icon`: round, the label only names it. `pill`: icon and label (without a label, the
+   * button's built-in name). `avatar`: the image fills a round button with a ring in the accent colour, no label.
+   * `avatar-capsule`: the avatar with a capsule beside it holding the label, where the hint shows. Absent = as before
+   * 1.0.47: round, a pill when `launcherLabel` is set.
+   */
+  launcherStyle: z.enum(LAUNCHER_STYLES).optional(),
+  /** Floating button size in px (1.0.47); absent = 56. */
+  launcherSize: z.literal(LAUNCHER_SIZES).optional(),
+  /**
+   * The hint next to the button (1.0.47). `once` (absent): `teaser`, once per browser tab. `rotate`: `teaser`, then the
+   * suggested questions in the visitor's language, 4 seconds each, then 8 seconds without, at most 3 rounds a page,
+   * until the visitor closes it or opens the chat; a click on a question asks it.
+   */
+  teaserMode: z.enum(["once", "rotate"]).optional(),
+  /** `teaser` also while the pointer is over the button or the button has the keyboard focus (1.0.47); absent = off. */
+  teaserOnHover: z.boolean().optional(),
+  /**
+   * A moving version of the button's image (https, 1.0.47): shown for 5 seconds after the page loads, with the hint and
+   * on hover, never under reduced motion; `iconUrl` (or the logo) stays the image at rest.
+   */
+  iconUrlAnimated: z
+    .string()
+    .max(2048)
+    .regex(/^https:\/\/\S+$/, "an https:// image URL")
+    .nullable()
+    .optional(),
 };
 
 /**

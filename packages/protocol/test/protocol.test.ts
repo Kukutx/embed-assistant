@@ -40,6 +40,8 @@ import {
   WidgetTextVersion,
   baseLanguage,
   inLanguage,
+  LAUNCHER_STYLES,
+  LAUNCHER_SIZES,
 } from "../src/index.js";
 
 describe("protocol", () => {
@@ -463,5 +465,42 @@ describe("pausing a widget (1.0.45)", () => {
     expect(PauseWidgetInput.safeParse({ mode: "off" }).success).toBe(false);
     expect(PauseWidgetInput.parse({ mode: "hide" })).toEqual({ mode: "hide" });
     expect(ErrorCode.WidgetPaused).toBe("widget_paused");
+  });
+});
+
+describe("button styles and moving hints (1.0.47)", () => {
+  const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
+  const config = { widgetId: "wgt_1", assistant: { name: "A", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null }, theme: {}, defaultLocale: null, features: { feedback: true, sources: true, history: true }, protocolVersion: "1" };
+
+  it("accepts each style, size and hint mode, and keeps them as sent", () => {
+    for (const launcherStyle of LAUNCHER_STYLES) expect(theme({ launcherStyle }).data?.theme.launcherStyle).toBe(launcherStyle);
+    for (const launcherSize of LAUNCHER_SIZES) expect(theme({ launcherSize }).data?.theme.launcherSize).toBe(launcherSize);
+    const all = { launcherStyle: "avatar-capsule", launcherSize: 64, teaserMode: "rotate", teaserOnHover: true, iconUrl: "https://cdn.example.org/still.png", iconUrlAnimated: "https://cdn.example.org/moving.webp" };
+    expect(theme(all).data?.theme).toMatchObject(all);
+    expect(theme({ teaserMode: "once", teaserOnHover: false, iconUrlAnimated: null }).data?.theme).toMatchObject({ teaserMode: "once", teaserOnHover: false, iconUrlAnimated: null });
+    expect(WidgetPatch.parse({ theme: all }).theme).toMatchObject(all);
+  });
+
+  it("refuses what is not one of them", () => {
+    expect(theme({ launcherStyle: "neon" }).success).toBe(false);
+    expect(theme({ launcherSize: 60 }).success).toBe(false);
+    expect(theme({ launcherSize: "64" }).success).toBe(false);
+    expect(theme({ teaserMode: "loop" }).success).toBe(false);
+    expect(theme({ teaserOnHover: "yes" }).success).toBe(false);
+    expect(theme({ iconUrlAnimated: "http://cdn.example.org/moving.webp" }).success).toBe(false);
+    expect(theme({ iconUrlAnimated: "javascript:alert(1)" }).success).toBe(false);
+    expect(theme({ iconUrlAnimated: `https://cdn.example.org/${"x".repeat(2048)}` }).success).toBe(false);
+  });
+
+  it("stores nothing for a widget that sets none of them, and reads a public config without them", () => {
+    const plain = WidgetInput.parse({ assistantId: "ast_1", name: "W" });
+    const read = PublicWidgetConfig.parse(config).theme;
+    for (const k of ["launcherStyle", "launcherSize", "teaserMode", "teaserOnHover", "iconUrlAnimated"]) {
+      expect(plain.theme).not.toHaveProperty(k);
+      expect(read).not.toHaveProperty(k);
+    }
+    const set = { launcherStyle: "pill", launcherSize: 72, teaserMode: "rotate", teaserOnHover: true, iconUrlAnimated: "https://cdn.example.org/moving.webp" };
+    expect(PublicWidgetConfig.parse({ ...config, theme: set }).theme).toMatchObject(set);
+    expect(PublicWidgetConfig.shape.theme.safeParse({ launcherSize: 60 }).success).toBe(false);
   });
 });
