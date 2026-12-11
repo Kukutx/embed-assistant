@@ -258,7 +258,7 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
 // Loader, same budgets (2026-12-11, 1.0.47; measured 19,778 / 8,457 B, 245 / 122 B more than 19,533 / 8,335): the hook
 // that fetches the button styles and moving hints only for a widget that sets them, the name of that file (a second
-// hash, counted as above), and no hint while paused. Their code is that file (launcher.<hash>.js, 12,660 / 5,130 B),
+// hash, counted as above), and no hint while paused. Their code is that file (launcher.<hash>.js, 12,710 / 5,150 B),
 // with its own budget.
 const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024, look: 14 * 1024 };
 const HASH_GZIP = 8;
