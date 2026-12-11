@@ -84,6 +84,48 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
     }
   });
 
+  it("leaves out the settings at the values that change nothing: no mark, and the public config byte for byte as before", async () => {
+    // The round style changes nothing only without a button text in any language (with one, the button would be a pill).
+    const quiet = { teaserMode: "once", launcherSize: 56, teaserOnHover: false, iconUrlAnimated: null };
+    for (const [name, extra] of Object.entries(LAUNCHER_CASES)) {
+      const theme = extra.theme as Record<string, unknown>;
+      const labelled = !!theme.launcherLabel || JSON.stringify(extra.texts ?? {}).includes("launcherLabel");
+      const w = await widget({ ...extra, theme: { ...theme, ...quiet, ...(labelled ? {} : { launcherStyle: "icon" }) } });
+      // Stored as saved (the console shows them so).
+      expect(w.theme, name).toMatchObject(quiet);
+      const text = (await configText(w.id)).replaceAll(w.id, "WIDGET");
+      expect(JSON.parse(text), name).not.toHaveProperty("launcherLook");
+      expect(text, name).toBe(BEFORE[name]);
+    }
+    // A moving image without a still one is not used either.
+    const moving = await widget({ theme: { iconUrlAnimated: "https://cdn.example.org/moving.webp" } });
+    expect(JSON.parse(await configText(moving.id))).not.toHaveProperty("launcherLook");
+  });
+
+  it("marks a widget whose settings change something, for the loader to fetch the styles' file", async () => {
+    for (const [what, extra] of [
+      ["size 64", { theme: { launcherSize: 64 } }],
+      ["rotation", { theme: { teaserMode: "rotate" } }],
+      ["hover", { theme: { teaserOnHover: true } }],
+      ["pill", { theme: { launcherStyle: "pill" } }],
+      ["round with a button text", { theme: { launcherStyle: "icon", launcherLabel: "Aiuto" } }],
+      ["round with a button text in a language", { defaultLocale: "it", theme: { launcherStyle: "icon" }, texts: { en: { launcherLabel: "Help" } } }],
+      ["moving image with a still one", { theme: { iconUrl: "https://cdn.example.org/still.png", iconUrlAnimated: "https://cdn.example.org/moving.webp" } }],
+    ] as const) {
+      const w = await widget(extra);
+      const cfg = JSON.parse(await configText(w.id));
+      expect(cfg.launcherLook, what).toBe(true);
+      for (const [k, v] of Object.entries(extra.theme)) if (NEW.includes(k)) expect(cfg.theme[k], what).toEqual(v);
+    }
+    // A value that changes nothing beside one that does is still left out.
+    const w = await widget({ theme: { teaserMode: "rotate", launcherSize: 56, teaserOnHover: false } });
+    const cfg = JSON.parse(await configText(w.id));
+    expect(cfg.launcherLook).toBe(true);
+    expect(cfg.theme.teaserMode).toBe("rotate");
+    expect(cfg.theme).not.toHaveProperty("launcherSize");
+    expect(cfg.theme).not.toHaveProperty("teaserOnHover");
+  });
+
   it("serves the new settings as saved, and a save without them drops them", async () => {
     const set = {
       launcherStyle: "avatar-capsule",
@@ -95,9 +137,13 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
     };
     const w = await widget({ theme: { launcherLabel: "Chiedi a noi", teaser: "Domande?", ...set } });
     expect(w.theme).toMatchObject(set);
-    expect(JSON.parse(await configText(w.id)).theme).toMatchObject(set);
+    const served = JSON.parse(await configText(w.id));
+    expect(served.theme).toMatchObject(set);
+    expect(served.launcherLook).toBe(true);
     const { theme: plain } = await json(req("PATCH", `/v1/admin/widgets/${w.id}`, { theme: { launcherLabel: "Chiedi a noi", teaser: "Domande?", iconUrl: set.iconUrl } }), 200);
-    const read = JSON.parse(await configText(w.id)).theme;
+    const again = JSON.parse(await configText(w.id));
+    expect(again).not.toHaveProperty("launcherLook");
+    const read = again.theme;
     for (const k of NEW) {
       expect(plain).not.toHaveProperty(k);
       expect(read).not.toHaveProperty(k);

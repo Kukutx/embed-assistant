@@ -13,6 +13,7 @@ import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
 import { answerLanguagesOf, getAssistant, pauseOf, styleOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
 import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
+import { launcherLookOf } from "../../lib/launcherLook.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
@@ -84,6 +85,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const address = styleOf(assistant).address;
       const answerLanguages = answerLanguagesOf(widget);
+      // The button settings of 1.0.47 that change something, and the loader's one flag to fetch their file.
+      const look = launcherLookOf(await publicTheme(widget), lists.texts);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
@@ -95,7 +98,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           disclaimer: local.assistant.disclaimer,
           ...(address && address !== "default" ? { address } : {}),
         },
-        theme: await publicTheme(widget),
+        theme: look.theme,
+        ...(look.look ? { launcherLook: true as const } : {}),
         defaultLocale: widgetLocaleOf(widget),
         mainLocale: local.mainLocale,
         texts: lists.texts,
