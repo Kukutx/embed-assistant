@@ -503,4 +503,10 @@ describe("button styles and moving hints (1.0.47)", () => {
     expect(PublicWidgetConfig.parse({ ...config, theme: set }).theme).toMatchObject(set);
     expect(PublicWidgetConfig.shape.theme.safeParse({ launcherSize: 60 }).success).toBe(false);
   });
+
+  it("reads the mark that the button settings change something: true or absent, as older servers send it", () => {
+    expect(PublicWidgetConfig.parse(config)).not.toHaveProperty("launcherLook");
+    expect(PublicWidgetConfig.parse({ ...config, launcherLook: true }).launcherLook).toBe(true);
+    expect(PublicWidgetConfig.safeParse({ ...config, launcherLook: false }).success).toBe(false);
+  });
 });
