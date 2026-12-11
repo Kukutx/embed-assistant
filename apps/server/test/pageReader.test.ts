@@ -413,6 +413,26 @@ describe("page reader", () => {
     expect(readMain(body)).toBe("Uno\n\nDue\n\nUno\n\n## Uno\n\n## Due\n\ntesto");
   });
 
+  it("finds a link's words anywhere in the text of a heading left open, which holds the rest of the page", () => {
+    const links = `<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Tre</a></p>`;
+    const open = (named: boolean) => (named ? `<h2 id="s1">Uno <span><h2 id="s2">Due <span><h2 id="s3">Tre <span><h2>D</h2>` : `<h2 id="s1">A<span><h2 id="s2">B<span><h2 id="s3">C<span><h2>D</h2>`);
+    const lorem = (n: number) => "lorem ipsum ".repeat(n);
+    // The links name their sections: they are dropped. Otherwise they stay, after the heading as its label.
+    const kept = (body: string) => readMain(body).endsWith("\n\nUno\n\nDue\n\nTre");
+    expect(kept(`${links}${open(true)}${lorem(1200)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(600)}uno due tre ${lorem(600)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(1200)}uno due tre`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(1200)}`)).toBe(true);
+    // Words across a removed element or a character reference are one word, as in the heading's text.
+    expect(kept(`${links}${open(false)}${lorem(600)}u<script></script>no d&#117;e t<!-- -->re ${lorem(600)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(600)}xuno duex tre ${lorem(600)}`)).toBe(true);
+    expect(kept(`${links}${open(false)}${lorem(600)}un<br>o du<br>e tr<br>e ${lorem(600)}`)).toBe(true);
+    // Long text is read in parts, cut only where no word changes: "Σ" before "." and a letter is no final sigma.
+    const sigma = `<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Οδός</a></p>${open(false)}${"x".repeat(5000)}_ΟΔΟΣ`;
+    expect(readMain(`${sigma}.ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(true);
+    expect(readMain(`${sigma} ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(false);
+  });
+
   it("reads sitemap addresses with XML's character references only", () => {
     // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
     // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
@@ -531,6 +551,15 @@ describe("reading time", () => {
     const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
     expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
     expect(text.endsWith("w)\n\n## T")).toBe(true);
+  });
+
+  it("reads links to headings nested in one another, each left open over a long text", () => {
+    const k = 500;
+    const html = page(`${repeat(k, (i) => `<p><a href="#h${i}">Heading</a></p>`)}${repeat(k, (i) => `<h2 id="h${i}">Heading<span>`)}${"lorem ipsum ".repeat(2_000_000 / 12)}`);
+    let text = "";
+    expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
+    // "Heading" runs into the next heading's text: no link names its section, and the paragraphs stay.
+    expect(text.startsWith("Heading\n\nHeading")).toBe(true);
   });
 
   it("reads a long run of spaces with no line end after it", () => {

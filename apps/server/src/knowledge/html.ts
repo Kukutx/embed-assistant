@@ -1,4 +1,4 @@
-import { parse, type HTMLElement, type Node, NodeType } from "node-html-parser";
+import { parse, type HTMLElement, type Node, NodeType, TextNode } from "node-html-parser";
 import { withoutLinkTargets } from "./tokenize.js";
 
 export interface ExtractedPage {
@@ -530,18 +530,34 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
     const { links, sections, toggles, textOutsideLinks } = tree.facts(at);
     return links === 1 && sections === 1 && !toggles && !textOutsideLinks;
   };
-  // The words of each heading, read once however many links lead to it.
-  const headingWords = new Map<number, Set<string>>();
+  // The words of each heading, read once however many links lead to it. A heading that holds others (one left open holds
+  // the rest of the page) is read from the page's text, once for all of them.
+  const headingWords = new Map<number, (word: string) => boolean>();
+  let nested: HeadingWords | null = null;
   const namesItsSection = (at: number) => {
     const a = tree.firstLink(at)!;
     const target = targets.get(safeDecode(new URL(a.getAttribute("href")!, baseUrl).hash.slice(1)) ?? "");
     if (target === undefined) return false;
     const heading = sectionHeading(tree, target);
     let there = headingWords.get(heading);
-    if (!there) headingWords.set(heading, (there = new Set(heading === -1 ? [] : words(elements[heading]!.text))));
+    if (!there) {
+      if (heading === -1) there = () => false;
+      else if (tree.firstHeading(heading) === -1) {
+        const own = new Set(words(elements[heading]!.text));
+        there = (word) => own.has(word);
+      } else {
+        // The words looked for: those of every link in the runs.
+        nested ??= new HeadingWords(elements[0]!, new Set(candidates.flatMap((run) => run.flatMap((item) => words(tree.firstLink(item)!.text)))));
+        const el = elements[heading]!;
+        const all = nested;
+        there = (word) => all.has(el, word);
+      }
+      headingWords.set(heading, there);
+    }
     return repeats(a.text, there);
   };
-  const runs: number[][] = [];
+  // Runs long enough to hold enough links that name their section.
+  const candidates: number[][] = [];
   for (let parent = 0; parent < elements.length; parent++) {
     let run: number[] = [];
     const children = elements[parent]!.childNodes;
@@ -559,15 +575,14 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
           continue;
         }
       }
-      // A shorter run cannot hold enough links that name their section.
-      if (run.length >= PAGE_INDEX_MIN) {
-        const named = run.filter(namesItsSection).length;
-        if (named >= PAGE_INDEX_MIN && named * 2 > run.length) runs.push(run);
-      }
+      if (run.length >= PAGE_INDEX_MIN) candidates.push(run);
       run = [];
     }
   }
-  return runs;
+  return candidates.filter((run) => {
+    const named = run.filter(namesItsSection).length;
+    return named >= PAGE_INDEX_MIN && named * 2 > run.length;
+  });
 }
 
 const HEADING = /^H[1-6]$/;
@@ -591,9 +606,109 @@ function sectionHeading(tree: PageTree, target: number): number {
 const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
 
 /** Every word of `label` is a word of the heading (`there`). */
-function repeats(label: string, there: Set<string>): boolean {
+function repeats(label: string, there: (word: string) => boolean): boolean {
   const own = words(label);
-  return own.length > 0 && own.every((w) => there.has(w));
+  return own.length > 0 && own.every(there);
+}
+
+/**
+ * Where the page's text can be cut without changing its words: a space or a punctuation mark that is no part of a
+ * character reference, does not join letters (as "." and "'" do for a final sigma) and is no letter or mark itself.
+ */
+const WORD_CUT = /[\t\n\f\r !"$%()*+,\-/<=>?@[\]{|}~]/g;
+/** Pieces of the page's text read at once for its words: about this long, ending at a cut. */
+const PIECE = 4096;
+
+/**
+ * Words (`words`) of headings that hold other headings, in time proportional to the page: the text of a heading is a
+ * range of the page's text, so each piece of that text is read once, and a heading only reads where its range starts
+ * and ends within a piece.
+ */
+class HeadingWords {
+  private readonly text: string;
+  private readonly range = new Map<HTMLElement, [number, number]>();
+  /** Where the pieces start, and the last one ends. */
+  private readonly cuts: number[] = [0];
+  /** The pieces that hold each word looked for, in order. */
+  private readonly pieces = new Map<string, number[]>();
+  /** The words of a heading's first and last part, by heading. */
+  private readonly ends = new Map<HTMLElement, Set<string>>();
+
+  constructor(main: HTMLElement, wanted: Set<string>) {
+    // The text as `rawText` gives it, with each heading's range.
+    const parts: string[] = [];
+    let length = 0;
+    const open: { el: HTMLElement; next: number; start: number }[] = [{ el: main, next: 0, start: 0 }];
+    while (open.length) {
+      const top = open[open.length - 1]!;
+      const child = top.el.childNodes[top.next++];
+      if (!child) {
+        open.pop();
+        if (HEADING.test(top.el.tagName)) this.range.set(top.el, [top.start, length]);
+      } else if (child.nodeType !== NodeType.ELEMENT_NODE) {
+        parts.push(child.rawText);
+        length += child.rawText.length;
+      } else if (/^br$/i.test(child.rawTagName)) {
+        parts.push("\n");
+        length++;
+      } else open.push({ el: child as HTMLElement, next: 0, start: length });
+    }
+    const text = (this.text = parts.join(""));
+    for (let from = 0; from < text.length; ) {
+      WORD_CUT.lastIndex = from + PIECE;
+      const cut = from + PIECE < text.length ? WORD_CUT.exec(text) : null;
+      const to = cut ? cut.index : text.length;
+      const piece = this.cuts.length - 1;
+      for (const word of words(decode(text.slice(from, to)))) {
+        if (!wanted.has(word)) continue;
+        let at = this.pieces.get(word);
+        if (!at) this.pieces.set(word, (at = []));
+        if (at[at.length - 1] !== piece) at.push(piece);
+      }
+      this.cuts.push(to);
+      from = to;
+    }
+  }
+
+  /** `word` is a word of the heading's text (`words(heading.text)`). */
+  has(heading: HTMLElement, word: string): boolean {
+    // A heading in no range (inside a <br>) is read whole.
+    const [start, end] = this.range.get(heading) ?? [0, -1];
+    const { cuts } = this;
+    // The pieces whole within the range, from `first` to `last`.
+    const first = upperBound(cuts, start - 1);
+    const last = upperBound(cuts, end) - 2;
+    let ends = this.ends.get(heading);
+    if (!ends) {
+      ends =
+        end === -1
+          ? new Set(words(heading.text))
+          : first > last
+            ? new Set(words(decode(this.text.slice(start, end))))
+            : new Set([...words(decode(this.text.slice(start, cuts[first]))), ...words(decode(this.text.slice(cuts[last + 1]!, end)))]);
+      this.ends.set(heading, ends);
+    }
+    if (ends.has(word)) return true;
+    const at = this.pieces.get(word);
+    if (!at || first > last) return false;
+    const i = upperBound(at, first - 1);
+    return i < at.length && at[i]! <= last;
+  }
+}
+
+/** The text of raw HTML text, as `.text` decodes it. */
+const decode = (raw: string) => new TextNode(raw).text;
+
+/** The position of the first number above `value` in an ascending list. */
+function upperBound(list: number[], value: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]! <= value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
