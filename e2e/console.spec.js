@@ -1540,6 +1540,103 @@ test("keeps lists readable when the window is not wide (Italian)", async ({ page
   }
 });
 
+test("names the model of an answer in words, keeps long values inside their cards, and a long e-mail on one line in the menu (Italian)", async ({ page, request }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // A model of its own alias, which no assistant uses: never called. Its name is shown as text, never as markup.
+  const connName = "Server <b>del</b> Comune & Co";
+  const created = await request.post("/v1/admin/model-connections", {
+    headers,
+    data: { name: connName, provider: "anthropic", model: "claude-haiku-5-5", apiKey: "sk-ant-e2e-not-a-real-key-0123456789", aliases: ["details"] },
+  });
+  expect(created.status()).toBe(201);
+  const conn = await created.json();
+  const question = "A che ora apre l'ufficio tributi?";
+  // A user whose e-mail is longer than the menu is wide.
+  await signInAs(page, "admin", { lang: "it" });
+  await page.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
+  const runId = await page.evaluate(
+    async ([widgetId, question]) => {
+      const post = (path, body, token) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-answer-details-visitor-0001" });
+      const conv = await post("/v1/conversations", {}, token);
+      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      for (let i = 0; i < 100; i++) {
+        const { status } = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+        if (status === "completed") return run.id;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      throw new Error(`run ${run.id} did not complete`);
+    },
+    [seed().widgetId, question],
+  );
+  // As if that model had written a long answer.
+  await withTestDatabase(
+    (sql) => sql`UPDATE runs SET deployment_id = ${conn.id}, input_tokens = 12345678, output_tokens = 987654, first_token_ms = 123456,
+      finished_at = coalesce(started_at, created_at) + interval '754 seconds' WHERE id = ${runId}`,
+  );
+
+  // The menu's footer: one line, cut with an ellipsis, the whole e-mail in the title and in the text read out.
+  const name = page.locator(".side .who .name");
+  const email = (await name.textContent()) ?? "";
+  expect(email).toMatch(/@example\.com$/);
+  const footer = await name.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), ellipsis: getComputedStyle(el).textOverflow }));
+  expect(footer).toEqual({ cut: true, lines: 1, ellipsis: "ellipsis" });
+  await expect(page.locator(".side summary.who")).toHaveAttribute("title", email);
+
+  const details = page.getByRole("dialog", { name: "Dettagli della risposta" });
+  const open = async () => {
+    await openPage(page, "conversations");
+    await page.getByRole("button", { name: question }).first().click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Dettagli" }).click();
+    await expect(details).toBeVisible();
+    // Each card: its label, then the lines of its value; whether it scrolls sideways; its row, and how far below its
+    // label its value starts.
+    return details.locator(".stat").evaluateAll((els) =>
+      els.map((el) => {
+        const [label, value] = [el.querySelector(".k"), el.firstElementChild];
+        return {
+          text: [label, ...value.children].map((x) => x.textContent).join(" | "),
+          sideways: el.scrollWidth > el.clientWidth,
+          row: Math.round(el.getBoundingClientRect().top),
+          under: Math.round(value.getBoundingClientRect().top - label.getBoundingClientRect().bottom),
+        };
+      }),
+    );
+  };
+  const modelCard = details.locator(".stat", { hasText: "Modello" });
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  };
+  try {
+    // The model by its name, then its service and the connection's name; the alias and the deployment's id only in the tooltip.
+    const cards = await open();
+    expect(cards.filter((c) => c.sideways)).toEqual([]);
+    const model = cards.find((c) => c.text.startsWith("Modello"));
+    expect(model?.text).toBe(`Modello | claude-haiku-5-5 | Anthropic · ${connName}`);
+    await expect(modelCard.locator("b")).toHaveCount(0);
+    // The tooltip is the whole card's, label and padding included.
+    await expect(modelCard).toHaveAttribute("title", `standard → ${conn.id}`);
+    expect(cards.map((c) => c.text)).toContain("Token in entrata / in uscita | 12.345.678 / 987.654");
+    // Each value starts right under its label, also beside the model's card, which holds a second line.
+    expect(cards.filter((c) => c.row === model.row).length).toBeGreaterThan(1);
+    expect([...new Set(cards.map((c) => c.under))]).toEqual([model.under]);
+    await close();
+  } finally {
+    await request.delete(`/v1/admin/model-connections/${conn.id}`, { headers });
+  }
+  // Disconnected since: no longer configured, with its id, wrapped inside the card.
+  const cards = await open();
+  expect(cards.filter((c) => c.sideways)).toEqual([]);
+  expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe(`Modello | Non più configurato | ${conn.id}`);
+  await close();
+  // No model answered (a request for a person handed over at once): none named, the alias asked for in the tooltip.
+  await withTestDatabase((sql) => sql`UPDATE runs SET deployment_id = NULL WHERE id = ${runId}`);
+  expect((await open()).find((c) => c.text.startsWith("Modello"))?.text).toBe("Modello | —");
+  await expect(modelCard).toHaveAttribute("title", "standard");
+});
+
 test("switches the console language and keeps it after a reload", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
