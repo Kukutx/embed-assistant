@@ -274,6 +274,14 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(refused.status).toBe(400);
     const empty = await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: new FormData() });
     expect(empty.status).toBe(400);
+
+    // An HTML page larger than a sync reads whole would be stored in part: it is refused, to be split.
+    const large = new FormData();
+    large.append("file", new File([`<html><body><main><h1>Albo</h1>${"<p>atto".repeat(100_001)}</main></body></html>`], "albo.html", { type: "text/html" }));
+    const tooLarge = await (await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: large })).json();
+    expect(tooLarge.results).toMatchObject([{ name: "albo.html", documentId: null, code: "file_too_large", error: "the page is too large to read whole (more than 8 MB or 100000 elements): split it into smaller files" }]);
+    expect(tooLarge.results[0].limit).toBeUndefined();
+    expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toHaveLength(3);
   });
 
   it("ends a sync as failed when its job is found stale after its last attempt, so the source can be synced again; one that ended stays as it is", async () => {

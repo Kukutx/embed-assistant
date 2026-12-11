@@ -152,6 +152,35 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
       url: params.url,
     };
   }
+  if (code === "pages_cut") {
+    // On a website the pages linked only from the rest of the page were not reached, and stay.
+    const count = fmtNumber(params.count);
+    const todo = tx("Ask whoever runs the site to split the page into smaller pages.");
+    if (type !== "website") {
+      return {
+        said: plural(
+          params.count,
+          tx("A page is too large to read whole: only its beginning is in the knowledge."),
+          tx("{0} pages are too large to read whole: only their beginning is in the knowledge.", count),
+        ),
+        todo,
+      };
+    }
+    return {
+      said: goneRemoved
+        ? plural(
+            params.count,
+            tx("A page is too large to read whole: only its beginning was read, so the pages linked only from the rest were not reached: nothing else was removed."),
+            tx("{0} pages are too large to read whole: only their beginning was read, so the pages linked only from the rest were not reached: nothing else was removed.", count),
+          )
+        : plural(
+            params.count,
+            tx("A page is too large to read whole: only its beginning was read, so the pages linked only from the rest were not reached: nothing was removed."),
+            tx("{0} pages are too large to read whole: only their beginning was read, so the pages linked only from the rest were not reached: nothing was removed.", count),
+          ),
+      todo,
+    };
+  }
   if (code !== "page_limit") return null;
   if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
   if (type === "website") {

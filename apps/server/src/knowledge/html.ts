@@ -18,6 +18,36 @@ export interface ExtractedPage {
 export const NO_BASE_URL = "https://invalid.local/";
 
 /**
+ * How much of a page's HTML is read: characters, and elements (start tags). Reading takes memory for both, about
+ * 1 KB per element and 25 bytes per character of text, so a larger page is read up to them (see cutHtml).
+ */
+export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000 };
+
+/**
+ * The beginning of `html` within `limits`, ending before a tag (or inside a text longer than the rest); `cut` when
+ * something was left out. Every `<` followed by a letter counts as an element, also inside a script or a comment.
+ */
+export function cutHtml(html: string, limits = HTML_LIMITS): { html: string; cut: boolean } {
+  let end = html.length;
+  if (end > limits.chars) {
+    end = limits.chars;
+    const tag = html.lastIndexOf("<", end - 1);
+    const closed = tag === -1 ? -1 : html.indexOf(">", tag);
+    if (tag !== -1 && (closed === -1 || closed >= end)) end = tag;
+    else if (/[\uDC00-\uDFFF]/.test(html[end]!)) end--; // not between the halves of a character
+  }
+  const start = /<[a-zA-Z]/g;
+  let elements = 0;
+  for (let m = start.exec(html); m && m.index < end; m = start.exec(html)) {
+    if (++elements > limits.elements) {
+      end = m.index;
+      break;
+    }
+  }
+  return end < html.length ? { html: html.slice(0, end), cut: true } : { html, cut: false };
+}
+
+/**
  * Chrome and controls, not content: by tag, and by the ARIA roles that mean the same (a feedback block written as
  * `<div role="form">`, a `<div role="navigation">`). ARIA menus and toolbars hold commands (share, print, options).
  */

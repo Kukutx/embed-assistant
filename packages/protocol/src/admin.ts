@@ -1099,8 +1099,10 @@ export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
  * sync reads (`limit`: 50); `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read
  * (`website`; `url`: its address); `pages_unread`: pages of a website crawl could not be read, so the pages only they
  * link to are unknown (`count`: those that failed, and those read before that now ask for a sign-in); `start_unread`:
- * a website's start page could not be read (`url`: its address). `gone_removed`, first when there: the read in part
- * removed the documents of pages it found gone (`count`), and nothing else.
+ * a website's start page could not be read (`url`: its address); `pages_cut` (1.0.47): pages larger than a sync reads
+ * whole (8 MB of HTML or 100,000 elements) were read only up to there (`count`), so on a `website` the pages linked only
+ * from the rest are unknown and nothing was removed, while other sources removed what was gone as usual. `gone_removed`,
+ * first when there: the read in part removed the documents of pages it found gone (`count`), and nothing else.
  */
 export const SourceSyncNote = z.discriminatedUnion("code", [
   z.object({ code: z.literal("page_limit"), params: z.object({ limit: z.number().int() }) }),
@@ -1108,6 +1110,7 @@ export const SourceSyncNote = z.discriminatedUnion("code", [
   z.object({ code: z.literal("sitemap_unread"), params: z.object({ url: z.string() }) }),
   z.object({ code: z.literal("pages_unread"), params: z.object({ count: z.number().int() }) }),
   z.object({ code: z.literal("start_unread"), params: z.object({ url: z.string() }) }),
+  z.object({ code: z.literal("pages_cut"), params: z.object({ count: z.number().int() }) }),
   z.object({ code: z.literal("gone_removed"), params: z.object({ count: z.number().int() }) }),
 ]);
 export type SourceSyncNote = z.infer<typeof SourceSyncNote>;

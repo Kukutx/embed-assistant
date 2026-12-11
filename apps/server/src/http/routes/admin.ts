@@ -99,7 +99,7 @@ import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } f
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
-import { normalizeDate } from "../../knowledge/html.js";
+import { HTML_LIMITS, normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, TEST_MAX_REQUESTS, testLimits } from "../../knowledge/connectors/jsonApi.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
@@ -704,6 +704,11 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         }
         try {
           const doc = await extractDocument(Buffer.from(await f.arrayBuffer()), { contentType: f.type, name });
+          // Knowledge stored in part would look complete (as a PDF with too many pages): the file is split instead.
+          if (doc.truncated) {
+            failed(name, "file_too_large", `the page is too large to read whole (more than ${HTML_LIMITS.chars / 1024 / 1024} MB or ${HTML_LIMITS.elements} elements): split it into smaller files`);
+            continue;
+          }
           if (!doc.text.trim()) throw new DocumentWithoutTextError("no text found");
           const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text, published: doc.published, modified: doc.modified });
           results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null, code: null });

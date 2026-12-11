@@ -5,7 +5,7 @@
  */
 import { toStorableText } from "@m-ai-a/protocol";
 import { bomEncoding, decodeText } from "./decode.js";
-import { extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
+import { cutHtml, extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
 
 export interface ExtractedDocument {
@@ -20,7 +20,7 @@ export interface ExtractedDocument {
   /** Dates the document declares (HTML metadata, Markdown front matter), ISO 8601. */
   published?: string | null;
   modified?: string | null;
-  /** A PDF had more pages than the limit: only the first ones were read. */
+  /** Only the beginning was read: a PDF had more pages than the limit, or an HTML page more than HTML_LIMITS. */
   truncated?: boolean;
 }
 
@@ -113,8 +113,19 @@ async function extractAny(
   if (!kind) throw new UnsupportedDocumentError(`unsupported file type (${o.contentType || o.name})`);
   switch (kind) {
     case "html": {
-      const page = extractPage(decodeText(bytes, { contentType: o.contentType, html: true }), o.baseUrl ?? NO_BASE_URL);
-      return { title: page.title === (o.baseUrl ?? NO_BASE_URL) ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
+      // A larger page would take more memory than the server has: its beginning is read.
+      const { html, cut } = cutHtml(decodeText(bytes, { contentType: o.contentType, html: true }));
+      const page = extractPage(html, o.baseUrl ?? NO_BASE_URL);
+      return {
+        title: page.title === (o.baseUrl ?? NO_BASE_URL) ? titleOf(page.text, o.name) : page.title,
+        text: page.text,
+        canonical: o.baseUrl ? page.canonical : null,
+        links: page.nofollow ? [] : page.links,
+        noindex: page.noindex,
+        published: page.published,
+        modified: page.modified,
+        ...(cut ? { truncated: true } : {}),
+      };
     }
     case "markdown": {
       const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^\uFEFF/, ""));

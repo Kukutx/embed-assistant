@@ -14,7 +14,7 @@ import { CHUNKER_VERSION, chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, RobotsUnreachable, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
-import { parseSitemap } from "./html.js";
+import { HTML_LIMITS, parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
 import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
@@ -531,6 +531,8 @@ export async function embedStale(deps: Pick<IngestDeps, "sql" | "log" | "embeddi
 
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
+/** How much of a page is read (HTML_LIMITS), for the source's lastError. */
+const tooLarge = `more than ${HTML_LIMITS.chars / 1024 / 1024} MB or ${HTML_LIMITS.elements} elements`;
 
 /** How long a sync's claim on its source lasts unless renewed; a crashed worker's claim lapses after it. */
 const SYNC_LEASE_SECONDS = 300;
@@ -802,6 +804,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
     let skipped = 0;
+    /** Pages larger than a sync reads whole (HTML_LIMITS): only their beginning was read. */
+    let cut = 0;
     /** A page was refused for being on a private network (INGEST_ALLOW_PRIVATE_NETWORKS is off). */
     let privateRefused = false;
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
@@ -812,7 +816,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const apiState = isListSource(source.type) ? (source.sync_state as ApiSyncState | null) : null;
     /** What the operator should know about this sync (the source's lastError, with the failed pages of crawled sources). */
     const notes: string[] = [];
-    /** Why this sync read the source only in part (it removes nothing), as codes the console words. */
+    /** Why this sync read the source only in part (it removes nothing, but for pages_cut from a list), as codes the console words. */
     const partialNotes: SourceSyncNote[] = [];
     /** A read that stopped at a limit with more left: nothing is removed, and the source says why. */
     const readPart = (partial: string, note: SourceSyncNote) => {
@@ -944,11 +948,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
             hashes.set(externalId, storedHash);
           }
         }
+        // A page read in part: its stored text, and on a website the links in the rest, are missing.
+        if (page.truncated && (storedHash || startUrl)) cut++;
         // Which document the page stored is always remembered (a later failure of this url keeps it);
-        // its validators only for a page read without a redirect, with all its links.
+        // its validators only for a page read without a redirect, with all its links (not one read in part).
         const links = page.links ?? [];
         const stored = storedHash ? { externalId, hash: storedHash } : null;
-        const replayable = res.url === url && links.length <= MAX_REPLAY_LINKS;
+        const replayable = res.url === url && links.length <= MAX_REPLAY_LINKS && !page.truncated;
         await lease.write((tx) => rememberPage(tx, sourceId, url, stored, replayable, links, res.headers));
         return links;
       } catch (err) {
@@ -1084,6 +1090,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       } else if (failures || closed) {
         readPart(`the pages linked only from the ${failures + closed} page(s) that could not be read`, { code: "pages_unread", params: { count: failures + closed } });
       }
+      // The links in the rest of a page read in part are unknown, as those of a page that could not be read.
+      if (cut) readPart(`the rest of the ${cut} page(s) too large to read whole (${tooLarge}) and the pages linked only from there`, { code: "pages_cut", params: { count: cut } });
     } else {
       let pages: string[];
       /** sitemap and llms.txt: why the list is incomplete (null when complete). */
@@ -1115,6 +1123,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         for (let url = queue.shift(); url; url = queue.shift()) await visit(url);
       };
       await Promise.all(Array.from({ length: 4 }, worker));
+      // Pages listed one by one: a page read in part hides no other, and the read still removes what is gone.
+      if (cut) {
+        notes.push(`read only the beginning of ${cut} page(s) too large to read whole (${tooLarge})`);
+        partialNotes.push({ code: "pages_cut", params: { count: cut } });
+        deps.log.warn({ sourceId, note: "pages_cut", count: cut }, "ingest: pages too large to read whole were read in part");
+      }
       // A sitemap or llms.txt is a list: measured and judged as an api source's, once its pages were read. Pages that
       // failed keep their documents; too many failed (as many as keep an ordinary sync from removing) leave the read
       // incomplete for an acceptance.

@@ -7,7 +7,7 @@ import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
 import { extractDocument } from "../src/knowledge/extract.js";
-import { extractPage, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
+import { cutHtml, extractPage, HTML_LIMITS, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
 import { toSearchText } from "../src/knowledge/tokenize.js";
 
 const site = "https://comune.example.it";
@@ -589,5 +589,38 @@ describe("reading time", () => {
       expect(ms(() => (urls = parseSitemap(xml).urls))).toBeLessThan(2000);
       expect(urls).toEqual([]);
     }
+  });
+});
+
+describe("very large pages", () => {
+  it("keeps the beginning of a page within the limits, ending before a tag", () => {
+    const limits = { chars: 40, elements: 3 };
+    expect(cutHtml("<p>a</p><p>b</p><p>c</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: false });
+    // The element past the limit goes, with all that follows.
+    expect(cutHtml("<p>a</p><p>b</p><p>c</p><p>d</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: true });
+    // Past the characters: before the tag the limit falls in, or within the text it falls in, never inside a character.
+    expect(cutHtml(`<p>${"a".repeat(30)}</p><a href="/xxxxxxxx">x</a>`, limits)).toEqual({ html: `<p>${"a".repeat(30)}</p>`, cut: true });
+    expect(cutHtml(`<p>${"a".repeat(60)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
+    expect(cutHtml(`<p>${"a".repeat(36)}\u{1F600}\u{1F600}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(36)}`, cut: true });
+  });
+
+  it("reads the beginning of a page with too many elements or characters, and says so", async () => {
+    const read = (html: string) => extractDocument(Buffer.from(html), { contentType: "text/html", name: "albo.html", baseUrl: `${site}/albo` });
+    const many = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p>${"<p>atto".repeat(HTML_LIMITS.elements)}<p>Ultimo atto</p></main></body></html>`);
+    expect(many.truncated).toBe(true);
+    expect(many.text).toContain("Primo atto dell'albo.");
+    expect(many.text).not.toContain("Ultimo atto");
+    const long = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p><p>${"parola ".repeat(HTML_LIMITS.chars / 7)}</p><p>Ultimo atto</p></main></body></html>`);
+    expect(long.truncated).toBe(true);
+    expect(long.text).toContain("Primo atto dell'albo.");
+    expect(long.text).not.toContain("Ultimo atto");
+    expect((await read(`<html><body><main><h1>Albo</h1><p>Un atto solo.</p></main></body></html>`)).truncated).toBeUndefined();
+  });
+
+  it("reads a page of very many elements in time", async () => {
+    const t = performance.now();
+    const doc = await extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${"<br>".repeat(1_000_000)}</main></body></html>`), { contentType: "text/html", name: "p.html" });
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect(doc.text).toBe("Inizio della pagina.");
   });
 });
