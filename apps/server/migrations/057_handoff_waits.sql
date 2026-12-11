@@ -13,6 +13,9 @@ SET LOCAL lock_timeout = '5s';
 -- is how the request ended only while it equals handoff_resolved_at.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_expired_at timestamptz;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_cancelled_at timestamptz;
+-- When the visitor stopped waiting for the latest request (a person joined, it ended, was closed or handed back while
+-- waiting); null while waiting, and for requests that ended before this version. Wait = this minus handoff_at.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_wait_ended_at timestamptz;
 -- An assistant message that offers the visitor a person (the yes/no card): {"reason": text or null}; null = none.
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS handoff_proposal jsonb;
 -- The run's answer is only that offer, no text: Insights count it neither as a question nor as an answer.

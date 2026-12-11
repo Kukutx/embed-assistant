@@ -1969,6 +1969,12 @@ export const AdminConversation = z.object({
   handoffEnded: z.enum(["resolved", "released", "expired", "cancelled"]).nullable().optional(),
   /** When the server ends the wait if nobody joins (1.0.47); null: not waiting, or no limit (outside hours, or asked before the upgrade). */
   handoffExpiresAt: Timestamp.nullable().optional(),
+  /**
+   * How long the visitor waited for the latest request that ended (1.0.47): until a person joined, or it ended at the
+   * limit, was cancelled, closed or handed back; the webhooks' `waitedSeconds`. null while waiting, without a request,
+   * and for a wait that ended before 1.0.47.
+   */
+  handoffWaitedSeconds: z.number().int().nullable().optional(),
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),

@@ -7,7 +7,7 @@
  */
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { toConversation, type ConversationRow } from "../db/store.js";
+import { secondsBetween, toConversation, VISITOR_WAITING, type ConversationRow } from "../db/store.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { RunEventBus } from "./events.js";
 
@@ -48,7 +48,7 @@ export function endedPayload(r: ConversationRow) {
     reason: r.handoff_reason ?? null,
     requestedAt: requested.toISOString(),
     endedAt: ended.toISOString(),
-    waitedSeconds: Math.max(0, Math.round((ended.getTime() - requested.getTime()) / 1000)),
+    waitedSeconds: secondsBetween(requested, ended),
   };
 }
 
@@ -76,7 +76,7 @@ export async function expireWaits(deps: { sql: Sql; bus: ConversationEvents; log
     if (!due.length) return [];
     const ids = due.map((d) => d.id);
     const rows = await tx<ConversationRow[]>`
-      UPDATE conversations c SET handoff_resolved_at = now(), handoff_expired_at = now(), updated_at = now()
+      UPDATE conversations c SET handoff_resolved_at = now(), handoff_expired_at = now(), handoff_wait_ended_at = now(), updated_at = now()
       FROM handoff_waits w
       WHERE c.id = ANY(${ids}) AND w.conversation_id = c.id AND w.expires_at <= now() AND w.requested_at = c.handoff_at
         AND c.mode = 'assistant' AND c.handoff_resolved_at IS NULL AND (c.handoff_released_at IS NULL OR c.handoff_released_at < c.handoff_at)
@@ -100,9 +100,8 @@ export async function expireWaits(deps: { sql: Sql; bus: ConversationEvents; log
 export async function cancelRequest(deps: { sql: Sql; bus: ConversationEvents; log: Logger }, conv: ConversationRow): Promise<ConversationRow> {
   const row = await deps.sql.begin(async (tx) => {
     const [row] = await tx<ConversationRow[]>`
-      UPDATE conversations SET handoff_resolved_at = now(), handoff_cancelled_at = now(), updated_at = now()
-      WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} AND mode = 'assistant' AND handoff_at IS NOT NULL
-        AND handoff_resolved_at IS NULL AND (handoff_released_at IS NULL OR handoff_released_at < handoff_at)
+      UPDATE conversations SET handoff_resolved_at = now(), handoff_cancelled_at = now(), handoff_wait_ended_at = now(), updated_at = now()
+      WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} AND ${tx.unsafe(VISITOR_WAITING)}
       RETURNING *`;
     if (!row) return null;
     await endWait(tx, row.id);
