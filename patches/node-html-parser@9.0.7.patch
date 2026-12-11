@@ -1,8 +1,25 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..cdc1668349afd17d40d88511a6c427e319ad402b 100644
+index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267d577bc90 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -5149,7 +5149,7 @@ function base_parse(data, options = {}) {
+@@ -5039,6 +5039,7 @@ function base_parse(data, options = {}) {
+ 	let match;
+ 	data = `<${frameflag}>${data}</${frameflag}>`;
+ 	const { lowerCaseTagName, fixNestedATags } = options;
++	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
+ 	const dataEndPos = data.length - 28;
+ 	const frameFlagOffset = 27;
+ 	markupPattern.lastIndex = 0;
+@@ -5098,7 +5099,7 @@ function base_parse(data, options = {}) {
+ 			stack.push(currentParent);
+ 			if (is_block_text_element(tagName)) {
+ 				const closeMarkup = `</${tagName}>`;
+-				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++				const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
+ 				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
+ 				if (element_should_be_ignore(tagName)) {
+ 					const text = data.substring(tagEndPos, textEndPos);
+@@ -5149,7 +5150,7 @@ function base_parse(data, options = {}) {
  							stack.pop();
  							currentParent = arr_back(stack);
  						}
@@ -11,11 +28,66 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..cdc1668349afd17d40d88511a6c427e3
  					}
  				}
  				break;
+@@ -5165,21 +5166,22 @@ function base_parse(data, options = {}) {
+ function parse$1(data, options = {}) {
+ 	const stack = base_parse(data, options);
+ 	const [root] = stack;
+-	while (stack.length > 1) {
+-		const last = stack.pop();
+-		const oneBefore = arr_back(stack);
+-		if (last.parentNode && last.parentNode.parentNode) {
+-			if (last.parentNode === oneBefore && last.tagName === oneBefore.tagName) {
+-				if (options.parseNoneClosedTags !== true) {
+-					oneBefore.removeChild(last);
+-					reparentChildren(last, oneBefore.parentNode);
+-					stack.pop();
+-				}
+-			} else if (options.parseNoneClosedTags !== true) {
+-				oneBefore.removeChild(last);
+-				reparentChildren(last, oneBefore);
+-			}
+-		}
++	if (options.parseNoneClosedTags === true) return root;
++	// An element left open hands its children to its parent (to its grandparent when the parent has the same name,
++	// and the parent stays): they are collected and appended once, in the order moving them level by level gave.
++	const moved = [];
++	let k = stack.length - 1;
++	while (k >= 2) {
++		const last = stack[k];
++		const oneBefore = stack[k - 1];
++		oneBefore.childNodes.pop(); // an element still open is its parent's last child
++		moved.push(last.childNodes);
++		k -= last.tagName === oneBefore.tagName ? 2 : 1;
++	}
++	const target = stack[k];
++	for (let i = moved.length - 1; i >= 0; i--) for (const child of moved[i]) {
++		child.parentNode = target;
++		target.childNodes.push(child);
+ 	}
+ 	return root;
+ }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..e032c1310312cc3aad98f8573962c32643fa93d6 100644
+index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c91bf6ed9 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -5145,7 +5145,7 @@ function base_parse(data, options = {}) {
+@@ -5035,6 +5035,7 @@ function base_parse(data, options = {}) {
+ 	let match;
+ 	data = `<${frameflag}>${data}</${frameflag}>`;
+ 	const { lowerCaseTagName, fixNestedATags } = options;
++	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
+ 	const dataEndPos = data.length - 28;
+ 	const frameFlagOffset = 27;
+ 	markupPattern.lastIndex = 0;
+@@ -5094,7 +5095,7 @@ function base_parse(data, options = {}) {
+ 			stack.push(currentParent);
+ 			if (is_block_text_element(tagName)) {
+ 				const closeMarkup = `</${tagName}>`;
+-				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++				const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
+ 				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
+ 				if (element_should_be_ignore(tagName)) {
+ 					const text = data.substring(tagEndPos, textEndPos);
+@@ -5145,7 +5146,7 @@ function base_parse(data, options = {}) {
  							stack.pop();
  							currentParent = arr_back(stack);
  						}
@@ -24,11 +96,66 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..e032c1310312cc3aad98f8573962c326
  					}
  				}
  				break;
+@@ -5161,21 +5162,22 @@ function base_parse(data, options = {}) {
+ function parse$1(data, options = {}) {
+ 	const stack = base_parse(data, options);
+ 	const [root] = stack;
+-	while (stack.length > 1) {
+-		const last = stack.pop();
+-		const oneBefore = arr_back(stack);
+-		if (last.parentNode && last.parentNode.parentNode) {
+-			if (last.parentNode === oneBefore && last.tagName === oneBefore.tagName) {
+-				if (options.parseNoneClosedTags !== true) {
+-					oneBefore.removeChild(last);
+-					reparentChildren(last, oneBefore.parentNode);
+-					stack.pop();
+-				}
+-			} else if (options.parseNoneClosedTags !== true) {
+-				oneBefore.removeChild(last);
+-				reparentChildren(last, oneBefore);
+-			}
+-		}
++	if (options.parseNoneClosedTags === true) return root;
++	// An element left open hands its children to its parent (to its grandparent when the parent has the same name,
++	// and the parent stays): they are collected and appended once, in the order moving them level by level gave.
++	const moved = [];
++	let k = stack.length - 1;
++	while (k >= 2) {
++		const last = stack[k];
++		const oneBefore = stack[k - 1];
++		oneBefore.childNodes.pop(); // an element still open is its parent's last child
++		moved.push(last.childNodes);
++		k -= last.tagName === oneBefore.tagName ? 2 : 1;
++	}
++	const target = stack[k];
++	for (let i = moved.length - 1; i >= 0; i--) for (const child of moved[i]) {
++		child.parentNode = target;
++		target.childNodes.push(child);
+ 	}
+ 	return root;
+ }
 diff --git a/dist/index.umd.js b/dist/index.umd.js
-index 25171caa0cc1e7229942f9a7c484f2be913ad403..5cfb2a9dea8d431a7273ac962f45699faeb386a9 100644
+index 25171caa0cc1e7229942f9a7c484f2be913ad403..9037d16d1b16cf4b05b842ded36f8a0ee50e13e5 100644
 --- a/dist/index.umd.js
 +++ b/dist/index.umd.js
-@@ -5152,7 +5152,7 @@
+@@ -5042,6 +5042,7 @@
+ 		let match;
+ 		data = `<${frameflag}>${data}</${frameflag}>`;
+ 		const { lowerCaseTagName, fixNestedATags } = options;
++		let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
+ 		const dataEndPos = data.length - 28;
+ 		const frameFlagOffset = 27;
+ 		markupPattern.lastIndex = 0;
+@@ -5101,7 +5102,7 @@
+ 				stack.push(currentParent);
+ 				if (is_block_text_element(tagName)) {
+ 					const closeMarkup = `</${tagName}>`;
+-					const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++					const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
+ 					const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
+ 					if (element_should_be_ignore(tagName)) {
+ 						const text = data.substring(tagEndPos, textEndPos);
+@@ -5152,7 +5153,7 @@
  								stack.pop();
  								currentParent = arr_back(stack);
  							}
@@ -37,3 +164,41 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..5cfb2a9dea8d431a7273ac962f45699f
  						}
  					}
  					break;
+@@ -5168,21 +5169,22 @@
+ 	function parse$1(data, options = {}) {
+ 		const stack = base_parse(data, options);
+ 		const [root] = stack;
+-		while (stack.length > 1) {
+-			const last = stack.pop();
+-			const oneBefore = arr_back(stack);
+-			if (last.parentNode && last.parentNode.parentNode) {
+-				if (last.parentNode === oneBefore && last.tagName === oneBefore.tagName) {
+-					if (options.parseNoneClosedTags !== true) {
+-						oneBefore.removeChild(last);
+-						reparentChildren(last, oneBefore.parentNode);
+-						stack.pop();
+-					}
+-				} else if (options.parseNoneClosedTags !== true) {
+-					oneBefore.removeChild(last);
+-					reparentChildren(last, oneBefore);
+-				}
+-			}
++		if (options.parseNoneClosedTags === true) return root;
++		// An element left open hands its children to its parent (to its grandparent when the parent has the same name,
++		// and the parent stays): they are collected and appended once, in the order moving them level by level gave.
++		const moved = [];
++		let k = stack.length - 1;
++		while (k >= 2) {
++			const last = stack[k];
++			const oneBefore = stack[k - 1];
++			oneBefore.childNodes.pop(); // an element still open is its parent's last child
++			moved.push(last.childNodes);
++			k -= last.tagName === oneBefore.tagName ? 2 : 1;
++		}
++		const target = stack[k];
++		for (let i = moved.length - 1; i >= 0; i--) for (const child of moved[i]) {
++			child.parentNode = target;
++			target.childNodes.push(child);
+ 		}
+ 		return root;
+ 	}

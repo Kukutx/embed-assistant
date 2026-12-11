@@ -70,11 +70,12 @@ class Scripted implements ChatModel {
     const can = (n: string) => req.tools?.some((t) => t.name === n);
     const call = (name: string, input: Record<string, unknown>) => ({ type: "tool_call" as const, call: { id: `tu_${name}_${tools}`, name, input } });
     if (/searchless/.test(q)) yield { type: "text", text: "The sources do not say when the results come out." };
-    else if (/(lacking|playbook|handed|searchcite|commalist)/.test(q) && !tools && can("search_knowledge")) yield call("search_knowledge", { query: "results registry" });
+    else if (/(lacking|playbook|handed|searchcite|commalist|spaced)/.test(q) && !tools && can("search_knowledge")) yield call("search_knowledge", { query: "results registry" });
     else if (/playbook/.test(q) && tools === 1 && can("open_playbook")) yield call("open_playbook", { name: "results_request" });
     else if (/handed/.test(q) && tools === 1 && can("handoff_to_human")) yield call("handoff_to_human", { reason: "results" });
     else if (/searchcite/.test(q)) yield { type: "text", text: "The registry office opens on Tuesday at 8 [1]." };
     else if (/commalist/.test(q)) yield { type: "text", text: "The registry office opens on Tuesday at 8 [1, 2]." };
+    else if (/spaced/.test(q)) yield { type: "text", text: "The registry office opens on Tuesday at 8 [ 1 ]." };
     else if (/(lacking|playbook|handed)/.test(q)) yield { type: "text", text: "The sources do not say when the results come out. Ask the office." };
     else if (/thanks/.test(q)) yield { type: "text", text: "You are welcome!" };
     else if (/admits/.test(q)) yield { type: "text", text: "The registry page does not describe the steps [1]." };
@@ -252,8 +253,10 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
     await ask(ana, remembered, { content: "When do the registry results come out, lacking, remembered?" });
     // Searched again, then handed to a person, citing nothing: counted, as the knowledge lacked it.
     await converse(w, "When do the registry results come out, handed?");
-    // Searched again, then cited a passage; wrote its numbers loosely ("[1, 2]", only 1 a source): not counted.
+    // Searched again, then cited a passage, also written loosely ("[ 1 ]"): not counted.
     await converse(w, "When does the registry office open, searchcite?");
+    const spaced = await converse(w, "When does the registry office open, spaced?");
+    // Numbers written loosely of which only 1 is a source ("[1, 2]"): kept as written, as text, so it cites nothing.
     const loose = await converse(w, "When does the registry office open, commalist?");
 
     const runs = await sql<{ question: string; status: string; source_count: number; unanswered: boolean | null }[]>`
@@ -266,10 +269,12 @@ describe.skipIf(!DB)("questions without an answer (postgres)", () => {
       ["When do the registry results come out, lacking, remembered?", "completed", true, false],
       ["When do the registry results come out, handed?", "completed", true, true],
       ["When does the registry office open, searchcite?", "completed", true, false],
-      ["When does the registry office open, commalist?", "completed", true, false],
+      ["When does the registry office open, spaced?", "completed", true, false],
+      ["When does the registry office open, commalist?", "completed", true, true],
     ]);
-    const [answer] = await sql<{ content: string; citations: { index: number }[] }[]>`
-      SELECT content, citations FROM messages WHERE conversation_id = ${loose} AND role = 'assistant'`;
-    expect(answer).toMatchObject({ content: "The registry office opens on Tuesday at 8 [1].", citations: [{ index: 1 }] });
+    const answer = (conv: string) => sql<{ content: string; citations: { index: number }[] }[]>`
+      SELECT content, citations FROM messages WHERE conversation_id = ${conv} AND role = 'assistant'`;
+    expect((await answer(spaced))[0]).toMatchObject({ content: "The registry office opens on Tuesday at 8 [1].", citations: [{ index: 1 }] });
+    expect((await answer(loose))[0]).toMatchObject({ content: "The registry office opens on Tuesday at 8 [1, 2].", citations: [] });
   }, 300_000);
 });

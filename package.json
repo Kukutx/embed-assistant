@@ -1,6 +1,6 @@
 {
   "name": "m-ai-a-monorepo",
-  "version": "1.0.45",
+  "version": "1.0.46",
   "private": true,
   "type": "module",
   "description": "Generic, model-agnostic AI assistant that embeds into any web product with one script tag.",
