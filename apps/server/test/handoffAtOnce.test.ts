@@ -79,6 +79,9 @@ describe("a message that only asks for a person", () => {
       "vorrei parlare con un operatore dell'ufficio anagrafe",
       "vorrei parlare con un operatore, il mio numero è [phone]",
       "operatore 3",
+      // A negation next to the request says something more ("not now").
+      "vorrei parlare con un operatore, non adesso",
+      "I want to talk to a human, not now",
       "I want to talk to a human about my order",
       "转人工，护照要什么材料？",
       "人工客服电话是多少",
