@@ -431,6 +431,12 @@ describe("page reader", () => {
     const sigma = `<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Οδός</a></p>${open(false)}${"x".repeat(5000)}_ΟΔΟΣ`;
     expect(readMain(`${sigma}.ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(true);
     expect(readMain(`${sigma} ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(false);
+    // Nor after a reference that stands for a letter: the word goes on.
+    const joined = (word: string) => readMain(`<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Registrazione</a></p>${open(false)}${"x".repeat(5000)};${word};uno;due;_ ${lorem(600)}`);
+    expect(joined("registra&#122;ione").endsWith("\n\nRegistrazione")).toBe(false);
+    expect(joined("registra&#46;ione").endsWith("\n\nRegistrazione")).toBe(true);
+    // A long run of letters is read shortened, after the digits of a character reference it starts with.
+    expect(kept(`${links}${open(false)} uno&#x${"0".repeat(300)}41${"g".repeat(1000)} due tre ${lorem(600)}`)).toBe(true);
   });
 
   it("reads sitemap addresses with XML's character references only", () => {
@@ -560,6 +566,18 @@ describe("reading time", () => {
     expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
     // "Heading" runs into the next heading's text: no link names its section, and the paragraphs stay.
     expect(text.startsWith("Heading\n\nHeading")).toBe(true);
+  });
+
+  it("reads links to headings nested in one another over a long text with no space", () => {
+    const html = (k: number, text: string) => page(`${repeat(k, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(k, (i) => `<h2 id="h${i}">Registro<span>`)}${text}`);
+    let text = "";
+    // One word of 8 MB: no heading holds the links' word, and the headings stay open as in a browser.
+    expect(ms(() => (text = extractPage(html(400, "0123456789abcdef".repeat(2 ** 19)), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.startsWith("Registro\n\nRegistro")).toBe(true);
+    expect(text).toContain("\n\n## Registro");
+    // Words joined by a reference to a space: every heading holds the links' word, and the links go.
+    expect(ms(() => (text = extractPage(html(200, "Registro&nbsp;".repeat(75000)), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.startsWith("## RegistroRegistro")).toBe(true);
   });
 
   it("reads a long run of spaces with no line end after it", () => {

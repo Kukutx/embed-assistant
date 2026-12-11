@@ -560,9 +560,10 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
     const { links, sections, toggles, textOutsideLinks } = tree.facts(at);
     return links === 1 && sections === 1 && !toggles && !textOutsideLinks;
   };
-  // The words of each heading, read once however many links lead to it. A heading that holds others (one left open holds
-  // the rest of the page) is read from the page's text, once for all of them.
+  // The words of each heading, read once however many links lead to it, and only those of the links (a heading left
+  // open holds the rest of the page). A heading that holds others is read from the page's text, once for all of them.
   const headingWords = new Map<number, (word: string) => boolean>();
+  let wanted: Set<string> | null = null;
   let nested: HeadingWords | null = null;
   const namesItsSection = (at: number) => {
     const a = tree.firstLink(at)!;
@@ -571,13 +572,14 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
     const heading = sectionHeading(tree, target);
     let there = headingWords.get(heading);
     if (!there) {
+      // The words looked for: those of every link in the runs.
+      const looked = (wanted ??= new Set(candidates.flatMap((run) => run.flatMap((item) => words(tree.firstLink(item)!.text)))));
       if (heading === -1) there = () => false;
       else if (tree.firstHeading(heading) === -1) {
-        const own = new Set(words(elements[heading]!.text));
+        const own = new Set(words(elements[heading]!.text).filter((word) => looked.has(word)));
         there = (word) => own.has(word);
       } else {
-        // The words looked for: those of every link in the runs.
-        nested ??= new HeadingWords(elements[0]!, new Set(candidates.flatMap((run) => run.flatMap((item) => words(tree.firstLink(item)!.text)))));
+        nested ??= new HeadingWords(elements[0]!, looked);
         const el = elements[heading]!;
         const all = nested;
         there = (word) => all.has(el, word);
@@ -642,29 +644,56 @@ function repeats(label: string, there: (word: string) => boolean): boolean {
 }
 
 /**
- * Where the page's text can be cut without changing its words: a space or a punctuation mark that is no part of a
- * character reference, does not join letters (as "." and "'" do for a final sigma) and is no letter or mark itself.
+ * Where the page's text can be cut without changing its words: before a character that is no letter, number or mark,
+ * no part of a character reference, and neither cased nor (when the text has a capital sigma, whose small form
+ * depends on the letters around it) case-ignorable, as "." and "'" are; or after a character reference that stands
+ * for such a character, as `&nbsp;` does.
  */
-const WORD_CUT = /[\t\n\f\r !"$%()*+,\-/<=>?@[\]{|}~]/g;
+const WORD_CUT = /[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}&#;\uD800-\uDFFF]/gu;
+const WORD_CUT_NO_SIGMA = /[^\p{L}\p{N}\p{M}\p{Cased}&#;\uD800-\uDFFF]/gu;
+/** A character reference ended by ";", which the decoder reads to that ";" whatever follows. */
+const REFERENCE = /&(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);/g;
 /** Pieces of the page's text read at once for its words: about this long, ending at a cut. */
 const PIECE = 4096;
+/** A run of letters and numbers at least this long, within a heading's first or last part, is read shortened. */
+const LONG_RUN = 512;
+/** No letter or number: what ends a run. (A pattern that matched a whole run overflowed the stack on megabytes.) */
+const NOT_WORD = /[^\p{L}\p{N}]/gu;
+/** The digits of a numeric character reference, after its "&#". */
+const DIGITS = /[xX][0-9a-fA-F]*|[0-9]*/y;
+const KEEP = 128;
+const MODIFIER = /^\p{Lm}$/u;
 
 /**
  * Words (`words`) of headings that hold other headings, in time proportional to the page: the text of a heading is a
  * range of the page's text, so each piece of that text is read once, and a heading only reads where its range starts
- * and ends within a piece.
+ * and ends within a piece (a long run of letters there shortened, as it holds no word looked for).
  */
 class HeadingWords {
   private readonly text: string;
+  private readonly wanted: Set<string>;
   private readonly range = new Map<HTMLElement, [number, number]>();
   /** Where the pieces start, and the last one ends. */
   private readonly cuts: number[] = [0];
   /** The pieces that hold each word looked for, in order. */
   private readonly pieces = new Map<string, number[]>();
-  /** The words of a heading's first and last part, by heading. */
+  /** The words looked for in a heading's first and last part, by heading, and by part. */
   private readonly ends = new Map<HTMLElement, Set<string>>();
+  private readonly parts = new Map<string, string[]>();
+  /**
+   * Runs of letters and numbers (LONG_RUN or longer) in order: where each starts and ends, and how many digits of a
+   * numeric character reference (`&#x0003A3`, which may be long) it starts with. And the longest word looked for.
+   */
+  private readonly runStarts: number[] = [];
+  private readonly runEnds: number[] = [];
+  private readonly runDigits: number[] = [];
+  private readonly longest: number;
 
   constructor(main: HTMLElement, wanted: Set<string>) {
+    this.wanted = wanted;
+    let longest = 0;
+    for (const w of wanted) longest = Math.max(longest, w.length);
+    this.longest = longest;
     // The text as `rawText` gives it, with each heading's range.
     const parts: string[] = [];
     let length = 0;
@@ -684,10 +713,37 @@ class HeadingWords {
       } else open.push({ el: child as HTMLElement, next: 0, start: length });
     }
     const text = (this.text = parts.join(""));
+    const cutAt = decode(text).includes("\u03A3") ? WORD_CUT : WORD_CUT_NO_SIGMA;
+    const cutChar = new RegExp(`^${cutAt.source}$`, "u");
+    const standsForCut = new Map<string, boolean>();
+    // The next cut before a character, and after a reference, found so far.
+    let beforeChar = -1;
+    let afterReference = -1;
     for (let from = 0; from < text.length; ) {
-      WORD_CUT.lastIndex = from + PIECE;
-      const cut = from + PIECE < text.length ? WORD_CUT.exec(text) : null;
-      const to = cut ? cut.index : text.length;
+      const least = from + PIECE;
+      let to = text.length;
+      if (least < text.length) {
+        if (beforeChar < least) {
+          cutAt.lastIndex = least;
+          beforeChar = cutAt.exec(text)?.index ?? text.length;
+        }
+        if (afterReference < least) {
+          afterReference = text.length;
+          REFERENCE.lastIndex = least;
+          for (let ref = REFERENCE.exec(text); ref; ref = REFERENCE.exec(text)) {
+            let cuts = standsForCut.get(ref[0]);
+            if (cuts === undefined) {
+              const char = decode(ref[0]);
+              standsForCut.set(ref[0], (cuts = char.length === String.fromCodePoint(char.codePointAt(0)!).length && cutChar.test(char)));
+            }
+            if (cuts) {
+              afterReference = ref.index + ref[0].length;
+              break;
+            }
+          }
+        }
+        to = Math.min(beforeChar, afterReference);
+      }
       const piece = this.cuts.length - 1;
       for (const word of words(decode(text.slice(from, to)))) {
         if (!wanted.has(word)) continue;
@@ -697,6 +753,18 @@ class HeadingWords {
       }
       this.cuts.push(to);
       from = to;
+    }
+    NOT_WORD.lastIndex = 0;
+    for (let start = 0, other = NOT_WORD.exec(text); ; other = NOT_WORD.exec(text)) {
+      const end = other ? other.index : text.length;
+      if (end - start >= LONG_RUN) {
+        this.runStarts.push(start);
+        this.runEnds.push(end);
+        DIGITS.lastIndex = start;
+        this.runDigits.push(start >= 2 && text.startsWith("&#", start - 2) ? DIGITS.exec(text)![0].length : 0);
+      }
+      if (!other) break;
+      start = NOT_WORD.lastIndex;
     }
   }
 
@@ -710,12 +778,13 @@ class HeadingWords {
     const last = upperBound(cuts, end) - 2;
     let ends = this.ends.get(heading);
     if (!ends) {
-      ends =
+      ends = new Set(
         end === -1
-          ? new Set(words(heading.text))
+          ? words(heading.text).filter((w) => this.wanted.has(w))
           : first > last
-            ? new Set(words(decode(this.text.slice(start, end))))
-            : new Set([...words(decode(this.text.slice(start, cuts[first]))), ...words(decode(this.text.slice(cuts[last + 1]!, end)))]);
+            ? this.part(start, end)
+            : [...this.part(start, cuts[first]!), ...this.part(cuts[last + 1]!, end)],
+      );
       this.ends.set(heading, ends);
     }
     if (ends.has(word)) return true;
@@ -724,10 +793,52 @@ class HeadingWords {
     const i = upperBound(at, first - 1);
     return i < at.length && at[i]! <= last;
   }
+
+  /** The words looked for in the text from `start` to `end`, read once (headings left open end together). */
+  private part(start: number, end: number): string[] {
+    const key = `${start} ${end}`;
+    let found = this.parts.get(key);
+    if (!found) this.parts.set(key, (found = [...new Set(words(decode(this.shortened(start, end))).filter((w) => this.wanted.has(w)))]));
+    return found;
+  }
+
+  /**
+   * The text from `start` to `end` with the middle of each long run of letters and numbers in it written as a word
+   * longer than any looked for: that run is one word too long to be looked for either way, and its ends, which decide
+   * the character references and small letters around it, stay.
+   */
+  private shortened(start: number, end: number): string {
+    const { runStarts, runEnds, text, longest } = this;
+    const out: string[] = [];
+    let from = start;
+    for (let i = upperBound(runEnds, start); i < runStarts.length && runStarts[i]! < end; i++) {
+      const a = Math.max(runStarts[i]!, start);
+      const b = Math.min(runEnds[i]!, end);
+      // Kept: a character reference begun before the run, and past the first and the last letter that is no modifier
+      // (what a final sigma next to the run looks at).
+      let head = a === runStarts[i] ? a + this.runDigits[i]! : a;
+      while (head < b && MODIFIER.test(String.fromCodePoint(text.codePointAt(head)!))) head += text.codePointAt(head)! > 0xffff ? 2 : 1;
+      let tail = b;
+      while (tail > head && MODIFIER.test(text.slice(tail - charBefore(text, tail), tail))) tail -= charBefore(text, tail);
+      head += KEEP;
+      tail -= KEEP;
+      if (tail - head < 4 * longest + 4) continue;
+      // Not between the halves of a character.
+      if (/[\uDC00-\uDFFF]/.test(text[head]!)) head++;
+      if (/[\uDC00-\uDFFF]/.test(text[tail]!)) tail++;
+      out.push(text.slice(from, head), "z".repeat(longest + 1));
+      from = tail;
+    }
+    out.push(text.slice(from, end));
+    return out.join("");
+  }
 }
 
 /** The text of raw HTML text, as `.text` decodes it. */
 const decode = (raw: string) => new TextNode(raw).text;
+
+/** The length of the character that ends at `end`: 2 for one outside the first 65,536, written as two halves. */
+const charBefore = (text: string, end: number) => (/[\uDC00-\uDFFF]/.test(text[end - 1]!) ? 2 : 1);
 
 /** The position of the first number above `value` in an ascending list. */
 function upperBound(list: number[], value: number): number {
