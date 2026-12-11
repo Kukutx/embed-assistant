@@ -29,6 +29,13 @@ export default {
     draftFailed: "The model did not return a draft. Try again, or check the model under AI models.",
     teamName: "Support team",
     quotesModeNotice: "The assistant answers with passages from its sources, without writing a summary.",
+    handoffUnavailable: "Nobody from the team is available right now.",
+    nextAvailable: "The team is back {when}.",
+    availableUntil: "Someone from the team is available until {time}.",
+    handoffRecorded: "I've passed your request to the team. Nobody is available right now: someone will reply here {when}.",
+    dayAtTime: "{day} at {time}",
+    answersOnlyIn: "I answer only in {languages}.",
+    officialIn: "Official text in {language}: {refs}",
   },
   newAssistant: {
     greeting: "Hi! How can I help you today?",

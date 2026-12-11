@@ -29,6 +29,13 @@ export default {
     draftFailed: "O modelo não retornou um rascunho. Tente novamente ou verifique o modelo em Modelos de IA.",
     teamName: "Equipe de atendimento",
     quotesModeNotice: "O assistente responde com trechos das suas fontes, sem escrever um resumo.",
+    handoffUnavailable: "No momento, não há ninguém da equipe disponível.",
+    nextAvailable: "A equipe volta {when}.",
+    availableUntil: "Há alguém da equipe disponível até as {time}.",
+    handoffRecorded: "Encaminhei sua solicitação à equipe. No momento, não há ninguém disponível: alguém vai responder aqui {when}.",
+    dayAtTime: "{day} às {time}",
+    answersOnlyIn: "Respondo apenas em {languages}.",
+    officialIn: "Texto oficial em {language}: {refs}",
   },
   newAssistant: {
     greeting: "Olá! Como posso ajudar?",

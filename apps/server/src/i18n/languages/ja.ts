@@ -29,6 +29,13 @@ export default {
     draftFailed: "モデルから下書きが返されませんでした。もう一度お試しいただくか、「AI モデル」でモデルを確認してください。",
     teamName: "サポート担当",
     quotesModeNotice: "アシスタントは要約を書かずに、情報源の該当箇所をそのまま引用して回答します。",
+    handoffUnavailable: "現在、対応できる担当者がいません。",
+    nextAvailable: "担当者は{when}に対応を再開します。",
+    availableUntil: "担当者は{time}まで対応しています。",
+    handoffRecorded: "お問い合わせを担当者に引き継ぎました。現在対応できる担当者がいないため、{when}以降にこちらで返信いたします。",
+    dayAtTime: "{day} {time}",
+    answersOnlyIn: "{languages}でのみ回答します。",
+    officialIn: "{language}の正式な文面：{refs}",
   },
   newAssistant: {
     greeting: "こんにちは。ご用件をお聞かせください。",

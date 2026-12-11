@@ -29,6 +29,13 @@ export default {
     draftFailed: "Il modello non ha restituito una bozza. Riprova o controlla il modello in Modelli di IA.",
     teamName: "Operatore",
     quotesModeNotice: "L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.",
+    handoffUnavailable: "Al momento non c'è nessuno del team disponibile.",
+    nextAvailable: "Il team torna {when}.",
+    availableUntil: "Una persona del team è disponibile fino alle {time}.",
+    handoffRecorded: "Ho inoltrato la tua richiesta al team. Al momento non c'è nessuno disponibile: ti risponderanno qui {when}.",
+    dayAtTime: "{day} alle {time}",
+    answersOnlyIn: "Rispondo solo in {languages}.",
+    officialIn: "Testo ufficiale in {language}: {refs}",
   },
   newAssistant: {
     greeting: "Come posso aiutarti?",

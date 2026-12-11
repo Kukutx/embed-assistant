@@ -26,6 +26,7 @@ import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCha
 import {
   actionTool,
   clientTool,
+  handoffEventData,
   handoffResult,
   handoffToolDef,
   HANDOFF_TOOL,
@@ -609,9 +610,9 @@ export class RunExecutor {
         );
         if (!handedOff) {
           handedOff = true;
-          await send("handoff.requested", { message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
+          await send("handoff.requested", handoffEventData(r));
         }
-        return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
+        return handoffResult(r, answerIn, handoffForeign(a, spoken, r.message));
       };
       const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];

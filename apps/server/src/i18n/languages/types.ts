@@ -37,6 +37,20 @@ export interface Messages {
    * the sources, not a written summary. Sent to clients in the public config (`languages[L].quotesNotice`).
    */
   quotesModeNotice: string;
+  /** Operator hours (1.0.47): a request for a person outside them, when it is not recorded. */
+  handoffUnavailable: string;
+  /** When the team is back: `{when}` is the opening (dayAtTime, or "today", "tomorrow" in the language). */
+  nextAvailable: string;
+  /** While open and closing soon: `{time}` is the closing time. */
+  availableUntil: string;
+  /** A request recorded outside hours: `{when}` as in nextAvailable. */
+  handoffRecorded: string;
+  /** A day and a time: `{day}` ("tomorrow", "Monday", "14 December") and `{time}` ("9:00"), as the language writes them. */
+  dayAtTime: string;
+  /** Answer languages (1.0.47): the question is in a language the widget does not answer in. `{languages}`: their names in this language. */
+  answersOnlyIn: string;
+  /** Under an answer citing a passage in another language: `{language}`, its name in this language; `{refs}`, the citation markers ([1], [2]). */
+  officialIn: string;
 }
 
 /** A form of address: the polite "you" (Lei, Sie, vous, usted, 您) or the familiar one (tu, du, tú, 你). */

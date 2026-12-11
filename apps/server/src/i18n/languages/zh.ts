@@ -27,6 +27,13 @@ export default {
     draftFailed: "模型没有返回草稿。请重试，或在“AI 模型”中检查模型。",
     teamName: "人工客服",
     quotesModeNotice: "助手直接引用资料来源中的段落作答，不另写摘要。",
+    handoffUnavailable: "目前没有工作人员在线。",
+    nextAvailable: "工作人员将于{when}回来。",
+    availableUntil: "工作人员在线至{time}。",
+    handoffRecorded: "已将你的请求转给工作人员。目前没有人在线：工作人员会在{when}后在这里回复你。",
+    dayAtTime: "{day} {time}",
+    answersOnlyIn: "我只用{languages}回答。",
+    officialIn: "{language}正式文本：{refs}",
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",

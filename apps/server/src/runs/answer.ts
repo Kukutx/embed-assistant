@@ -230,7 +230,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       if (call.name === SEARCH_TOOL) content = withAnswerLanguage((await search(String(call.input.query ?? ""))).text, answerIn);
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = handoffResult(confirmation, a.handoff.url, answerIn, handoffForeign(a, spoken, confirmation));
+        content = handoffResult({ message: confirmation, url: a.handoff.url }, answerIn, handoffForeign(a, spoken, confirmation));
       } else if (call.name === PLAYBOOK_TOOL) content = withAnswerLanguage(openPlaybook(playbooks, String(call.input.name ?? "")).content, answerIn);
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });

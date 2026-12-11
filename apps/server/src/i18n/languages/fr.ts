@@ -29,6 +29,13 @@ export default {
     draftFailed: "Le modèle n'a pas renvoyé de brouillon. Réessayez ou vérifiez le modèle dans Modèles d'IA.",
     teamName: "Équipe d'assistance",
     quotesModeNotice: "L'assistant répond avec des passages de ses sources, sans rédiger de résumé.",
+    handoffUnavailable: "Personne de l'équipe n'est disponible pour le moment.",
+    nextAvailable: "L'équipe est de retour {when}.",
+    availableUntil: "Quelqu'un de l'équipe est disponible jusqu'à {time}.",
+    handoffRecorded: "J'ai transmis votre demande à l'équipe. Personne n'est disponible pour le moment : quelqu'un vous répondra ici {when}.",
+    dayAtTime: "{day} à {time}",
+    answersOnlyIn: "Je réponds uniquement en {languages}.",
+    officialIn: "Texte officiel en {language} : {refs}",
   },
   newAssistant: {
     greeting: "Bonjour ! Comment puis-je vous aider ?",

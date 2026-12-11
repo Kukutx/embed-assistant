@@ -29,6 +29,13 @@ export default {
     draftFailed: "Das Modell hat keinen Entwurf geliefert. Versuchen Sie es erneut oder prüfen Sie das Modell unter KI-Modelle.",
     teamName: "Support-Team",
     quotesModeNotice: "Der Assistent antwortet mit Auszügen aus seinen Quellen, ohne eine Zusammenfassung zu schreiben.",
+    handoffUnavailable: "Im Moment ist niemand aus dem Team erreichbar.",
+    nextAvailable: "Das Team ist {when} wieder da.",
+    availableUntil: "Jemand aus dem Team ist bis {time} erreichbar.",
+    handoffRecorded: "Ich habe Ihre Anfrage an das Team weitergeleitet. Im Moment ist niemand erreichbar: Sie erhalten hier {when} eine Antwort.",
+    dayAtTime: "{day} um {time}",
+    answersOnlyIn: "Ich antworte nur auf {languages}.",
+    officialIn: "Offizieller Text auf {language}: {refs}",
   },
   newAssistant: {
     greeting: "Hallo! Wie kann ich Ihnen helfen?",

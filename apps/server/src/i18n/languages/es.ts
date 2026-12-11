@@ -29,6 +29,13 @@ export default {
     draftFailed: "El modelo no ha devuelto un borrador. Inténtalo de nuevo o revisa el modelo en Modelos de IA.",
     teamName: "Equipo de atención",
     quotesModeNotice: "El asistente responde con fragmentos de sus fuentes, sin redactar un resumen.",
+    handoffUnavailable: "Ahora mismo no hay nadie del equipo disponible.",
+    nextAvailable: "El equipo vuelve {when}.",
+    availableUntil: "Hay alguien del equipo disponible hasta las {time}.",
+    handoffRecorded: "He pasado tu solicitud al equipo. Ahora mismo no hay nadie disponible: te responderán aquí {when}.",
+    dayAtTime: "{day} a las {time}",
+    answersOnlyIn: "Solo respondo en {languages}.",
+    officialIn: "Texto oficial en {language}: {refs}",
   },
   newAssistant: {
     greeting: "¡Hola! ¿En qué puedo ayudarte?",

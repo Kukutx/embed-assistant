@@ -52,10 +52,12 @@ import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
 import { listTemplates } from "../../templates/assistants.js";
 import { defaultLanguage, selfTranslatingTexts } from "../../i18n/messages.js";
+import { answerLanguagesProblem } from "../../i18n/answerLanguages.js";
 import { addressLanguages, LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
 import {
+  answerLanguagesOf,
   adminGetConversation,
   adminListConversations,
   createAssistant,
@@ -136,6 +138,12 @@ function refusePublicSuffix(origins: string[] | undefined): void {
     "a wildcard cannot cover a public suffix such as *.co.uk or *.github.io",
     bad.map((i) => ({ path: `allowedOrigins.${i}`, message: "a wildcard on a public suffix lets in every site under it", code: "custom", reason: "origin_public_suffix" })),
   );
+}
+
+/** Refuses answer languages without the widget's main language (`languages_default`), on the values it will have once saved. */
+function refuseAnswerLanguages(widget: Parameters<typeof answerLanguagesProblem>[0]): void {
+  const problem = answerLanguagesProblem(widget, defaultLanguage());
+  if (problem) throw badRequest("invalid body", [problem]);
 }
 
 /** Whether the caller sees a source's whole address: an api or suggestions source's may carry a key (seesWholeAddress). */
@@ -425,6 +433,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
+      refuseAnswerLanguages(body);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
       return c.json({ widget: toWidget(w, s.secretsKey), identitySecret: secret, embedSnippet: snippet(w.id) }, 201);
@@ -448,7 +457,11 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       if (body.assistantId) await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
-      const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
+      // Checked on the saved row merged with the patch, only when the patch changes the languages or the widget's language.
+      const languages = body.answerLanguages !== undefined || body.defaultLocale !== undefined;
+      const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body), languages
+        ? (saved) => refuseAnswerLanguages({ answerLanguages: body.answerLanguages ?? answerLanguagesOf(saved), defaultLocale: body.defaultLocale !== undefined ? body.defaultLocale : saved.default_locale })
+        : undefined);
       if (!w) throw notFound("widget");
       widgets.invalidate(w.id);
       return c.json(toWidget(w, s.secretsKey));
