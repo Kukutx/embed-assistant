@@ -479,7 +479,8 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
         const look = launcher && (theme.launcherStyle || theme.launcherSize || theme.teaserOnHover || theme.iconUrlAnimated || theme.teaserMode);
         if (launcher) launcher.hidden = hide || !!look;
         emit("ready");
-        const teaser = () => scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
+        // Paused, also with the button: no hint, it would invite a question nothing answers.
+        const teaser = () => cfg.paused || scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
         if (look)
           addScript(__LOOK_FILE__)
             .then(() => window.__mAiALook!(launcher!, options, cfg, api, teaser))

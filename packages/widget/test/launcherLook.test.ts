@@ -83,7 +83,7 @@ function recordingApp() {
     isOpen: () => false,
   };
   window.__mAiAMount = (c) => ((ctx = c), handle as unknown as AppHandle);
-  return { asked, opened: () => opened };
+  return { asked, opened: () => opened, emit: (e: "open" | "close") => ctx!.emit(e) };
 }
 
 beforeAll(async () => {
@@ -340,6 +340,101 @@ describe("rotating hint (teaserMode rotate)", () => {
     expect(hint()!.getAttribute("role")).toBe("status");
   });
 
+  it("its line stays while the pointer is on it or the focus in it, also at a round's end; then it gets its full time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    await load(rotating);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(hintText()).toBe("Orari?");
+    pointer(hint()!, "pointerenter");
+    await vi.advanceTimersByTimeAsync(LINE_MS * 5);
+    expect(hintText()).toBe("Orari?");
+    pointer(hint()!, "pointerleave");
+    await vi.advanceTimersByTimeAsync(LINE_MS - 1);
+    expect(hintText()).toBe("Orari?");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hintText()).toBe("Tari?");
+    // The focus on the last question when the round ends: it neither goes nor changes.
+    hint()!.querySelector<HTMLButtonElement>(".ga-teaser-text")!.focus();
+    await vi.advanceTimersByTimeAsync(LINE_MS + PAUSE_MS + LINE_MS);
+    expect(hintText()).toBe("Tari?");
+    outside.focus();
+    await vi.advanceTimersByTimeAsync(LINE_MS - 1);
+    expect(hintText()).toBe("Tari?");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hint()).toBeNull();
+    // Then the rounds go on as before: the pause, round 2.
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(hintText()).toBe("Ciao!");
+  });
+
+  it("a press on a question hides it at once, while the chat is still on its way", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const app = recordingApp();
+    await load(rotating);
+    await vi.advanceTimersByTimeAsync(6000);
+    hint()!.querySelector<HTMLButtonElement>(".ga-teaser-text")!.click();
+    expect(app.asked).toEqual([]);
+    expect(hint()).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBe("1");
+    await settle();
+    expect(app.asked).toEqual(["Orari?"]);
+  });
+
+  it("a paused widget shows no hint: rotating, on hover, or the loader's", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    const paused = { paused: { at: "2026-12-11T10:00:00Z", by: null, mode: "notice" } };
+    await load(rotating, paused);
+    expect(launcher().hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hint()).toBeNull();
+    api().destroy();
+    await load({ teaserOnHover: true, teaser: "Ciao!", teaserDelay: 120 }, paused);
+    pointer(launcher(), "pointerenter");
+    expect(hint()).toBeNull();
+    api().destroy();
+    lookRequests = 0;
+    await load({ teaser: "Ciao!", teaserDelay: 1 }, paused);
+    expect(lookRequests).toBe(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hint()).toBeNull();
+    expect(launcher().hidden).toBe(false);
+  });
+
+  it("for signed-in people only: the greeting alone, as today's hint", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await load(rotating, { access: "signed-in" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hintText()).toBe("Ciao!");
+    expect(hint()!.getAttribute("role")).toBe("status");
+    await vi.advanceTimersByTimeAsync(LINE_MS * 3 + PAUSE_MS);
+    expect(hintText()).toBe("Ciao!");
+  });
+
+  it("with one line nothing rotates: a question alone shows as the single hint does, once a tab", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const app = recordingApp();
+    const one = { assistant: { name: "A", greeting: "", placeholder: "", disclaimer: "", suggestions: ["Orari?"] } };
+    await load({ teaserMode: "rotate", teaserDelay: 2 }, one);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(hint()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hintText()).toBe("Orari?");
+    expect(hint()!.getAttribute("role")).toBe("status");
+    expect(sessionStorage.getItem(KEY)).toBe("1");
+    await vi.advanceTimersByTimeAsync(LINE_MS * 3 + PAUSE_MS);
+    expect(hintText()).toBe("Orari?");
+    hint()!.querySelector<HTMLButtonElement>(".ga-teaser-text")!.click();
+    await settle();
+    expect(app.asked).toEqual(["Orari?"]);
+    api().destroy();
+    await load({ teaserMode: "rotate", teaserDelay: 2 }, one);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hint()).toBeNull();
+  });
+
   it("under reduced motion: the greeting only, still, as today's hint", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduced-motion"), media: q, addEventListener() {}, removeEventListener() {} }));
@@ -493,6 +588,28 @@ describe("the greeting on hover and keyboard focus (teaserOnHover)", () => {
     expect(sessionStorage.getItem(KEY)).toBeNull();
     pointer(launcher(), "pointerleave");
     pointer(launcher(), "pointerenter");
+    expect(hintText()).toBe("Ciao!");
+  });
+
+  it("not when the chat, closed from the keyboard, gives the focus back to the button", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const app = recordingApp();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    await load(hovering);
+    const l = launcher();
+    const matches = l.matches.bind(l);
+    l.matches = (s: string) => s == ":focus-visible" || matches(s);
+    api().open();
+    await settle();
+    // As app.ts close(): its event, then the focus back to the button.
+    app.emit("close");
+    launcher().focus();
+    expect(hint()).toBeNull();
+    // The visitor's own Tab onto the button later: the greeting.
+    outside.focus();
+    await settle();
+    launcher().focus();
     expect(hintText()).toBe("Ciao!");
   });
 

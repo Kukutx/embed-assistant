@@ -5,9 +5,11 @@
  * rules only), and shows the hint itself, except a hint shown once without hover: the loader's, as before.
  *
  * Motion ends by itself or by one control (WCAG 2.2.2): the moving image plays for 5 seconds after the button shows,
- * and longer only beside a hint that has its close button; the hint rotates 3 rounds at most; its close button or
- * opening the chat ends both for the rest of the browser tab. Under reduced motion nothing moves. What shows on hover
- * also shows on keyboard focus, stays while the pointer is on it and goes with Esc (WCAG 1.4.13).
+ * and longer only beside a hint that has its close button, or on hover; the hint rotates 3 rounds at most, and its line
+ * stays while the pointer is on it or the focus in it; its close button, a press on it or opening the chat ends both
+ * for the rest of the browser tab. Under reduced motion nothing moves. What shows on hover also shows on keyboard focus
+ * (not when the chat gives the focus back), stays while the pointer is on it and goes with Esc (WCAG 1.4.13). A paused
+ * widget shows no hint; one for signed-in people only shows the greeting alone.
  */
 import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import type { Locale } from "./i18n/index.js";
@@ -112,16 +114,21 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   let still = done();
 
   // ------------------------------------------------------------ texts
-  const greeting = (options.teaser ?? t.teaser ?? "").trim().slice(0, 140);
+  // Paused (the chat says so once opened): no hint at all, it would invite a question nothing answers.
+  const paused = !!cfg.paused;
+  const greeting = paused ? "" : (options.teaser ?? t.teaser ?? "").trim().slice(0, 140);
   // The suggested questions in the visitor's language, those the start screen shows (only quotes: those quotes answer).
-  const a = cfg.assistant ? localized(cfg, lang).assistant : null;
+  // None for a widget for signed-in people only: a signed-out visitor's question stops at the sign-in message.
+  const a = cfg.assistant && !paused && cfg.access != "signed-in" ? localized(cfg, lang).assistant : null;
   const questions = (a?.suggestions || [])
     .map((q, i) => (cfg.answerMode != "quotes" || a!.suggestionsQuotesReady?.[i] === true ? q.trim() : ""))
     .filter(Boolean)
     .slice(0, 6);
   const lines = [greeting, ...questions].filter(Boolean);
-  // Under reduced motion, the greeting only, still: the hint of `once`.
-  const rotate = t.teaserMode == "rotate" && !reduce && questions.length > 0;
+  // Lines change only when there are two or more, and never under reduced motion (the greeting only, still).
+  const rotate = t.teaserMode == "rotate" && !reduce && lines.length > 1;
+  /** The one line of a hint that does not rotate: the greeting, or in `rotate` a question alone (no greeting set). */
+  const single = rotate ? "" : t.teaserMode == "rotate" && !reduce ? (lines[0] ?? "") : greeting;
   const hover = t.teaserOnHover === true && !!greeting;
   const delay = Math.max(0, Math.min(120, options.teaserDelay ?? t.teaserDelay ?? 8)) * 1000;
 
@@ -177,23 +184,29 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   }
 
   // ------------------------------------------------------------ the hint
-  /** Its own hint: rotating, or with hover; else the loader's (once, exactly as without these styles). */
-  const own = rotate || hover;
+  /** Its own hint: rotating, with hover, or a question alone; else the loader's (the greeting once, as without these styles). */
+  const own = rotate || hover || single != greeting;
   let hint: HTMLDivElement | null = null;
   let body: HTMLButtonElement | null = null;
   let line = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let leave: ReturnType<typeof setTimeout> | undefined;
+  /** The pointer on the hint, the focus in it: its line stays (nobody presses a question they have not read). */
+  let onHint = false;
+  let focusIn = false;
+  /** A change of line waits for them to leave. */
+  let due = false;
 
   function hide() {
     clearTimeout(leave);
     hint?.remove();
     hint = body = null;
     shown = null;
+    onHint = focusIn = false;
     launcher.classList.remove("ga-hint-on");
     paint();
   }
-  /** Ends the hint for this tab: its close button, Esc in the widget, or the chat opened. */
+  /** Ends the hint for this tab: its close button, Esc in the widget, a press on it, or the chat opened. */
   function end() {
     clearTimeout(timer);
     still = true;
@@ -212,8 +225,14 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       body = document.createElement("button");
       body.type = "button";
       body.className = "ga-teaser-text";
-      // The greeting opens the chat; a question is asked, through the API a site's own button uses.
-      body.addEventListener("click", () => (line > 0 || !greeting ? api.ask(lines[line]!) : api.open()));
+      // The greeting opens the chat; a question is asked, through the API a site's own button uses. The hint goes at
+      // once (the chat's code may still be on its way) and, followed, does not come back in this tab.
+      body.addEventListener("click", () => {
+        const question = line > 0 || !greeting ? lines[line]! : "";
+        end();
+        if (question) api.ask(question);
+        else api.open();
+      });
       const close = document.createElement("button");
       close.type = "button";
       close.className = "ga-teaser-close";
@@ -221,9 +240,23 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       close.setAttribute("aria-label", LAUNCHER_TEXTS[(ships(lang) ? lang : "en") as Locale][1]);
       close.addEventListener("click", end);
       hint.append(body, close);
-      hint.addEventListener("pointerenter", () => clearTimeout(leave));
-      hint.addEventListener("pointerleave", away);
-      hint.addEventListener("focusout", blur);
+      hint.addEventListener("pointerenter", () => {
+        onHint = true;
+        clearTimeout(leave);
+      });
+      hint.addEventListener("pointerleave", () => {
+        onHint = false;
+        away();
+        resume();
+      });
+      hint.addEventListener("focusin", () => (focusIn = true));
+      hint.addEventListener("focusout", (e) => {
+        if (!hint?.contains(e.relatedTarget as Node | null)) {
+          focusIn = false;
+          resume();
+        }
+        blur(e);
+      });
       launcher.after(hint);
     }
     line = at;
@@ -251,6 +284,8 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   let next = 0;
   function step() {
     if (still || done() || !canShow()) return;
+    // Held: no new line, no end of the round, until the pointer and the focus have left the hint.
+    if (onHint || focusIn) return void (due = true);
     if (next < lines.length) {
       show(lines[next]!, next, "auto");
       next++;
@@ -261,12 +296,18 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       if (++round < ROUNDS) timer = setTimeout(step, PAUSE_MS);
     }
   }
+  /** Released: the line shown gets its full time again before the next one. */
+  function resume() {
+    if (!due || onHint || focusIn) return;
+    due = false;
+    timer = setTimeout(step, LINE_MS);
+  }
   if (!own) teaser();
   else if (!still)
     timer = setTimeout(() => {
       if (rotate) return step();
-      if (!greeting || done() || !canShow()) return;
-      show(greeting, 0, "auto", true);
+      if (!single || done() || !canShow()) return;
+      show(single, lines.indexOf(single), "auto", true);
       // Shown once per tab, as the loader's.
       remember();
     }, delay);
@@ -284,6 +325,13 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     launcher.addEventListener("pointerleave", (e) => e.pointerType != "touch" && away());
   }
   if (hover) {
+    // The chat closed from the keyboard gives the focus back to the button (app.ts close(), right after its event):
+    // the visitor is leaving the chat, not asking for the greeting.
+    let back = false;
+    api.on("close", () => {
+      back = true;
+      queueMicrotask(() => (back = false));
+    });
     launcher.addEventListener("focus", () => {
       let keyboard = true;
       try {
@@ -291,7 +339,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       } catch {
         /* a browser without :focus-visible */
       }
-      if (keyboard && !shown) show(greeting, 0, "hover");
+      if (keyboard && !back && !shown) show(greeting, 0, "hover");
     });
     launcher.addEventListener("blur", blur);
   }
