@@ -8,8 +8,8 @@ it("refuses a missing or non-postgres address instead of connecting to the local
   }
 });
 
-it("takes postgres:// and postgresql:// addresses (it connects only at the first query)", async () => {
-  for (const url of ["postgres://nobody@127.0.0.1:1/none", "POSTGRESQL://nobody@127.0.0.1:1/none"]) {
+it("takes postgres:// and postgresql:// addresses, with spaces around as the configuration does (it connects only at the first query)", async () => {
+  for (const url of ["postgres://nobody@127.0.0.1:1/none", "POSTGRESQL://nobody@127.0.0.1:1/none", " postgres://nobody@127.0.0.1:1/none\n"]) {
     const sql = createSql(url, 1);
     await sql.end();
   }
