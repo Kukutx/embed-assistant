@@ -33,8 +33,15 @@ export default {
     nextAvailable: "El equipo vuelve {when}.",
     availableUntil: "Hay alguien del equipo disponible hasta las {time}.",
     handoffRecorded: "He pasado tu solicitud al equipo. Ahora mismo no hay nadie disponible: te responderán aquí {when}.",
-    dayAtTime: "{day} a las {time}",
+    when: {
+      at: { today: "hoy a las {time}", tomorrow: "mañana a las {time}", weekday: "el {weekday} a las {time}", date: "el {weekday} {date} a las {time}" },
+      from: { today: "a partir de las {time} de hoy", tomorrow: "a partir de mañana a las {time}", weekday: "a partir del {weekday} a las {time}", date: "a partir del {weekday} {date} a las {time}" },
+      atOne: { today: "hoy a la {time}", tomorrow: "mañana a la {time}", weekday: "el {weekday} a la {time}", date: "el {weekday} {date} a la {time}" },
+      fromOne: { today: "a partir de la {time} de hoy", tomorrow: "a partir de mañana a la {time}", weekday: "a partir del {weekday} a la {time}", date: "a partir del {weekday} {date} a la {time}" },
+      untilOne: "Hay alguien del equipo disponible hasta la {time}.",
+    },
     answersOnlyIn: "Solo respondo en {languages}.",
+    languageInList: "{language}",
     officialIn: "Texto oficial en {language}: {refs}",
   },
   newAssistant: {

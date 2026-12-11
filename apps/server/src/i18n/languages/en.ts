@@ -33,8 +33,12 @@ export default {
     nextAvailable: "The team is back {when}.",
     availableUntil: "Someone from the team is available until {time}.",
     handoffRecorded: "I've passed your request to the team. Nobody is available right now: someone will reply here {when}.",
-    dayAtTime: "{day} at {time}",
+    when: {
+      at: { today: "today at {time}", tomorrow: "tomorrow at {time}", weekday: "on {weekday} at {time}", date: "on {weekday} {date} at {time}" },
+      from: { today: "from {time} today", tomorrow: "from tomorrow at {time}", weekday: "from {weekday} at {time}", date: "from {weekday} {date} at {time}" },
+    },
     answersOnlyIn: "I answer only in {languages}.",
+    languageInList: "{language}",
     officialIn: "Official text in {language}: {refs}",
   },
   newAssistant: {

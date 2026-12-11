@@ -30,10 +30,14 @@ export default {
     handoffUnavailable: "目前没有工作人员在线。",
     nextAvailable: "工作人员将于{when}回来。",
     availableUntil: "工作人员在线至{time}。",
-    handoffRecorded: "已将你的请求转给工作人员。目前没有人在线：工作人员会在{when}后在这里回复你。",
-    dayAtTime: "{day} {time}",
+    handoffRecorded: "已将你的请求转给工作人员。目前没有人在线，工作人员将于{when}在这里回复你。",
+    when: {
+      at: { today: "今天{time}", tomorrow: "明天{time}", weekday: "{weekday}{time}", date: "{date}（{weekday}）{time}" },
+      from: { today: "今天{time}起", tomorrow: "明天{time}起", weekday: "{weekday}{time}起", date: "{date}（{weekday}）{time}起" },
+    },
     answersOnlyIn: "我只用{languages}回答。",
-    officialIn: "{language}正式文本：{refs}",
+    languageInList: "{language}",
+    officialIn: "{refs}的官方原文为{language}。",
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",

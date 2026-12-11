@@ -140,7 +140,7 @@ function refusePublicSuffix(origins: string[] | undefined): void {
   );
 }
 
-/** Refuses answer languages without the widget's main language (`languages_default`), on the values it will have once saved. */
+/** Refuses answer languages that do not start with the widget's main language (`languages_default`), on the values it will have once saved. */
 function refuseAnswerLanguages(widget: Parameters<typeof answerLanguagesProblem>[0]): void {
   const problem = answerLanguagesProblem(widget, defaultLanguage());
   if (problem) throw badRequest("invalid body", [problem]);

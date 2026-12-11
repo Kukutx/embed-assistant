@@ -701,6 +701,12 @@ export function textLanguage(text: string, ...locales: (string | null | undefine
   return guess(text, locales).language;
 }
 
+/** When textLanguage is unsure: the languages the text could be in (none for a text without such words). */
+export function possibleLanguages(text: string, ...locales: (string | null | undefined)[]): string[] {
+  const g = guess(text, locales);
+  return g.language ? [] : g.possible;
+}
+
 /** The text's language when the server has texts for it (see textLanguage), or null. */
 export function detectLanguage(text: string, ...locales: (string | null | undefined)[]): Language | null {
   const language = textLanguage(text, ...locales);

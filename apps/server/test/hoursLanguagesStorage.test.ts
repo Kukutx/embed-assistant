@@ -104,7 +104,7 @@ describe("server texts and forms of address", () => {
 
   it("has the new texts in every language, with the placeholders of the English ones", () => {
     const placeholders = (t: string) => [...t.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    const keys = ["handoffUnavailable", "nextAvailable", "availableUntil", "handoffRecorded", "dayAtTime", "answersOnlyIn", "officialIn"] as const;
+    const keys = ["handoffUnavailable", "nextAvailable", "availableUntil", "handoffRecorded", "answersOnlyIn", "officialIn"] as const;
     for (const key of keys) {
       const en = LANGUAGE_FILES.en.messages[key];
       for (const l of LANGUAGES) {
@@ -114,7 +114,12 @@ describe("server texts and forms of address", () => {
         if (l !== "en") expect(text, `${l} ${key}`).not.toBe(en);
       }
     }
-    expect(LANGUAGE_FILES.it.messages.dayAtTime).toBe("{day} alle {time}");
+    // The phrases of a day and a time: each kind with the placeholders of the English one.
+    for (const l of LANGUAGES)
+      for (const form of ["at", "from"] as const)
+        for (const kind of ["today", "tomorrow", "weekday", "date"] as const)
+          expect(placeholders(LANGUAGE_FILES[l].messages.when[form][kind]), `${l} ${form} ${kind}`).toEqual(placeholders(LANGUAGE_FILES.en.messages.when[form][kind]));
+    expect(LANGUAGES.map((l) => LANGUAGE_FILES[l].messages.languageInList)).toEqual(LANGUAGES.map((l) => (l === "fr" ? "en {language}" : "{language}")));
   });
 });
 
@@ -260,7 +265,9 @@ describe.skipIf(!DB)("storage and the admin API (postgres)", () => {
   it("saves answer languages with the widget; the list must hold the widget's language", async () => {
     const a = await admin("POST", "/assistants", { name: "Lingue" }, 201);
     const refused = await widget(a.id, { defaultLocale: "it", answerLanguages: { mode: "list", list: ["de", "en"] } }, 400);
-    expect(refused.error.details).toEqual([{ path: "answerLanguages.list", message: "list the widget's main language (it), or change it", code: "custom", reason: "languages_default" }]);
+    expect(refused.error.details).toEqual([{ path: "answerLanguages.list", message: "start the list with the widget's main language (it), or change it", code: "custom", reason: "languages_default" }]);
+    // The main language must come first.
+    expect((await widget(a.id, { defaultLocale: "it", answerLanguages: { mode: "list", list: ["en", "it"] } }, 400)).error.details[0].reason).toBe("languages_default");
     // An automatic language is the installation's (en here).
     expect((await widget(a.id, { answerLanguages: { mode: "list", list: ["it"] } }, 400)).error.details[0].reason).toBe("languages_default");
 
@@ -282,7 +289,9 @@ describe.skipIf(!DB)("storage and the admin API (postgres)", () => {
     const moved = await admin("PATCH", `/widgets/${w.id}`, { defaultLocale: "de", name: "Moved" }, 400);
     expect(moved.error.details[0]).toMatchObject({ path: "answerLanguages.list", reason: "languages_default" });
     expect(await admin("GET", `/widgets/${w.id}`)).toMatchObject({ name: "Renamed", defaultLocale: "it" });
-    expect((await admin("PATCH", `/widgets/${w.id}`, { defaultLocale: "en" })).defaultLocale).toBe("en");
+    // A listed language that is not first is refused too; with the list in the same patch it is saved.
+    expect((await admin("PATCH", `/widgets/${w.id}`, { defaultLocale: "en" }, 400)).error.details[0].reason).toBe("languages_default");
+    expect(await admin("PATCH", `/widgets/${w.id}`, { defaultLocale: "en", answerLanguages: { mode: "list", list: ["en", "it"], sourceNote: true } })).toMatchObject({ defaultLocale: "en", answerLanguages: { list: ["en", "it"] } });
     // And a list alone against the saved language.
     expect((await admin("PATCH", `/widgets/${w.id}`, { answerLanguages: { mode: "list", list: ["it"] } }, 400)).error.details[0].reason).toBe("languages_default");
     expect((await admin("PATCH", `/widgets/${w.id}`, { answerLanguages: { mode: "list", list: ["en", "it", "sl"] } })).answerLanguages).toEqual({ mode: "list", list: ["en", "it", "sl"], sourceNote: false });
