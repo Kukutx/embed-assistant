@@ -622,6 +622,59 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
         expect(found.map((p) => p.documentId)).toEqual(["doc_news_1", "doc_news_3", "doc_news_5", "doc_news_7", "doc_news_0", "doc_news_2"]);
       }
     });
+
+    it("goes by the page's key in its source, not by its address", async () => {
+      // Pushed documents whose keys go in the other order than their addresses, and their ids in neither.
+      const docs = [
+        { doc: "doc_key_b", key: "pratica-1", url: "https://comune.example/zz-pratica", chunk: "chk_key_2" },
+        { doc: "doc_key_a", key: "pratica-2", url: "https://comune.example/aa-pratica", chunk: "chk_key_1" },
+      ];
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash, published_at)
+        SELECT d, ${tenantId}, ${source}, k, 'Pratica', u, d, '2026-02-01'
+        FROM unnest(${docs.map((x) => x.doc)}::text[], ${docs.map((x) => x.key)}::text[], ${docs.map((x) => x.url)}::text[]) AS x(d, k, u)`;
+      const texts = docs.map((_, i) => `Ufficio ${own(i + 50)}.`);
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access)
+        SELECT c, ${tenantId}, ${source}, d, 0, NULL, x, s, ${["public"]}
+        FROM unnest(${docs.map((x) => x.chunk)}::text[], ${docs.map((x) => x.doc)}::text[], ${texts}::text[], ${texts.map((t) => toSearchText(t))}::text[]) AS u(c, d, x, s)`;
+      for (const db of [sql, indexed]) {
+        expect(await ask(db, { embeddings: null }, "ufficio")).toEqual(["chk_key_2", "chk_key_1"]);
+        // The newest documents of one day, as a question about the latest adds them.
+        const found = await retrieve(db, { embeddings: null }, log, { tenantId, sourceIds: [source], access: ["public"], query: "Quali sono le ultime notizie?" });
+        expect(found.slice(0, 2).map((p) => p.documentId)).toEqual(["doc_key_b", "doc_key_a"]);
+      }
+    });
+
+    it("keeps one order between copies of a page in two sources, whose passages get new ids at every sync", async () => {
+      const [first, second] = [
+        (await createSource(sql, tenantId, { name: "Sito", type: "manual", url: null, access: ["public"], maxPages: 100 })).id,
+        (await createSource(sql, tenantId, { name: "Sito (copia)", type: "manual", url: null, access: ["public"], maxPages: 100 })).id,
+      ].sort((a, b) => (a < b ? -1 : 1));
+      const text = "Lo sportello unico per le attività produttive riceve il lunedì e il giovedì dalle nove alle dodici.";
+      const url = "https://comune.example/sportello-attivita";
+      // The copy in the first source by source id has the later document and chunk ids.
+      const copies = [
+        { source: first!, doc: "doc_copy_2", chunk: "chk_copy_2" },
+        { source: second!, doc: "doc_copy_1", chunk: "chk_copy_1" },
+      ];
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash, published_at)
+        SELECT d, ${tenantId}, s, ${url}, 'Sportello', ${url}, d, '2026-03-01' FROM unnest(${copies.map((x) => x.doc)}::text[], ${copies.map((x) => x.source)}::text[]) AS x(d, s)`;
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access, embedding, embedding_model, embedding_dim)
+        SELECT c, ${tenantId}, s, d, 0, NULL, ${text}, ${toSearchText(text)}, ${["public"]}, ${`[${query.join(",")}]`}::vector, 'fake-16', ${DIM}
+        FROM unnest(${copies.map((x) => x.chunk)}::text[], ${copies.map((x) => x.doc)}::text[], ${copies.map((x) => x.source)}::text[]) AS u(c, d, s)`;
+      const both = async (db: Sql, models: SearchModels, q: string) =>
+        (await retrieve(db, models, log, { tenantId, sourceIds: [first!, second!], access: ["public"], query: q })).flatMap((p) => [p.chunkId!, ...(p.copies ?? []).map((c) => c.chunkId!)]);
+      for (const db of [sql, indexed]) {
+        expect(await both(db, { embeddings: null }, "sportello")).toEqual(["chk_copy_2", "chk_copy_1"]);
+        expect(await both(db, { embeddings }, "zzqxv")).toEqual(["chk_copy_2", "chk_copy_1"]);
+        expect(await both(db, { embeddings }, "sportello")).toEqual(["chk_copy_2", "chk_copy_1"]);
+        // As the newest documents a question about the latest adds.
+        expect(await both(db, { embeddings: null }, "Quali sono le ultime notizie?")).toEqual(["chk_copy_2", "chk_copy_1"]);
+      }
+    });
   });
 
   describe("a follow-up search in the same answer", () => {

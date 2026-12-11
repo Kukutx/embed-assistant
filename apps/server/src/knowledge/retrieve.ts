@@ -197,7 +197,7 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
       WHERE c.document_id = d.id AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[]) ORDER BY c.ord LIMIT 1) c
     WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
       AND d.published_at IS NOT NULL AND d.published_at < ${before}
-    ORDER BY d.published_at DESC, d.external_id COLLATE "C", d.id
+    ORDER BY d.published_at DESC, d.external_id COLLATE "C", d.source_id COLLATE "C", d.id
     LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
     log.warn({ err: (err as Error).message }, "recent documents search failed");
     return [] as Candidate[];
@@ -320,8 +320,9 @@ export async function retrieve(
   const tokens = queryTokens(p.query);
   // Passages that rank the same go in the order of their document (its address or key in its source, the same however
   // often and in whatever order the pages are read; in byte order, whatever the database's collation), then of their
-  // place in it; by id only between copies of one document in two sources. Random ids alone made the same pages read
-  // twice rank differently, and let another passage in at the cut. The vector search breaks its ties the same way.
+  // place in it, then of their source (copies of one page in two sources: chunk ids change at every sync, source ids
+  // do not); by id only as a last resort. Random ids alone made the same pages read twice rank differently, and let
+  // another passage in at the cut. The vector search breaks its ties the same way.
   const keywordSearch = (tsq: string | null): Promise<Candidate[]> =>
     tsq
       ? sql<Candidate[]>`
@@ -329,7 +330,7 @@ export async function retrieve(
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
-        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, d.external_id COLLATE "C", c.ord, c.id
+        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, d.external_id COLLATE "C", c.ord, c.source_id COLLATE "C", c.id
         LIMIT ${PER_SOURCE_LIMIT}`
       : Promise.resolve([]);
   const keywordP = keywordSearch(toTsQuery(tokens));
@@ -384,7 +385,7 @@ export async function retrieve(
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
           SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest
-          ORDER BY distance, external_id COLLATE "C", ord, id`;
+          ORDER BY distance, external_id COLLATE "C", ord, source_id COLLATE "C", id`;
         // Asked only when the threshold left nothing and the question has word forms: whether any passage was compared.
         const offTopic =
           !hits.length &&
