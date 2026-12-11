@@ -412,7 +412,7 @@ describe("prompt", () => {
   it("reads numbers written loosely as markers", () => {
     const two = [1, 2].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
     const r = citedAnswer("Valori [1.2] e [1,2] e [1, 2] e [ 1 ] e [2、1] e [1, 7] e [2024].", two);
-    expect(r.text).toBe("Valori [1.2] e [1][2] e [1][2] e [1] e [2][1] e [1] e [2024].");
+    expect(r.text).toBe("Valori [1.2] e [1][2] e [1][2] e [1] e [2][1] e [1, 7] e [2024].");
     expect(r.citations.map((c) => c.index)).toEqual([1, 2]);
     // A range of sources the answer has; one that goes past them, backwards or too far may name something else.
     expect(normalizeCitationMarks("A [1-2] B [1–2] C [1-3] D [2-1] E [1-30]", new Set([1, 2]))).toBe("A [1][2] B [1][2] C [1-3] D [2-1] E [1-30]");
@@ -422,9 +422,54 @@ describe("prompt", () => {
     // Brackets that may hold other numbers stay as written: none of them a source (years of age), a decimal, a leading zero.
     const other = "Età [18, 65] anni; aliquota [0,76] per mille; codice [01, 2]; tra [01-02].";
     expect(citedAnswer(other, two)).toEqual({ text: other, citations: [] });
-    expect(citedAnswer(`${other} Online [1, 7].`, two).text).toBe(`${other} Online [1].`);
+    expect(citedAnswer(`${other} Online [1, 7].`, two)).toEqual({ text: `${other} Online [1, 7].`, citations: [] });
     // An answer that cites nothing keeps no marker, loose ones included, and keeps the other brackets.
     expect(citedAnswer("Sì [1, 2], vedi [ 2 ], età [18, 65].", two, false)).toEqual({ text: "Sì, vedi, età [18, 65].", citations: [] });
+  });
+  it("never drops a number of brackets that are not all sources", () => {
+    const of = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sources[0]!, index: i + 1, documentId: `d${i + 1}` }));
+    // An amount, years of age, a source next to a number no source has: as written, and none of them a citation.
+    for (const [text, n] of [
+      ["Il bollo costa [1,50] euro.", 3],
+      ["Il bollo costa [1, 50] euro.", 3],
+      ["Per l'età [18, 65] anni.", 20],
+      ["Aperto [1, 7].", 6],
+      ["Tra [2; 30] giorni.", 6],
+    ] as const) {
+      expect(citedAnswer(text, of(n)), text).toEqual({ text, citations: [] });
+      expect(citedAnswer(text, of(n), false), text).toEqual({ text, citations: [] });
+    }
+    // Next to real markers: those stay, and so does every number of the brackets.
+    const r = citedAnswer("Il bollo costa [1,50] euro [1]; età [18, 65] [2], [3].", of(20));
+    expect(r.text).toBe("Il bollo costa [1,50] euro [1]; età [18, 65] [2], [3].");
+    expect(r.citations.map((c) => c.index)).toEqual([1, 2, 3]);
+    // All of them sources: markers, as before.
+    expect(citedAnswer("Online [1, 2], [ 3 ] e [1-3].", of(3)).text).toBe("Online [1][2], [3] e [1][2][3].");
+  });
+  it("keeps the numbers of loose brackets, and the markers it keeps are the answer's citations", () => {
+    // Brackets of one to three numbers written loosely, with up to 20 sources: the numbers stay in the text, in order,
+    // either in the brackets as written or as markers that each name a citation, as the widget reads them.
+    let seed = 7;
+    const next = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const numbers = (text: string) => [...text.matchAll(/\d+/gu)].map((m) => Number(m[0]));
+    const seps = [",", ", ", " , ", ";", "、", " ; "];
+    for (let i = 0; i < 4000; i++) {
+      const count = next(21);
+      const all = Array.from({ length: count }, (_, k) => ({ ...sources[0]!, index: k + 1, documentId: `d${k + 1}` }));
+      const list = Array.from({ length: 1 + next(3) }, () => String(next(3) ? 1 + next(count + 3) : next(100)));
+      const inner = list.map((x, k) => (k ? seps[next(seps.length)] : "") + x).join("");
+      // One number without spaces is a marker already, not written loosely.
+      const left = next(2) || list.length === 1 ? " " : "";
+      const text = `Testo [${left}${inner}${next(2) ? " " : ""}] fine.`;
+      const r = citedAnswer(text, all);
+      expect(numbers(r.text), text).toEqual(numbers(text));
+      const shown = [...r.text.matchAll(/\[(\d{1,2})\](?!\()/gu)].map((m) => Number(m[1]));
+      expect(new Set(shown), text).toEqual(new Set(r.citations.map((c) => c.index)));
+      expect(extractCitations(r.text, all), text).toEqual(r.citations);
+    }
   });
   it("reads and removes source numbers in linear time, whatever the model writes", () => {
     const N = 32_000;
