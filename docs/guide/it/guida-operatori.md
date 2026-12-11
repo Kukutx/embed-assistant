@@ -7,7 +7,7 @@ Indice: [Come funziona](#come-funziona-in-un-minuto) · [Prima di cominciare](#p
 ## Come funziona, in un minuto
 
 1. Nella chat il visitatore preme **Parla con un operatore** o lo chiede con parole sue («Vorrei parlare con un operatore»), oppure è l'assistente a proporlo perché non riesce ad aiutarlo. Se l'amministratore non l'ha disattivata, la chat chiede prima «Vuoi parlare con un operatore?» con **Sì** e **No**: prima del Sì non ti arriva nulla, e nella conversazione il turno dell'assistente riporta «Ha chiesto al visitatore se vuole parlare con un operatore.» Con la domanda disattivata, un messaggio che chiede soltanto un operatore viene inoltrato subito e il turno dell'assistente riporta «Passata a un operatore».
-2. Il visitatore legge il messaggio impostato dall'amministratore (ad esempio «Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.») e la scritta «In attesa di un operatore» (dopo un minuto con i minuti: «In attesa di un operatore da 2 min»), con **Annulla la richiesta**.
+2. Il visitatore legge il messaggio impostato dall'amministratore (ad esempio «Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.») e, sopra il campo di scrittura, la scritta «In attesa di un operatore» (dopo un minuto con i minuti: «In attesa di un operatore da 2 min») con sotto «Intanto puoi scrivere all'assistente: la risposta dell'operatore comparirà qui.», e **Annulla la richiesta**.
 3. La richiesta compare nella console, in **Richieste all'operatore**, scheda **In attesa**. Finché nessuno la prende in carico, l'assistente continua a rispondere ai nuovi messaggi del visitatore. Se nessuno la prende in carico entro l'**Attesa massima** dell'assistente (3 minuti, se l'amministratore non l'ha cambiata), la richiesta si chiude: il visitatore legge che gli operatori sono tutti occupati e riceve i contatti dell'ufficio.
 4. Tu **prendi in carico** la conversazione e scrivi. Il visitatore vede subito le tue risposte, con il tuo nome.
 5. Quando hai finito, **segni la richiesta come risolta** e l'assistente torna a rispondere.
@@ -52,14 +52,14 @@ Se l'etichetta verde riporta già il nome di un collega, lascia la conversazione
 
 ### 4. Rispondi
 
-Scrivi nel campo di risposta oppure premi **Bozza con l'IA** (vedi [più avanti](#la-bozza-con-lia)). Invia con **Invia** o con **Ctrl+Invio**. Il visitatore vede subito la tua risposta; le sue repliche compaiono nella conversazione entro pochi secondi. Se apri un'altra richiesta mentre il campo contiene ancora del testo (scritto da te o dalla bozza), la console ti chiede conferma prima di perderlo.
+Scrivi nel campo di risposta oppure premi **Bozza con l'IA** (vedi [più avanti](#la-bozza-con-lia)). Invia con **Invia** o con **Ctrl+Invio**. Il visitatore vede subito la tua risposta (per una richiesta conclusa senza un operatore, solo se ha ancora la chat aperta: il campo lo ricorda); le sue repliche compaiono nella conversazione entro pochi secondi. Se apri un'altra richiesta mentre il campo contiene ancora del testo (scritto da te o dalla bozza), la console ti chiede conferma prima di perderlo.
 
 ### 5. Concludi
 
 1. Scrivi un messaggio di chiusura: che cosa hai fatto, che cosa succede adesso, a chi rivolgersi se serve altro.
 2. Premi **Segna come risolta**. La richiesta esce dall'elenco (la ritrovi in **Risolte**), l'assistente torna a rispondere al visitatore e il visitatore legge «La tua richiesta è stata chiusa. Puoi continuare a fare domande all'assistente virtuale.»
 
-Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il visitatore legge «Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.»), ma la richiesta torna in **In attesa**, perché un collega possa riprenderla più tardi. Usalo solo quando qualcun altro deve proseguire. Sotto i pulsanti, la pagina ricorda la differenza.
+Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il visitatore legge «Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.»), ma la richiesta torna in **In attesa**, perché un collega possa riprenderla più tardi; il visitatore non aspetta più e può chiedere di nuovo un operatore. Usalo solo quando qualcun altro deve proseguire. Sotto i pulsanti, la pagina ricorda la differenza.
 
 ## La bozza con l'IA
 
@@ -78,14 +78,13 @@ Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il vi
 
 | Quando | Nella chat |
 | --- | --- |
-| Preme **Parla con un operatore**, o lo chiede | «Vuoi parlare con un operatore?» con **Sì, parla con un operatore** e **No, continua con l'assistente** (se l'amministratore non ha disattivato la domanda). Dopo il Sì: il messaggio impostato dall'amministratore, con l'eventuale link di contatto. Il pulsante diventa «Richiesta inviata» e sopra il campo di scrittura compare «In attesa di un operatore», con i minuti di attesa e **Annulla la richiesta**. Se scrive, l'assistente continua a rispondergli. |
-| Nessuno prende in carico la richiesta per circa 2 minuti (solo con un'**Attesa massima** di 4 minuti o più) | «Nell'attesa puoi continuare a fare domande all'assistente virtuale. La risposta dell'operatore comparirà qui.» |
-| Nessuno prende in carico la richiesta entro l'**Attesa massima** | «In questo momento gli operatori sono tutti occupati. Puoi continuare a scrivere qui all'assistente.», poi i pulsanti per la pagina dei contatti, il telefono e l'e-mail dell'ufficio (quelli impostati dall'amministratore). La richiesta passa in **Risolte**, con «Nessuno ha risposto in tempo»; se la prendi in carico o rispondi mentre ha la chat aperta, lo vede come sempre. |
-| Preme **Annulla la richiesta** | «Hai annullato la richiesta. Ora ti risponde di nuovo l'assistente virtuale.» La richiesta passa in **Risolte**, con «Annullata dal visitatore». |
+| Preme **Parla con un operatore**, o lo chiede | «Vuoi parlare con un operatore?» con **Sì, parla con un operatore** e **No, continua con l'assistente** (se l'amministratore non ha disattivato la domanda); dopo la risposta, al posto della domanda resta «Hai chiesto di parlare con un operatore.» o «Hai scelto di continuare con l'assistente.». Dopo il Sì: il messaggio impostato dall'amministratore, con l'eventuale link di contatto. Il pulsante diventa «Richiesta inviata» e sopra il campo di scrittura compare «In attesa di un operatore», con i minuti di attesa, «Intanto puoi scrivere all'assistente: la risposta dell'operatore comparirà qui.» e **Annulla la richiesta**. Se scrive, l'assistente continua a rispondergli. |
+| Nessuno prende in carico la richiesta entro l'**Attesa massima** | «In questo momento gli operatori sono tutti occupati. Puoi continuare a scrivere qui all'assistente.», poi i pulsanti per la pagina dei contatti, il telefono e l'e-mail dell'ufficio (quelli impostati dall'amministratore); se ha la chat chiusa, sul pulsante della chat compare un pallino rosso. La richiesta passa in **Risolte**, con «Nessuno ha risposto in tempo»; se la prendi in carico o rispondi mentre ha la chat aperta, lo vede come sempre. |
+| Preme **Annulla la richiesta** | «Hai annullato la richiesta.» La richiesta passa in **Risolte**, con «Annullata dal visitatore». |
 | Prendi in carico | «Ti risponde [nome]». Il campo di scrittura diventa «Scrivi a [nome]…» (con un nome lungo: «Scrivi all'operatore…»). |
 | Invii una risposta | Il tuo messaggio, subito, con il tuo nome. Se ha la chat chiusa, o è passato a un'altra pagina del sito, sul pulsante della chat compare un pallino rosso con il numero dei nuovi messaggi. |
 | Segni come risolta | «La tua richiesta è stata chiusa. Puoi continuare a fare domande all'assistente virtuale.» L'assistente risponde al suo messaggio successivo. |
-| Restituisci all'assistente | «Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.» L'assistente risponde al suo messaggio successivo; la richiesta resta in **In attesa** e il visitatore continua a vedere «In attesa di un operatore». |
+| Restituisci all'assistente | «Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.» L'assistente risponde al suo messaggio successivo; la richiesta resta in **In attesa**, dove tu o un collega potete ancora prenderla in carico, ma il visitatore non vede più l'attesa e può chiedere di nuovo un operatore. |
 | Segni come risolta **senza aver scritto nulla** | Lo stesso messaggio: smette di aspettare, ma non riceve risposta da una persona. Quando puoi, scrivi prima di chiudere. |
 
 Se il visitatore ha chiuso la pagina, potrebbe vedere la tua risposta la volta successiva che apre la chat con lo stesso browser, ma solo se la conversazione era stata conservata lì. Non contarci: per le cose importanti, indica nella risposta dove può proseguire.

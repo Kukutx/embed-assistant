@@ -88,7 +88,7 @@ export class Human {
     private readonly d: ChatDeps,
   ) {}
 
-  /** A person was asked for and nobody has joined yet (also after a hand back: the request stays in the queue). */
+  /** A person was asked for and nobody has joined yet (servers before 1.0.47: also after a hand back). */
   get pending(): boolean {
     return this.waiting;
   }
@@ -236,7 +236,7 @@ export class Human {
     else if (ended) this.lastEnded = ended;
     // A person joined: no offer of one stays open.
     if (mode === "human") this.closeOffers();
-    // Handed back ("released"): the request stays in the queue, a person can still reply. Else no longer waiting.
+    // Handed back ("released"): servers before 1.0.47 keep the request waiting (track() follows newer ones). Else no longer waiting.
     if (mode === "human" || back) this.waiting = back && ended === "released";
     this.mode = mode;
     this.agentName = agentName;

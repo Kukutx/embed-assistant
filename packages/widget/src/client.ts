@@ -116,7 +116,7 @@ function randomId(): string {
 }
 
 /** Kept for one identity (the one `who` names): dropped when another one uses this browser. "lang": the language chosen in the menu. */
-const OWN = ["conversation", "handoff", "notices", "privacyAck", "lang"];
+const OWN = ["conversation", "handoff", "notices", "offers", "privacyAck", "lang"];
 
 /** A short, stable tag for an id (the id itself is not kept). */
 const hash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7).toString(36);

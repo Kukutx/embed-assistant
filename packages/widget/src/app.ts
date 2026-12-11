@@ -1267,8 +1267,8 @@ class App {
   }
 
   /**
-   * The paused text in the input's place: while a request for a person waits (also once handed back), that it stays in
-   * the queue and a person can still reply here (the usual text says to try again later).
+   * The paused text in the input's place: while a request for a person waits, that it stays in the queue and a person
+   * can still reply here (the usual text says to try again later).
    */
   private pausedText(): string {
     const { t } = this.env;

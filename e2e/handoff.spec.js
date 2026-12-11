@@ -8,6 +8,8 @@ const CARD = "Vuoi parlare con un operatore?";
 const YES = "Sì, parla con un operatore";
 const NO = "No, continua con l'assistente";
 const BUSY = "In questo momento gli operatori sono tutti occupati. Puoi continuare a scrivere qui all'assistente.";
+const SAID_YES = "Hai chiesto di parlare con un operatore.";
+const SAID_NO = "Hai scelto di continuare con l'assistente.";
 
 /** The requests for a person this page sends (POST …/handoff), from now on. */
 function requests(page) {
@@ -29,14 +31,16 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
     await expect(card).toBeFocused();
     await expect(card).toHaveAccessibleDescription("La richiesta arriva al personale dell'ufficio.");
     await expectAccessible(page);
-    // Escape is No: the card goes, the chat stays open, the focus goes back to the input.
+    // Escape is No: the card gives way to a line saying so, the chat stays open, the focus goes back to the input.
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
+    await expect(panel.locator(".ga-system", { hasText: SAID_NO })).toHaveCount(1);
     await expect(panel).toHaveClass(/ga-open/);
     await expect(panel.getByRole("textbox")).toBeFocused();
     await person.click();
     await panel.getByRole("button", { name: NO }).click();
     await expect(card).toHaveCount(0);
+    await expect(panel.locator(".ga-system", { hasText: SAID_NO })).toHaveCount(2);
     // Pressed again, the button shows the same card; Tab reaches both answers.
     await person.click();
     await expect(card).toBeFocused();
@@ -48,9 +52,13 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
 
     await panel.getByRole("button", { name: YES }).click();
     await expect(card).toHaveCount(0);
+    await expect(panel.locator(".ga-system", { hasText: SAID_YES })).toHaveCount(1);
     expect(sent).toEqual([{}]);
+    // The strip says it, with what the visitor can do meanwhile; the header does not repeat it.
     const strip = panel.locator(".ga-wait");
     await expect(strip).toContainText("In attesa di un operatore");
+    await expect(strip).toContainText("Intanto puoi scrivere all'assistente");
+    await expect(panel.locator(".ga-subtitle")).not.toContainText("In attesa");
     await expect(strip.getByRole("button", { name: "Annulla la richiesta" })).toBeVisible();
     await expect(person).toHaveAttribute("aria-disabled", "true");
     await expectAccessible(page);
@@ -59,13 +67,14 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
     const id = await w.conversation(page);
     await withTestDatabase(async (sql) => {
       await sql`UPDATE handoff_waits SET requested_at = requested_at - interval '5 minutes', expires_at = now() + interval '10 minutes' WHERE conversation_id = ${id}`;
-      await sql`UPDATE conversations SET handoff_at = handoff_at - interval '5 minutes' WHERE id = ${id}`;
+      await sql`UPDATE conversations SET handoff_at = handoff_at - interval '5 minutes', handoff_asked_at = handoff_asked_at - interval '5 minutes' WHERE id = ${id}`;
     });
     await page.reload();
     const again = await openChat(page, w.widget.id, { goto: false });
     await expect(again.panel.locator(".ga-wait")).toContainText("In attesa di un operatore da 5 min");
     await expect(again.person).toHaveAttribute("aria-disabled", "true");
     await expect(again.panel.locator(".ga-propose")).toHaveCount(0);
+    await expect(again.panel.locator(".ga-system", { hasText: SAID_YES })).toHaveCount(1);
 
     // Cancelled: the visitor is told once, the button is free, the team sees how it ended.
     await again.panel.getByRole("button", { name: "Annulla la richiesta" }).click();
@@ -75,6 +84,13 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
     await expect(again.panel.getByRole("textbox")).toBeFocused();
     const conv = await w.admin("GET", `/conversations/${id}`);
     expect([conv.handoffEnded, conv.waitingSince, conv.handoffWaitedSeconds >= 300]).toEqual(["cancelled", null, true]);
+    // In the Inbox a visitor's own cancel is no warning.
+    await signIn(page);
+    await openPage(page, "inbox");
+    await page.getByRole("button", { name: "Resolved" }).click();
+    const badge = page.locator(".inbox-item .badge", { hasText: "Cancelled by the visitor" }).first();
+    await expect(badge).toBeVisible();
+    await expect(badge).not.toHaveClass(/warn/);
   } finally {
     await w.remove();
   }
@@ -90,7 +106,8 @@ test("a typed request shows the card on the assistant's message; Yes asks with t
     await input.press("Enter");
     const card = panel.locator(".ga-msg-assistant").getByRole("group", { name: CARD });
     await expect(card).toBeVisible();
-    await expect(card).toBeFocused();
+    // The visitor may go on typing: the card does not take the focus.
+    await expect(input).toBeFocused();
     // Not an answer: nothing to rate or copy.
     await expect(panel.locator(".ga-msg-assistant .ga-actions")).toHaveCount(0);
     const id = await w.conversation(page);
@@ -99,8 +116,8 @@ test("a typed request shows the card on the assistant's message; Yes asks with t
     expect([offer.content, offer.handoffProposed]).toEqual(["", true]);
     await card.getByRole("button", { name: YES }).click();
     await expect(card).toHaveCount(0);
-    // The question stays as a line, then the request's message.
-    await expect(panel.locator(".ga-msg-assistant .ga-system")).toHaveText(CARD);
+    // The answer stays as a line, then the request's message.
+    await expect(panel.locator(".ga-msg-assistant .ga-system")).toHaveText(SAID_YES);
     await expect(panel.locator(".ga-handoff")).toContainText("Ho inoltrato la tua richiesta all'ufficio.");
     expect(sent).toEqual([{ proposalId: offer.id }]);
 
@@ -225,7 +242,8 @@ test("the console sets the confirmation, the limit and the office's contacts; th
     await expect(confirm).toHaveAccessibleDescription(/nothing reaches the team before Yes/);
     const minutes = dialog.getByLabel("Maximum wait (minutes)");
     await expect(minutes).toHaveValue("3");
-    await expect(dialog.getByLabel("After the wait")).toHaveValue("contacts");
+    // One choice after the wait for now: a line, not a list.
+    await expect(dialog.getByText("Show the office's contacts", { exact: true })).toBeVisible();
     await confirm.uncheck();
     await minutes.fill("5");
     await dialog.getByLabel("Office phone (optional)").fill("+39 06 9876 5432");
@@ -245,6 +263,9 @@ test("the console sets the confirmation, the limit and the office's contacts; th
     await expect(item).toContainText(/waited (\d+ min|less than a minute)/);
     await item.click();
     await expect(page.locator(".inbox-pane .top")).toContainText(/Nobody joined in time · waited/);
+    await expect(item.locator(".badge", { hasText: "Nobody joined in time" })).toHaveClass(/warn/);
+    // A reply now reaches the visitor only while their chat is open: the reply box says so.
+    await expect(page.locator(".inbox-pane")).toContainText("The visitor sees it only if they still have the chat open.");
 
     // A phone number the server refuses marks its field (the browser logs the refused request).
     allowConsoleError(page, /status of 400 .*\/v1\/admin\/assistants\//);
@@ -254,6 +275,84 @@ test("the console sets the confirmation, the limit and the office's contacts; th
     await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
     await expect(page.locator('dialog[open] [name="handoff.phone"]')).toHaveAttribute("aria-invalid", "true");
     expect((await w.admin("GET", `/assistants/${w.assistant.id}`)).handoff.phone).toBe("+39 06 9876 5432");
+  } finally {
+    await w.remove();
+  }
+});
+
+test("a person joins while the focus is on the assistant's offer: the focus stays in the chat", async ({ page, request }) => {
+  const w = await handoffWidget(request);
+  try {
+    const { panel } = await openChat(page, w.widget.id);
+    const input = panel.getByRole("textbox");
+    await input.fill("Vorrei parlare con un operatore");
+    await input.press("Enter");
+    const card = panel.locator(".ga-msg-assistant").getByRole("group", { name: CARD });
+    await card.getByRole("button", { name: YES }).focus();
+    const id = await w.conversation(page);
+    await w.admin("POST", `/conversations/${id}/assign`, { displayName: "Maria Rossi" });
+    await expect(panel.locator(".ga-system").last()).toHaveText("Ti risponde Maria Rossi");
+    await expect(card).toHaveCount(0);
+    await expect(input).toBeFocused();
+  } finally {
+    await w.remove();
+  }
+});
+
+for (const [clock, behind] of [["", 0], [" with the device's clock 3 minutes behind the server's", 3]])
+  test(`after a cancelled request a typed request shows its card with the answers${clock}`, async ({ page, request }) => {
+    const w = await handoffWidget(request);
+    try {
+      if (behind) await page.clock.install({ time: new Date(Date.now() - behind * 60_000) });
+      const { panel, person } = await openChat(page, w.widget.id);
+      await person.click();
+      await panel.getByRole("button", { name: YES }).click();
+      await expect(panel.locator(".ga-wait")).toBeVisible();
+      if (behind) await expect(panel.locator(".ga-wait")).not.toContainText(" min");
+      await panel.getByRole("button", { name: "Annulla la richiesta" }).click();
+      await expect(panel.locator(".ga-wait")).toBeHidden();
+      const input = panel.getByRole("textbox");
+      await input.fill("Vorrei parlare con un operatore");
+      await input.press("Enter");
+      await expect(panel.locator(".ga-msg-assistant").last().getByRole("button", { name: YES })).toBeVisible();
+    } finally {
+      await w.remove();
+    }
+  });
+
+test("asked again some minutes after a hand-back, the wait ends while no page is open: the next page shows the busy text and no card", async ({ page, request }) => {
+  const w = await handoffWidget(request);
+  try {
+    const { panel, person } = await openChat(page, w.widget.id);
+    await person.click();
+    await panel.getByRole("button", { name: YES }).click();
+    await expect(panel.locator(".ga-wait")).toBeVisible();
+    const id = await w.conversation(page);
+    // A person takes it and hands it back: the visitor no longer waits and may ask again.
+    await w.admin("POST", `/conversations/${id}/assign`, { displayName: "Maria Rossi" });
+    await expect(panel.locator(".ga-system").last()).toHaveText("Ti risponde Maria Rossi");
+    await w.admin("POST", `/conversations/${id}/release`, { resolve: false });
+    await expect(panel.locator(".ga-system").last()).toHaveText("Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.");
+    await expect(panel.locator(".ga-wait")).toBeHidden();
+    await expect(person).not.toHaveAttribute("aria-disabled", "true");
+    // The request 11 minutes and the hand-back 10 minutes before the visitor asks again (as time passing would).
+    await withTestDatabase((sql) => sql`UPDATE conversations SET handoff_at = handoff_at - interval '11 minutes', handoff_asked_at = handoff_asked_at - interval '11 minutes', handoff_released_at = handoff_released_at - interval '10 minutes' WHERE id = ${id}`);
+    const input = panel.getByRole("textbox");
+    await input.fill("Vorrei parlare con un operatore");
+    await input.press("Enter");
+    await panel.locator(".ga-msg-assistant").last().getByRole("group", { name: CARD }).getByRole("button", { name: YES }).click();
+    await expect(panel.locator(".ga-wait")).toBeVisible();
+    // The visitor closes the page; the wait reaches its limit.
+    const context = page.context();
+    await page.close();
+    await expireNow(id);
+    await expect.poll(async () => (await w.admin("GET", `/conversations/${id}`)).handoffEnded, { timeout: 15_000 }).toBe("expired");
+    // Later, another page of the site.
+    const next = await context.newPage();
+    const b = await openChat(next, w.widget.id);
+    await expect(b.panel.locator(".ga-busy")).toHaveCount(1);
+    await expect(b.panel.locator(".ga-propose")).toHaveCount(0);
+    await expect(b.panel.locator(".ga-system", { hasText: SAID_YES })).toHaveCount(2);
   } finally {
     await w.remove();
   }
