@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { asksFor, coversPassage, coversQuestion, keptApart, leadingSources, liftTopic, namesPage, nearDuplicate, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, citedAnswer, extractCitations, filesCharBudget, normalizeCitationMarks, toCitation, trimHistory, withAnswerLanguage, withKnownCitationMarks, withoutCitationMarks, withoutSourceList } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -452,6 +452,110 @@ describe("prompt", () => {
     expect(citedAnswer("Commi [2, 3] e [1, 2].", some([1, 3]))).toEqual({ text: "Commi [2, 3] e [1, 2].", citations: [] });
     expect(citedAnswer("Commi [1, 3] e [ 3 ].", some([1, 3])).text).toBe("Commi [1][3] e [3].");
   });
+  it("tells the model that the sources are shown under the answer", () => {
+    const system = buildSystemPrompt({ assistantName: "A", instructions: "", groundedOnly: true });
+    expect(system).toContain("right after the sentence they support");
+    expect(system).toContain("The sources you cite are shown under your answer automatically, so do not end it with a list of sources, a line of numbers or a sentence about them.");
+  });
+  /** Sources of an answer about the registry office: titles as a model copies them into a list. */
+  const office = [
+    { ...sources[0]!, index: 1, documentId: "d1", title: "Ufficio Anagrafe", heading: "Ufficio Anagrafe › Orari", content: "Lunedì 8:30-12:30." },
+    { ...sources[0]!, index: 2, documentId: "d2", title: "Eventi di dicembre", heading: null, content: "Lunedì concerto." },
+    { ...sources[0]!, index: 3, documentId: "d3", title: "SPID", heading: null, content: "Accesso con SPID." },
+  ];
+  it("removes a list of the answer's sources at its end, which the widget shows under it", () => {
+    const body = "L'anagrafe apre lunedì alle 8:30 [1], il concerto è alle 21 [2].";
+    for (const tail of [
+      "[1]",
+      "[1][2].",
+      "- [1]\n- [2]",
+      "([1], [2])",
+      "Fonti: [1] [2]",
+      "**Fonti:** [1], [2]",
+      "[1] Ufficio Anagrafe\n[2] Eventi di dicembre",
+      "Fonti:\n- [1] Ufficio Anagrafe\n- [2] «Eventi di dicembre»",
+      "---\n**Fonti**\n1. [1] *Ufficio Anagrafe*\n2. [2] Eventi di dicembre.",
+      "### Fonti consultate\n\n[1] Ufficio Anagrafe › Orari\n\n[2] - Eventi di dicembre",
+      "[1] Orari",
+    ]) {
+      const answer = `${body}\n\n${tail}\n`;
+      const r = citedAnswer(answer, office);
+      expect(r.text, tail).toBe(body);
+      // The same citations as before: every source the list names is cited above it.
+      expect(r.citations, tail).toEqual(extractCitations(answer, office));
+    }
+    // Line ends of any kind, other scripts, numbers that name no source.
+    expect(citedAnswer(`${body}\r\n\r\n[1]\r\n`, office).text).toBe(body);
+    expect(citedAnswer("开放时间是8:30[1]。\n\n参考来源：[1]", office).text).toBe("开放时间是8:30[1]。");
+    expect(citedAnswer(`${body}\n\n[1][7]`, office).text).toBe(body);
+  });
+  it("keeps every line that carries content, and a list it is in doubt about", () => {
+    for (const answer of [
+      // A sentence about the sources is left to the model (the prompt asks it not to write one).
+      "Apre alle 8:30 [1] [2].\n\n[1] [2] sono le fonti: vedi la numerazione sopra.",
+      // A source cited only there: the list is the answer's only citation of it.
+      "Apre alle 8:30 [1].\n\nFonti:\n[1] Ufficio Anagrafe\n[2] Eventi di dicembre",
+      "Non ho trovato gli orari del lunedì.\n\n[1]",
+      "L'anagrafe apre alle 8:30.\n\n[1]",
+      "[1]",
+      // Steps, options and facts that cite their sources, even named like one.
+      "Ecco i passi [1]:\n1. Prenota [1]\n2. Vai allo sportello [1]",
+      "Con SPID [3]. Puoi usare:\n- SPID [3]\n- CIE [3]",
+      "Apre alle 8:30 [1].\n\n[1] Serve la carta d'identità.",
+      "Apre alle 8:30 [1].\n\n[1] Ufficio Anagrafe, aperto il sabato",
+      "Il bollo costa [1,50] euro [1].\n\n[1,50]",
+      "Apre alle 8:30 [1].\n\n[1] 14:30-16:30",
+      // A sentence before markers, also in a script without spaces.
+      "开放时间是8:30[1]。\n\n请于周一上午前往户籍办公室办理：[1]",
+      "Apre alle 8:30 [1].\n\nInformazioni supplementari: [1]",
+      // Links, code, tables, quotes.
+      "Apre alle 8:30 [1].\n\n[1] [Ufficio Anagrafe](https://comune.example/anagrafe)",
+      "Apre alle 8:30 [1].\n\nPrenota qui:\n[Prenota](https://comune.example/prenota) [1]",
+      "Apre alle 8:30 [1].\n\n```\n[1]\n```",
+      "Apre alle 8:30 [1].\n\n~~~\n[1]",
+      "Apre alle 8:30 [1].\n\n| Giorno | Fonte |\n| --- | --- |\n| [1] | [1] |",
+      "Apre alle 8:30 [1].\n\n> [1]",
+      "Vedi il [modulo][1].\n\n[1]: https://comune.example/modulo",
+      // One or two words over the list: a heading or a closing.
+      "Apre alle 8:30 [1].\n\nCordiali saluti\n\n[1]",
+      "Apre alle 8:30 [1].\n\nOrari\n---\n[1]",
+    ]) {
+      const r = citedAnswer(answer, office);
+      expect(r.text, answer).toBe(withKnownCitationMarks(normalizeCitationMarks(answer, new Set([1, 2, 3])), r.citations));
+      expect(r.citations, answer).toEqual(extractCitations(normalizeCitationMarks(answer, new Set([1, 2, 3])), office));
+    }
+    // Only the end: the same lines in the middle stay.
+    const middle = "Apre alle 8:30 [1].\n\n[1]\n\nIl sabato su appuntamento [1].";
+    expect(withoutSourceList(middle, office)).toBe(middle);
+    // An answer that cites nothing keeps no marker, as before, and no line is taken for a list.
+    expect(citedAnswer("Non lo so.\n\nFonti:\n[1] Ufficio Anagrafe", office, false).text).toBe("Non lo so.\n\nFonti:\n Ufficio Anagrafe");
+  });
+  it("removes only list lines from the end, and leaves the answer's citations all shown", () => {
+    // 3,000 answers: a cited body, then lines drawn from list lines and content lines. What goes is a tail of the
+    // answer made of list lines only; every citation is still shown in the text; the citations never change.
+    let seed = 11;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const listLines = ["[1]", "[2]", "[1][2]", "- [3]", "Fonti:", "**Fonti**", "---", "[1] Ufficio Anagrafe", "2. [2] Eventi di dicembre", "Sources: [3]", "[1] Orari", ""];
+    const contentLines = ["Il sabato su appuntamento [1].", "Serve la carta d'identità.", "[1] Serve la carta d'identità.", "- SPID [3]", "Cordiali saluti", "[Prenota](https://comune.example/p) [2]", "`[1]`", "Costa [1,50] euro."];
+    const bodies = ["Apre alle 8:30 [1].", "Apre alle 8:30 [1], concerto alle 21 [2], accesso con SPID [3].", "Apre alle 8:30.", "Concerto [2]."];
+    for (let i = 0; i < 3000; i++) {
+      const pool = next(3) ? listLines : [...listLines, ...contentLines];
+      const lines = Array.from({ length: 1 + next(5) }, () => pool[next(pool.length)]!);
+      const answer = [bodies[next(bodies.length)]!, ...lines].join(next(2) ? "\n" : "\n\n");
+      const r = citedAnswer(answer, office);
+      const before = withKnownCitationMarks(answer, r.citations);
+      expect(r.citations, answer).toEqual(extractCitations(answer, office));
+      expect(before.startsWith(r.text), answer).toBe(true);
+      const removed = before.slice(r.text.length).split(/\r?\n/u).map((l) => l.trim());
+      for (const l of removed) expect(listLines, `${answer}\n-- removed: ${l}`).toContain(l);
+      if (r.text !== before) expect(r.text.trim().length, answer).toBeGreaterThan(0);
+      const shown = new Set([...r.text.replace(/`[^`]*`/gu, "").matchAll(/\[(\d{1,2})\](?![(:])/gu)].map((m) => Number(m[1])));
+      expect(shown, answer).toEqual(new Set(r.citations.map((c) => c.index)));
+    }
+  });
   it("keeps the numbers of loose brackets, and the markers it keeps are the answer's citations", () => {
     // 4,000 different brackets of one to three numbers written loosely (some with a leading zero), with up to 20
     // sources that can skip numbers: the numbers stay in the text, in order, either in the brackets as written or as
@@ -505,6 +609,9 @@ describe("prompt", () => {
       addresses: (n) => "https://a".repeat(n / 9),
       backticks: (n) => "`".repeat(n),
       "backticks and spaces": (n) => "` ".repeat(n / 2),
+      "lines of numbers": (n) => `x [1]${"\n[1]".repeat(n / 4)}`,
+      "lines of numbers and titles": (n) => `x [1]${"\n- [1] Pagina".repeat(n / 13)}`,
+      "lines of a label": (n) => `x [1]\n${"Fonti:\n".repeat(n / 7)}[1]`,
     };
     const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
     const time = (text: string) => {

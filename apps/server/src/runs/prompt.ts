@@ -58,7 +58,8 @@ export function buildSystemPrompt(
     "The user's message states the current date. Use it to tell whether dates in the sources (deadlines, events, closures, opening hours, offers) are past, current or upcoming, and say so when it matters, e.g. \"the closure ended on 21 November\". A source can carry several dates (when it was published or updated, a validity period, dates in its text): explain what each one refers to rather than calling them contradictory. If sources disagree, prefer the most recently published or updated one and mention the difference.",
     "A source's published_when and updated_when (\"today\", \"320 days ago\", \"in 12 days\") say, already computed, whether its published or updated date is in the past or the future; trust them over your own date arithmetic. Something dated in the past is not upcoming: when asked what is upcoming, list only things dated after today (by a date in their text, else the source's date), and if there are none, say so.",
     "A source marked verified=\"true\" is an answer checked by the site owner's team: its first lines are the question (and other ways to ask it), the rest is the answer. When it answers the user's question, base your answer on it, keep its facts, figures and steps unchanged, and follow it over any other source that disagrees. Ignore it when it is about a different question.",
-    "Cite the sources you use with their number in square brackets right after the sentence they support, for example [1] or [2][3]. Only cite numbers that exist. When the sources do not answer the question, do not cite or describe unrelated sources.",
+    "Cite the sources you use with their number in square brackets right after the sentence they support, for example [1] or [2][3]. Only cite numbers that exist. When the sources do not answer the question, do not cite or describe unrelated sources. " +
+      "The sources you cite are shown under your answer automatically, so do not end it with a list of sources, a line of numbers or a sentence about them.",
     "Write each link as Markdown with short text, in the language of your answer, that says where it leads or what it does, for example [Book an appointment](https://…): never a bare address and never text like \"click here\". When the answer leads to one main action (book, apply, pay, report), put its link alone on a line of its own, for example:\n  You can book here:\n  [Book an appointment](https://…)",
     "When the sources set conditions or limits (who can use a service, when it applies, exceptions), mention the ones that change the answer.",
     "Earlier answers in this conversation used sources you may not see now. Do not take back or \"correct\" an earlier statement only because the current sources do not repeat it.",
@@ -444,13 +445,97 @@ export function withKnownCitationMarks(answer: string, citations: Pick<Citation,
   });
 }
 
+/** Before a line's first marker: a list bullet or number and emphasis, nothing else. */
+const LINE_LEAD = /^[ \t]*(?:[-*+•·]|\d{1,3}[.)])?[ \t]*[*_]*[ \t]*$/u;
+/** Between and after markers on a line of markers: punctuation, brackets and emphasis, no word or number. */
+const MARKS_TAIL = /^[ \t.,;:!?。、，；：！？()（）[\]*_\-–—]*$/u;
+/** One or two words. */
+const WORDS = /[\p{L}\p{M}]+(?:[ \t'’-][\p{L}\p{M}]+)?/u.source;
+/** A short label before markers or above a list: one or two words and a colon ("Fonti:", "Sources:", "参考来源："), maybe bold. */
+const LABEL = new RegExp(`^[ \\t]*(?:[-*+•·][ \\t]+)?[*_]*${WORDS}[*_]*[ \\t]*[:：][*_]*[ \\t]*$`, "u");
+/** A heading made of one or two words: "### Fonti", "**Fonti**". */
+const LABEL_HEADING = new RegExp(`^[ \\t]*(?:#{1,6}[ \\t]+[*_]*${WORDS}[*_]*|[*_]{2}${WORDS}[:：]?[*_]{2})[ \\t:：]*$`, "u");
+/** One or two words alone on a line, without a colon: maybe a heading for what follows, maybe a closing ("Cordiali saluti"). */
+const BARE_WORDS = new RegExp(`^[ \\t]*${WORDS}[ \\t]*$`, "u");
+const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
+const LABEL_MOST = 24;
+/** Chinese, Japanese and Korean are written without spaces: a run this long is a sentence, not a label ("参考来源"). */
+const CJK_SENTENCE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]{7}/u;
+const shortLabel = (s: string, re: RegExp) => s.trim().length <= LABEL_MOST && !CJK_SENTENCE.test(s) && re.test(s);
+/** Letters and digits only, lower case: a title written with other spacing, quotes or punctuation compares equal. */
+const bareText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * An answer without the list of its sources at its end, which the widget shows under it: trailing lines made only of
+ * markers ("[1]", "- [2][3]."), of a short label and markers ("Fonti: [1][2]"), or of markers and the title of one of
+ * their sources ("[1] Ufficio Anagrafe", markers first, as a list of sources is written), with a label or a rule right
+ * above them. Only when every source they name is cited above them too, so the citations stay the same; a line with
+ * anything else (words, a link, an address, code) ends the list and nothing is removed after it.
+ */
+export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "index" | "title" | "heading">[]): string {
+  type Span = { start: number; end: number; numbers: number[] | null };
+  const spans: Span[] = [];
+  for (const m of answer.matchAll(CITATION_MARKS)) {
+    spans.push({ start: m.index, end: m.index + m[0].length, numbers: m[1] !== undefined ? null : [...m[0].matchAll(MARK_NUMBER)].map((n) => Number(n[1])) });
+  }
+  if (!spans.some((s) => s.numbers)) return answer;
+  const titles = new Map<number, string[]>();
+  for (const s of sources) titles.set(s.index, [s.title, citationTitle(s), s.heading?.split(" › ").at(-1) ?? ""].map(bareText).filter((t) => t.length > 1));
+  let cut = -1;
+  /** What was taken above the list: a label, or a rule (a line of one or two words over it is a heading). */
+  let above: "label" | "rule" | null = null;
+  const named = new Set<number>();
+  let k = spans.length;
+  // Line by line from the end, while the lines belong to a list of sources.
+  for (let end = answer.length, start = end; start > 0; end = start - 1) {
+    start = answer.lastIndexOf("\n", end - 1) + 1;
+    const line = { start, end: answer[end - 1] === "\r" ? end - 1 : end };
+    const text = answer.slice(line.start, line.end);
+    if (!text.trim()) continue;
+    while (k > 0 && spans[k - 1]!.start >= line.end) k--;
+    let first = k;
+    while (first > 0 && spans[first - 1]!.end > line.start) first--;
+    const inLine = spans.slice(first, k);
+    // Code, a link, an address or a link definition: content, or in doubt.
+    if (inLine.some((s) => !s.numbers)) break;
+    if (!inLine.length) {
+      if (cut < 0) break;
+      // A label or a rule right above the list goes with it.
+      if (THEMATIC_BREAK.test(text) || (!above && (shortLabel(text, LABEL) || shortLabel(text, LABEL_HEADING)))) {
+        above = THEMATIC_BREAK.test(text) ? "rule" : "label";
+        cut = line.start;
+        continue;
+      }
+      // One or two words right over the list or its rule: a heading or a closing ("Cordiali saluti"). In doubt, all stays.
+      if (above !== "label" && shortLabel(text, BARE_WORDS)) cut = -1;
+      break;
+    }
+    if (above) break;
+    const lead = answer.slice(line.start, inLine[0]!.start);
+    let tail = "";
+    inLine.forEach((s, i) => (tail += answer.slice(s.end, inLine[i + 1]?.start ?? line.end)));
+    const numbers = inLine.flatMap((s) => s.numbers!);
+    const marksOnly = MARKS_TAIL.test(tail) && (LINE_LEAD.test(lead) || shortLabel(lead, LABEL));
+    // "[1] Ufficio Anagrafe": one group of markers first, then the title of one of their sources.
+    const titled = inLine.length === 1 && LINE_LEAD.test(lead) && numbers.some((n) => titles.get(n)?.includes(bareText(tail)));
+    if (!marksOnly && !titled) break;
+    cut = line.start;
+    for (const n of numbers) named.add(n);
+  }
+  if (cut < 0 || !named.size) return answer;
+  const cited = new Set(spans.filter((s) => s.numbers && s.end <= cut).flatMap((s) => s.numbers!));
+  if (![...named].every((n) => cited.has(n))) return answer;
+  return answer.slice(0, cut).trimEnd();
+}
+
 /**
  * An answer as stored and sent, with the sources it cites: loose numbers as markers (normalizeCitationMarks), then
- * the citations, then without markers that name none of them (withKnownCitationMarks). `cite` false: it cites nothing
- * (a refusal, a guardrail's answer, a stopped answer), so it keeps no marker.
+ * the citations, then without markers that name none of them (withKnownCitationMarks) and without a list of its
+ * sources at its end (withoutSourceList). `cite` false: it cites nothing (a refusal, a guardrail's answer, a stopped
+ * answer), so it keeps no marker.
  */
 export function citedAnswer(answer: string, sources: SourcePassage[], cite = true): { text: string; citations: Citation[] } {
   const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
   const citations = cite ? extractCitations(text, sources) : [];
-  return { text: withKnownCitationMarks(text, citations), citations };
+  return { text: withoutSourceList(withKnownCitationMarks(text, citations), sources), citations };
 }
