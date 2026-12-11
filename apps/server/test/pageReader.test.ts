@@ -447,6 +447,8 @@ describe("reading time", () => {
   };
   const page = (body: string) => `<!doctype html><html><head><title>t</title></head><body><main>${body}</main></body></html>`;
   const repeat = (n: number, item: (i: number) => string) => Array.from({ length: n }, (_, i) => item(i)).join("");
+  // Every element the reader looks for comes first, so that it reaches the nesting.
+  const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
 
   it("reads a page with many links to one large section, or to one long heading", () => {
     const section = page(`<div id="all">${repeat(6000, (i) => `<p><a href="#all">item ${i}</a></p>`)}<h2>x</h2></div>`);
@@ -461,8 +463,6 @@ describe("reading time", () => {
   });
 
   it("gives up at once on a page nested deeper than it can read", () => {
-    // Every element the reader looks for comes first, so that it reaches the nesting.
-    const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
     const html = `<!doctype html><html><head>${head}</head><body><main>${"<b>".repeat(30000)}x${"</b>".repeat(30000)}</main></body></html>`;
     const read = () => {
       try {
@@ -490,6 +490,14 @@ describe("reading time", () => {
       expect(ms(() => (text = extractPage(page(`${item.repeat(50000)}<p>Testo.</p>`), `${site}/p`).text))).toBeLessThan(2000);
       expect(text).toBe("Testo.");
     }
+  });
+
+  it("drops hidden elements deep in the page", () => {
+    // Under a deep chain that is dropped itself (only the reader's walk is limited in depth).
+    const html = `<!doctype html><html><head>${head}</head><body><main><div hidden>${"<div>".repeat(10000)}${"<span hidden>x</span>".repeat(50000)}${"</div>".repeat(10000)}</div><p>Testo.</p></main></body></html>`;
+    let text = "";
+    expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("Testo.");
   });
 
   it("reads a long run of spaces with no line end after it", () => {

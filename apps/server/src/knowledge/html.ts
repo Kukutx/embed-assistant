@@ -77,7 +77,7 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   const dates = pageDates(html, meta);
   const ctx = linkContext(root, baseUrl);
   const main = contentRoot(root, html);
-  removeAll(main.querySelectorAll(DROP));
+  removeAll(selectInside(main, DROP));
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
   walk(main, out, ctx);
@@ -430,7 +430,7 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
     out.push(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
     // The address of a link in the heading (a card's page, a file) goes on a line of its own under it.
     if (!ctx.inLink) {
-      const lines = el.querySelectorAll("a").flatMap((a) => {
+      const lines = selectInside(el, "a").flatMap((a) => {
         const target = linkTarget(a, ctx);
         const label = plain(a.text);
         const line = target && label ? asLink(label, target) : "";
@@ -933,6 +933,21 @@ class Fenwick {
       }
     }
     return pos;
+  }
+}
+
+/**
+ * `el.querySelectorAll(selector)` for a selector without combinators: the same elements in the same order. Asked of
+ * an element with a parent, the selector engine checks every match's ancestors up to `el`, matches × depth in all;
+ * with the parent set aside for the query, it does not.
+ */
+function selectInside(el: HTMLElement, selector: string): HTMLElement[] {
+  const parent = el.parentNode;
+  el.parentNode = null;
+  try {
+    return el.querySelectorAll(selector);
+  } finally {
+    el.parentNode = parent;
   }
 }
 
