@@ -228,6 +228,110 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     expect(w.$(".ga-help .ga-ack")).toBeNull();
   });
 
+  /** Searches from the Help tab until the notice is asked for; resolves with its button, which has the focus. */
+  async function searchHeldBack(w: ReturnType<typeof mount>) {
+    w.handle.showHelp();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    const box = w.$<HTMLInputElement>(".ga-help .ga-search-input")!;
+    box.value = "carta d'identità";
+    box.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await until(() => w.$(".ga-help .ga-ack") && !w.$(".ga-help .ga-ack")!.hidden);
+    const button = w.$<HTMLButtonElement>(".ga-help .ga-ack-btn")!;
+    await until(() => w.root.activeElement === button);
+    return button;
+  }
+  const live = (w: ReturnType<typeof mount>) => w.$(".ga-sr[aria-live]")!;
+
+  it("a search held back says why, above the notice, in the words read out; the line goes once the search runs", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    // Between the search box and the notice: the search waits for the acknowledgement.
+    const why = w.$(".ga-help > .ga-status")!;
+    expect(why.textContent).toBe(IT.privacyAckSearch);
+    expect(why.previousElementSibling).toBe(w.$(".ga-help .ga-search"));
+    expect(why.nextElementSibling!.contains(w.$(".ga-help .ga-ack"))).toBe(true);
+    await until(() => live(w).textContent === IT.privacyAckSearch);
+
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
+  });
+
+  it("given with the keyboard: the search box takes the focus, not lost with the button", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    // A pointer used first, then the keyboard: the last one counts.
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+    expect(w.$<HTMLInputElement>(".ga-help .ga-search-input")!.value).toBe("carta d'identità");
+  });
+
+  it("given with a finger or the mouse: the focus goes to the Help tab's view, so no on-screen keyboard opens over the results", async () => {
+    server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.root.activeElement).toBe(w.$(".ga-body"));
+  });
+
+  it("given in another tab while the focus is on the notice's link: the search runs, the line goes, the focus moves on", async () => {
+    const s = server({ config: ACK, search: true });
+    const w = mount();
+    await searchHeldBack(w);
+    const a = w.$<HTMLAnchorElement>(".ga-help .ga-ack a")!;
+    a.focus();
+    expect(w.root.activeElement).toBe(a);
+    // Another tab of the same site: the browser tells this one with a storage event.
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.dispatchEvent(new StorageEvent("storage", { key: "m-ai-a:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
+    await until(() => w.$(".ga-help .ga-help-row"));
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+    const searches = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(searches.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
+  });
+
+  it("its button pressed while the focus stays on the notice's link (as a screen reader may click): one search, with the acknowledgement", async () => {
+    const s = server({ config: ACK, search: true });
+    const w = mount();
+    const button = await searchHeldBack(w);
+    w.$<HTMLAnchorElement>(".ga-help .ga-ack a")!.focus();
+    button.click();
+    await until(() => w.$(".ga-help .ga-help-row"));
+    await new Promise((r) => setTimeout(r, 100));
+    const searches = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
+    expect(searches.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
+    expect(w.root.activeElement).toBe(w.$(".ga-help .ga-search-input"));
+  });
+
+  it("the chat's own acknowledgement is unchanged: said for the first question, no line about a search, the input box takes the focus", async () => {
+    server({ config: ACK });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ga-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
+    input.value = "Orari dell'anagrafe?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    const button = w.$<HTMLButtonElement>(".ga-ack-btn")!;
+    await until(() => w.root.activeElement === button);
+    await until(() => live(w).textContent === IT.privacyAckRequired);
+    expect(w.$(".ga-panel")!.textContent).not.toContain(IT.privacyAckSearch);
+    expect(w.$(".ga-panel .ga-status")).toBeNull();
+    // Also with a pointer, as before 1.0.46.
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    button.click();
+    expect(w.root.activeElement).toBe(input);
+    expect(input.value).toBe("Orari dell'anagrafe?");
+  });
+
   it("a notice changed after the settings were read: given in the Help tab, the search goes on with the new version", async () => {
     // The settings read at load hold v1; the administrator has since changed the notice, so the server asks for v2.
     const s = server({ config: ACK, search: true, searchVersion: "v2" });
@@ -263,6 +367,9 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     const sent = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
     expect(sent.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
     expect(s.searches).toBe(2);
+    // No notice to confirm there: no line saying the search waits for it.
+    expect(w.$(".ga-help .ga-ack:not([hidden])")).toBeNull();
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
   });
 
   it("the page's search() sends the acknowledgement kept in the browser, also before the chat was opened", async () => {

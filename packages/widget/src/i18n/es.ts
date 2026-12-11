@@ -99,6 +99,7 @@ export default {
   privacyAckText: "He leído la [política de privacidad]",
   privacyAckButton: "He leído",
   privacyAckRequired: "Antes de tu primera pregunta, confirma que has leído la política de privacidad.",
+  privacyAckSearch: "La búsqueda empieza cuando confirmes que has leído la política de privacidad.",
   tableLabel: "Tabla",
   codeLabel: "Código",
   tabsLabel: "Secciones",

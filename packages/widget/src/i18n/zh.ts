@@ -99,6 +99,7 @@ export default {
   privacyAckText: "我已阅读[隐私声明]",
   privacyAckButton: "我已阅读",
   privacyAckRequired: "提问前，请确认您已阅读隐私声明。",
+  privacyAckSearch: "确认您已阅读隐私声明后，即开始搜索。",
   tableLabel: "表格",
   codeLabel: "代码",
   tabsLabel: "版块",
