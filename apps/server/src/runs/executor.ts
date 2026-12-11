@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, handoffOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, handoffOf, insertMessage, styleOf, toMessage, VISITOR_WAITING, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -364,6 +364,8 @@ export class RunExecutor {
     models: ModelRegistry,
     onSearch: (q: string) => Promise<string>,
     onHandoff: (reason: string) => Promise<string>,
+    /** The tool offers a person (the card) instead of handing over (1.0.47). */
+    confirm: boolean,
   ): Promise<Map<string, RunTool>> {
     const a = job.assistant;
     const tools = new Map<string, RunTool>();
@@ -379,7 +381,7 @@ export class RunExecutor {
     }
     if (a.handoff.enabled) {
       tools.set(HANDOFF_TOOL, {
-        def: handoffToolFor(handoffOf(a.handoff).confirm!),
+        def: handoffToolFor(confirm),
         title: "Contacting the team",
         kind: "builtin",
         confirm: false,
@@ -537,8 +539,12 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       let handedOff = false;
       // Ask the visitor before passing them to a person (1.0.47): the run offers one (handoff.proposed, the card) and
-      // the visitor's "yes" asks for them; nothing reaches the team before.
-      const confirm = handoffOf(a.handoff).confirm!;
+      // the visitor's "yes" asks for them; nothing reaches the team before. Not while they already wait for one: asking
+      // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm).
+      const confirm =
+        a.handoff.enabled &&
+        handoffOf(a.handoff).confirm! &&
+        !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
       /** The offer of a person this answer makes, with the request's reason (one per answer). */
       const offer: { proposal: { reason: string | null } | null } = { proposal: null };
       const propose = async (reason: string | null): Promise<void> => {
@@ -574,18 +580,18 @@ export class RunExecutor {
         assistantMsg = await this.beginAnswer(job);
         await send("message.started", { messageId: assistantMsg.id });
         await onHandoff(visitor.question.slice(0, 500));
-        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null, offer.proposal));
+        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null, offer.proposal && { ...offer.proposal, only: true }));
         answered = true;
         // No model was asked (answerMode null): the client's start screen stays as it is.
         await send("message.completed", { message: answer, answerMode: null });
         stopHeartbeat();
         this.finishTimings(job, timings, builtin, firstTokenMs, started);
         // Only the summary written for the team, if any, used tokens (none for an offer). A request for a person is no
-        // question without an answer; an offer alone is no answer either (proposal_only: Insights leave it out).
+        // question without an answer; an offer alone is no answer either (offer_only: Insights leave it out).
         const total = withHelpers(usage, timings);
         const [done] = await sql`
           UPDATE runs SET status = 'completed', finished_at = now(), input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens},
-            timings = ${sql.json(timings as never)}, unanswered = false, proposal_only = ${offer.proposal ? true : null}
+            timings = ${sql.json(timings as never)}, unanswered = false
           WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
         if (!done) throw new RunTakenOver("finished");
         usageCounted = true;
@@ -684,7 +690,7 @@ export class RunExecutor {
         }
         return withAnswerLanguage(found, answerIn);
       };
-      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
+      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff, confirm);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
       if (playbooks.length && !tools.has(PLAYBOOK_TOOL)) {
         tools.set(PLAYBOOK_TOOL, {
@@ -883,7 +889,7 @@ export class RunExecutor {
       const noFit = !!mode && !citations.length && sources.length > 0;
       if (noFit) sources.length = 0;
       // Whether Insights counts it as a question without an answer (stored with the run's completion below).
-      // An offer of a person with no text is no answer: neither a question without one (proposal_only below).
+      // An offer of a person with no text is no answer: neither a question without one (offer_only, with the answer).
       const proposalOnly = !!offer.proposal && !text.trim();
       const unanswered = !proposalOnly && unansweredAnswer({
         passages: sources.length,
@@ -895,7 +901,7 @@ export class RunExecutor {
         searched: toolLog.some((x) => x.name === SEARCH_TOOL),
         otherMaterial: toolLog.some((x) => x.name !== SEARCH_TOOL && x.name !== HANDOFF_TOOL) || !!files?.length || attached.length > 0 || !!memory?.length,
       });
-      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode, offer.proposal);
+      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode, offer.proposal && { ...offer.proposal, only: proposalOnly });
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
@@ -925,7 +931,7 @@ export class RunExecutor {
       const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
           input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
-          timings = ${sql.json(timings as never)}, unanswered = ${unanswered}, proposal_only = ${proposalOnly ? true : null}${noFit ? sql`, source_count = 0` : sql``}
+          timings = ${sql.json(timings as never)}, unanswered = ${unanswered}${noFit ? sql`, source_count = 0` : sql``}
         WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       usageCounted = true;

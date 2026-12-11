@@ -1,12 +1,13 @@
 -- 1.0.47: ask before passing a visitor to a person, and a limit on the wait for one. Additive: older versions ignore
--- the new columns and the new table (after a rollback requests wait without a limit again, a wait that ended at the
--- limit or was cancelled by the visitor reads as closed by the team, and a proposal reads as an empty answer).
+-- the new columns and tables (after a rollback requests wait without a limit again, a wait that ended at the limit or
+-- was cancelled by the visitor reads as closed by the team, and an offer reads as an empty answer).
+-- Only conversations gets new columns, as 056 in the same release; messages and runs are left as they are, so a server
+-- of the previous version still running during the update keeps using its prepared statements on them (a question and
+-- its answer write both, with RETURNING *, inside a transaction, where a changed row type would fail them once).
 -- Adding a column takes the table's strongest lock, once every open transaction that used the table has ended, and
--- keeps it until the migration run commits. While it waits, new reads and writes of that table wait behind it, and so
--- do those of the tables this run has already changed. So each wait stops after 5 s (then nothing is changed and the
--- server stops, to be started again): reads and writes may wait up to 15 s on conversations, 10 s on messages and 5 s
--- on runs, plus the run's own short time. No column has a default and no index is built on an existing table, so
--- nothing is rewritten or scanned: the new table starts empty.
+-- keeps it until the migration run commits; while it waits, new reads and writes of conversations wait behind it. So
+-- the wait stops after 5 s (then nothing is changed and the server stops, to be started again). No column has a
+-- default and no index is built on an existing table, so nothing is rewritten or scanned: the new tables start empty.
 SET LOCAL lock_timeout = '5s';
 -- How the latest request for a person ended when the team did not end it: at the limit, or cancelled by the visitor.
 -- Each is set with handoff_resolved_at (the same time), so the inbox and older versions see the request closed; it
@@ -16,10 +17,18 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_cancelled_at timestam
 -- When the visitor stopped waiting for the latest request (a person joined, it ended, was closed or handed back while
 -- waiting); null while waiting, and for requests that ended before this version. Wait = this minus handoff_at.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_wait_ended_at timestamptz;
--- An assistant message that offers the visitor a person (the yes/no card): {"reason": text or null}; null = none.
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS handoff_proposal jsonb;
--- The run's answer is only that offer, no text: Insights count it neither as a question nor as an answer.
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS proposal_only boolean;
+-- Assistant answers that offer the visitor a person (the yes/no card), written with the answer: the request's reason
+-- for when they accept (the visitor's words or the model's), and offer_only when the answer is that offer alone, with
+-- no text (Insights count it neither as a question nor as an answer). Gone with the conversation.
+CREATE TABLE IF NOT EXISTS handoff_proposals (
+  message_id      text PRIMARY KEY,
+  conversation_id text NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  tenant_id       text NOT NULL,
+  reason          text,
+  offer_only      boolean NOT NULL
+);
+-- Deleting a conversation deletes its offers through this index, as for its messages and runs.
+CREATE INDEX IF NOT EXISTS handoff_proposals_conversation ON handoff_proposals (conversation_id);
 -- Requests for a person waiting with a limit, one per conversation: written with the request, deleted when the wait
 -- ends (a person joins, the team closes or hands it back, the visitor cancels, the limit). The servers look here, by
 -- expires_at, for waits to end, instead of in conversations. requested_at is the request's handoff_at: a row ends only

@@ -269,7 +269,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     }
     const src = await admin("POST", "/sources", { name: "Servizi", type: "manual" }, 201);
     await admin("PUT", `/sources/${src.id}/documents`, { title: "Carta d'identità", content: "# Carta d'identità\n\nLa carta d'identità si richiede all'anagrafe su appuntamento." }, 200);
-    const handoff = { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null };
+    // Handed over without asking first (1.0.47 `confirm: false`), as the handoff tests here expect; asking first: handoffConfirm.test.ts.
+    const handoff = { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null, confirm: false };
     const setups: Record<string, Record<string, unknown>> = {
       main: { modelAlias: "standard", followUps: true, redactPii: true },
       budget: { modelAlias: "standard", followUps: false },
@@ -882,7 +883,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
   });
 
   it("tells the model of a one-off answer the hand-off text in the visitor's language", async () => {
-    const a = await admin("POST", "/assistants", { name: "Hand-off", modelAlias: "handing", handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null } }, 201);
+    const a = await admin("POST", "/assistants", { name: "Hand-off", modelAlias: "handing", handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null, confirm: false } }, 201);
     const assistant = (await getAssistant(sql, tenantId, a.id))!;
     const done = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId, assistant, question: "Vorrei parlare con una persona dell'ufficio, per favore", access: ["public"] });
     expect(done.handoff).toBe(true);
@@ -893,7 +894,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
   it("tells the model after a handoff that the visitor sees the confirmation, and to go on in the question's language", async () => {
     const question = "我看不懂意大利语，可以和工作人员说话吗？";
     const url = "https://www.comune.example/contatti";
-    const a = await admin("POST", "/assistants", { name: "Repeating", modelAlias: "repeating", followUps: false, handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url, label: null } }, 201);
+    const a = await admin("POST", "/assistants", { name: "Repeating", modelAlias: "repeating", followUps: false, handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url, label: null, confirm: false } }, 201);
     const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Repeating", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201);
     sites.repeating = { assistantId: a.id, widgetId: w.widget.id, secret: w.identitySecret };
     const token = await session("repeating");
@@ -923,7 +924,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     const zh = "我们已把你的请求转给市民服务办公室，会在一个工作日内回复你。";
     const en = "We passed your request to the public relations office: we will reply within one working day.";
     const chinese = "我看不懂意大利语，可以和工作人员说话吗？";
-    const handoff = (messages?: Record<string, string>) => ({ enabled: true, message: main, url: null, label: null, ...(messages ? { messages } : {}) });
+    // The handoff message is what a handoff shows: handed over without asking first (1.0.47 `confirm: false`).
+    const handoff = (messages?: Record<string, string>) => ({ enabled: true, message: main, url: null, label: null, confirm: false, ...(messages ? { messages } : {}) });
     /** A run's event of this type as stored, not as streamed. */
     const storedEvent = async (runId: string, type: string) =>
       (await sql<{ data: { data: Record<string, unknown> } }[]>`SELECT data FROM run_events WHERE run_id = ${runId} AND type = ${type}`)[0]?.data;
@@ -1039,6 +1041,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
         lang: "it",
         lead: { text: texts("zh").handoffOriginal, lang: "zh" },
         requestedAt: expect.any(String),
+        // The wait's limit (1.0.47).
+        expiresAt: expect.any(String),
       });
     });
 

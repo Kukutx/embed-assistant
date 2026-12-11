@@ -121,6 +121,13 @@ a certificate from your organization's own authority: run the check with
   seconds, not until the stream times out. An answer marked lost while its
   instance was only stalled (a long database pause) is stopped there at its
   next heartbeat and writes nothing more.
+- **Waits for a person** past their limit (1.0.47) are ended by every instance
+  every `HANDOFF_EXPIRY_INTERVAL_MS` (5 seconds): each round takes the due
+  waits of `handoff_waits` (a small table, one row per waiting conversation,
+  read by its `expires_at` index) under their conversations' row locks with
+  `SKIP LOCKED`, so two instances never end the same wait, a person's take-over
+  in progress is left to the next round, and the webhook is queued in the same
+  transaction (once). A round with nothing due reads one index page.
 - **Maintenance** (retention, compaction of streamed text, scheduled crawls,
   the embedding backfill, rate-limit, session and audit clean-up) runs on a
   timer in every instance, but each task runs on one instance at a time: the

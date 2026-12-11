@@ -295,8 +295,8 @@ export interface MessageRow {
   run_id?: string | null;
   /** Why the answer is made of quotes only (1.0.42); null for a normal answer. */
   answer_mode?: AnswerMode | null;
-  /** 057: the message offers the visitor a person (the yes/no card), with the request's reason; null otherwise. */
-  handoff_proposal?: { reason: string | null } | null;
+  /** The message offers the visitor a person (the yes/no card; handoff_proposals, 057, read with proposalMark). */
+  handoff_proposed?: boolean | null;
   created_at: Date;
 }
 
@@ -466,6 +466,10 @@ export function waitedSeconds(r: Pick<ConversationRow, EndedFields | "handoff_wa
   return secondsBetween(r.handoff_at, ended);
 }
 
+/** SQL: whether the message `table` names (an alias or the table) offers the visitor a person, as handoff_proposed. */
+export const proposalMark = (sql: Tx, table = "messages") =>
+  sql.unsafe(`EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = ${table}.id) AS handoff_proposed`);
+
 /** SQL: the wait limit of the conversation `table` names (an alias or the table), as handoff_expires_at. */
 export const waitExpiry = (sql: Tx, table = "conversations") =>
   sql.unsafe(`(SELECT w.expires_at FROM handoff_waits w WHERE w.conversation_id = ${table}.id) AS handoff_expires_at`);
@@ -495,7 +499,7 @@ export const toMessage = (r: MessageRow): Message => ({
   ...(r.role === "assistant" ? { suggestions: r.suggestions ?? [], author: r.author_name ? { type: "human" as const, name: r.author_name } : null } : {}),
   ...(r.role === "user" && r.attachments?.length ? { attachments: r.attachments } : {}),
   ...(r.role === "assistant" && r.answer_mode ? { mode: r.answer_mode } : {}),
-  ...(r.role === "assistant" && r.handoff_proposal ? { handoffProposed: true as const } : {}),
+  ...(r.role === "assistant" && r.handoff_proposed ? { handoffProposed: true as const } : {}),
   ...(r.role === "assistant" && r.run_id ? { runId: r.run_id } : {}),
   createdAt: iso(r.created_at),
 });
@@ -996,7 +1000,7 @@ export async function listMessages(
 ): Promise<MessageRow[]> {
   // newest first for paging, returned oldest-first to the caller
   const rows = await sql<MessageRow[]>`
-    SELECT * FROM messages
+    SELECT *, ${proposalMark(sql)} FROM messages
     WHERE tenant_id = ${tenantId} AND conversation_id = ${conversationId}
       ${before ? sql`AND (created_at, id) < (SELECT created_at, id FROM messages WHERE id = ${before})` : sql``}
     ORDER BY created_at DESC, id DESC
@@ -1005,7 +1009,7 @@ export async function listMessages(
 }
 
 export async function getMessage(sql: Tx, tenantId: string, id: string): Promise<MessageRow | null> {
-  const rows = await sql<MessageRow[]>`SELECT * FROM messages WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  const rows = await sql<MessageRow[]>`SELECT *, ${proposalMark(sql)} FROM messages WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return rows[0] ?? null;
 }
 
@@ -1029,14 +1033,22 @@ export async function finishMessage(
   citations: Citation[],
   status: Message["status"],
   mode: AnswerMode | null = null,
-  /** The answer offers the visitor a person (1.0.47): the request's reason, for when they accept. */
-  proposal: { reason: string | null } | null = null,
+  /**
+   * The answer offers the visitor a person (1.0.47): the request's reason, for when they accept, and whether the offer
+   * is all the answer is (no text). Stored in handoff_proposals with the answer, in one statement.
+   */
+  proposal: { reason: string | null; only: boolean } | null = null,
 ): Promise<MessageRow> {
   const rows = await sql<MessageRow[]>`
-    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}, answer_mode = ${mode},
-      handoff_proposal = ${proposal ? sql.json(proposal as never) : null}
+    WITH offer AS (
+      INSERT INTO handoff_proposals (message_id, conversation_id, tenant_id, reason, offer_only)
+      SELECT id, conversation_id, tenant_id, ${proposal?.reason ?? null}, ${proposal?.only ?? false} FROM messages
+      WHERE ${proposal !== null} AND tenant_id = ${tenantId} AND id = ${id}
+      ON CONFLICT (message_id) DO UPDATE SET reason = EXCLUDED.reason, offer_only = EXCLUDED.offer_only
+      RETURNING message_id)
+    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}, answer_mode = ${mode}
     WHERE tenant_id = ${tenantId} AND id = ${id}
-    RETURNING *`;
+    RETURNING *, EXISTS (SELECT 1 FROM offer) OR EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = messages.id) AS handoff_proposed`;
   return rows[0]!;
 }
 
