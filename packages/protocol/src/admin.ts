@@ -1317,8 +1317,13 @@ export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
  * sync reads (`limit`: 50); `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read
  * (`website`; `url`: its address); `pages_unread`: pages of a website crawl could not be read, so the pages only they
  * link to are unknown (`count`: those that failed, and those read before that now ask for a sign-in); `start_unread`:
- * a website's start page could not be read (`url`: its address). `gone_removed`, first when there: the read in part
- * removed the documents of pages it found gone (`count`), and nothing else.
+ * a website's start page could not be read (`url`: its address); `pages_cut` (1.0.47): pages larger than a sync reads
+ * whole (8,388,608 characters of HTML, scripts, styles, comments and noscript aside, 100,000 elements or 200,000 texts
+ * between tags) were read only up to there (`count`; `url`, when there: the address of the first, 1.0.47); `linked` of
+ * them, when there, are pages of a `website` whose links are followed, so the pages linked only from the rest are
+ * unknown and nothing was removed (`url` is then one of those); without it the read removed what was gone as usual.
+ * `gone_removed`, first when there: the read in part removed the documents of pages it found gone (`count`), and
+ * nothing else.
  */
 export const SourceSyncNote = z.discriminatedUnion("code", [
   z.object({ code: z.literal("page_limit"), params: z.object({ limit: z.number().int() }) }),
@@ -1326,6 +1331,7 @@ export const SourceSyncNote = z.discriminatedUnion("code", [
   z.object({ code: z.literal("sitemap_unread"), params: z.object({ url: z.string() }) }),
   z.object({ code: z.literal("pages_unread"), params: z.object({ count: z.number().int() }) }),
   z.object({ code: z.literal("start_unread"), params: z.object({ url: z.string() }) }),
+  z.object({ code: z.literal("pages_cut"), params: z.object({ count: z.number().int(), linked: z.number().int().optional(), url: z.string().optional() }) }),
   z.object({ code: z.literal("gone_removed"), params: z.object({ count: z.number().int() }) }),
 ]);
 export type SourceSyncNote = z.infer<typeof SourceSyncNote>;
@@ -1485,6 +1491,12 @@ export const FileUploadResult = z.object({
       code: FileUploadCode.nullable().optional(),
       /** For `file_too_large`: the largest size accepted, in bytes. */
       limit: z.number().int().optional(),
+      /**
+       * For `file_too_large`, an HTML or Word file within the size but too large to read whole (1.0.47): the most
+       * characters of HTML (scripts, styles, comments and noscript aside), elements and texts between tags that are
+       * read.
+       */
+      pageLimits: z.object({ chars: z.number().int(), elements: z.number().int(), texts: z.number().int() }).optional(),
     }),
   ),
 });

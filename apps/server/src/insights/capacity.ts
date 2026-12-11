@@ -240,7 +240,7 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error, documents: src.documents ?? null }, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const src of i.partialSources ?? []) {
-    // The note's own figures (`limit`, `count`, or the `url` of a sitemap that could not be read), and `goneRemoved`:
+    // The note's own figures (`limit`, `count`, the `url` of the page it is about), and `goneRemoved`:
     // the pages found gone that the read removed.
     const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params, ...(src.goneRemoved ? { goneRemoved: src.goneRemoved } : {}) };
     out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
