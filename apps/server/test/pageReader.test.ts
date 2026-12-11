@@ -647,9 +647,11 @@ describe("very large pages", () => {
       expect(cutHtml(page, limits).cut).toBe(true);
     }
     expect(cutHtml(`<P>x<SCRIPT>${"<p>x".repeat(20)}</SCRIPT><p>a<p>b`, limits).cut).toBe(false);
-    // Lowercased, "İ" takes two characters, which moves where the parser goes on after a script: a beginning with no
-    // capital tags, read as written, is measured so.
-    expect(cutHtml("İİİ<script>x</script><p>a<p>b<p>c<p>d<p>e<B>", limits)).toEqual({ html: "İİİ<script>x</script><p>a<p>b<p>c<p>d", cut: true });
+    // A beginning with no capital tags is read as written, where only "</script>" ends a script: it is measured so.
+    const mixed = "<script>x</sCRIPT><style>y</script><p>1<p>2<p>3<p>4</style><p>5<B>";
+    expect(cutHtml(mixed, { chars: 999, elements: 3, texts: 99 })).toEqual({ html: "<script>x</sCRIPT><style>y</script><p>1<p>2", cut: true });
+    // With capital tags the parser lowercases A to Z only: "İ", longer lowercased, moves no end tag.
+    expect(cutHtml("<P>İİİ<script>x</script><p>a<p>b<p>c<p>d<p>e", limits)).toEqual({ html: "<P>İİİ<script>x</script><p>a<p>b<p>c", cut: true });
     // The text of a <pre> is one text, its tags none.
     expect(cutHtml(`<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, limits)).toEqual({ html: `<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, cut: false });
     expect(cutHtml(`<pre>${"x".repeat(200)}</pre>`, limits)).toEqual({ html: `<pre>${"x".repeat(95)}`, cut: true });

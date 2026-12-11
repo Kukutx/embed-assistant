@@ -116,8 +116,9 @@ function readableEnd(html: string, limits: typeof HTML_LIMITS, lowerCase: boolea
       const end = count(at, markupEnd, false);
       if (end !== -1) return end;
       if (!tag[1] && RAW_TEXT.test(tag[2]!)) {
+        // Its end tag as written, or on a page with capital tags in any case of A to Z (as the patched parser reads).
         const close = `</${lowerCase ? tag[2]!.toLowerCase() : tag[2]}>`;
-        const closeAt = lowerCase ? (lower ??= data.toLocaleLowerCase()).indexOf(close, markupEnd) : data.indexOf(close, markupEnd);
+        const closeAt = lowerCase ? (lower ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(close, markupEnd) : data.indexOf(close, markupEnd);
         const textEnd = closeAt === -1 ? data.length - FRAME.length - 3 : closeAt;
         if (/^pre$/i.test(tag[2]!) && /\S/.test(data.slice(markupEnd, textEnd))) {
           if (++texts > limits.texts) return page(markupEnd);
