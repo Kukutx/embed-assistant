@@ -154,8 +154,9 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
   }
   if (code === "pages_cut") {
     // On a website whose links are followed, the pages linked only from the rest of the page were not reached, and stay.
-    // `url`: the (first) page read in part.
+    // `url`: the (first) page read in part; with more than one, said to be one of them.
     const count = fmtNumber(params.count);
+    const urlLabel = params.count > 1 ? tx("One of them:") : null;
     const todo = plural(
       params.count,
       tx("If the rest is needed, ask whoever runs the site to split the page."),
@@ -170,6 +171,7 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
         ),
         todo,
         url: params.url,
+        urlLabel,
       };
     }
     return {
@@ -186,6 +188,7 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
           ),
       todo,
       url: params.url,
+      urlLabel,
     };
   }
   if (code !== "page_limit") return null;
@@ -210,12 +213,15 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
 const readInPart = (s) => (s.syncNotes ?? []).some((n) => n.code !== "gone_removed");
 
 /** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
+/** A label before an address, if any; a full-width colon (Chinese) carries its own space. */
+const addressLabel = (label) => (label ? `${label}${label.endsWith("：") ? "" : " "}` : null);
+
 function syncNotes(s) {
   const notes = s.syncNotes ?? [];
   const goneRemoved = notes.some((n) => n.code === "gone_removed");
   const lines = notes.map((n) => partialRead(n.code, s.type, n.params, goneRemoved)).filter(Boolean);
   return lines.length
-    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, address(l.url)) : null)))
+    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, addressLabel(l.urlLabel), address(l.url)) : null)))
     : null;
 }
 

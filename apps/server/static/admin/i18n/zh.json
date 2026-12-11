@@ -2201,6 +2201,7 @@
 "Check the start address (Edit); if the site moved the page, enter its new address.": "请检查起始地址（编辑）；如果网站移动了该页面，请填写新地址。",
 "If the rest is needed, ask whoever runs the site to split the page.": "如需其余内容，请联系网站管理员拆分相关页面。",
 "If the rest is needed, ask whoever runs the site to split the pages.": "如需其余内容，请联系网站管理员拆分相关页面。",
+"One of them:": "其中之一：",
 "A page is too large to read whole: only its beginning is in the knowledge.": "有一个页面过大，无法完整读取：知识库中只有它的开头部分。",
 "{0} pages are too large to read whole: only their beginning is in the knowledge.": "有 {0} 个页面过大，无法完整读取：知识库中只有其开头部分。",
 "A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing else was removed.": "有一个页面过大，无法完整读取：知识库中只有它的开头部分。仅从该页面其余部分链接的页面未被访问，因此未删除其他内容。",

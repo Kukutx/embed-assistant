@@ -2201,6 +2201,7 @@
 "Check the start address (Edit); if the site moved the page, enter its new address.": "Controlla l'indirizzo di partenza (Modifica); se il sito ha spostato la pagina, inserisci il nuovo indirizzo.",
 "If the rest is needed, ask whoever runs the site to split the page.": "Se serve anche il resto, chiedi a chi gestisce il sito di dividere la pagina.",
 "If the rest is needed, ask whoever runs the site to split the pages.": "Se serve anche il resto, chiedi a chi gestisce il sito di dividere le pagine.",
+"One of them:": "Una di queste:",
 "A page is too large to read whole: only its beginning is in the knowledge.": "Una pagina è troppo grande per essere letta per intero: nella base di conoscenza c'è solo la parte iniziale.",
 "{0} pages are too large to read whole: only their beginning is in the knowledge.": "{0} pagine sono troppo grandi per essere lette per intero: nella base di conoscenza c'è solo la loro parte iniziale.",
 "A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing else was removed.": "Una pagina è troppo grande per essere letta per intero: nella base di conoscenza c'è solo la parte iniziale. Le pagine collegate solo dal resto della pagina non sono state raggiunte, quindi non è stato eliminato nient'altro.",
