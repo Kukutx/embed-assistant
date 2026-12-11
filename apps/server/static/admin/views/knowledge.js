@@ -1026,6 +1026,10 @@ function uploadProblem(r) {
     case "file_unreadable":
       return tx("The file could not be read: it may be damaged or protected by a password, or have no text in it.");
     case "file_too_large":
+      if (r.pageLimits) {
+        const { chars, elements, texts } = r.pageLimits;
+        return tx("The file is too large to read whole (at most {0} of text, scripts and styles aside, {1} elements and {2} texts between tags): split it into smaller files.", fmtBytes(chars), fmtNumber(elements), fmtNumber(texts));
+      }
       return r.limit ? tx("The file is too large (at most {0}).", fmtBytes(r.limit)) : tx("The file is too large.");
     default:
       return null;

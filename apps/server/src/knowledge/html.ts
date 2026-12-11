@@ -18,33 +18,120 @@ export interface ExtractedPage {
 export const NO_BASE_URL = "https://invalid.local/";
 
 /**
- * How much of a page's HTML is read: characters, and elements (start tags). Reading takes memory for both, about
- * 1 KB per element and 25 bytes per character of text, so a larger page is read up to them (see cutHtml).
+ * How much of a page's HTML is read. Reading takes memory for what the parser builds of it: about 1 KB per element
+ * (a start tag), 0.5 KB per text between two tags or comments, and 25 bytes per character, so a larger page is read up
+ * to these (see cutHtml). The inside of comments and of script, style and noscript elements, which the parser skips
+ * or drops, takes none and is not counted.
  */
-export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000 };
+export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000, texts: 200_000 };
+
+/** HTML_LIMITS, as messages about a page too large to read whole give them. */
+export const HTML_LIMITS_TEXT = `more than ${HTML_LIMITS.chars / 1024 / 1024} MB (scripts, styles and comments aside), ${HTML_LIMITS.elements} elements or ${HTML_LIMITS.texts} texts`;
+
+/** Tag names match in any case on a page that writes some in capitals (see extractPage). */
+const anyCase = (html: string) => /<\/?[A-Z]/.test(html);
 
 /**
- * The beginning of `html` within `limits`, ending before a tag (or inside a text longer than the rest); `cut` when
- * something was left out. Every `<` followed by a letter counts as an element, also inside a script or a comment.
+ * The beginning of `html` within `limits`, as node-html-parser reads it, ending before a tag or a comment (or inside a
+ * text longer than the rest, never inside a character reference); `cut` when something was left out.
  */
 export function cutHtml(html: string, limits = HTML_LIMITS): { html: string; cut: boolean } {
-  let end = html.length;
-  if (end > limits.chars) {
-    end = limits.chars;
-    const tag = html.lastIndexOf("<", end - 1);
-    const closed = tag === -1 ? -1 : html.indexOf(">", tag);
-    if (tag !== -1 && (closed === -1 || closed >= end)) end = tag;
-    else if (/[\uDC00-\uDFFF]/.test(html[end]!)) end--; // not between the halves of a character
-  }
-  const start = /<[a-zA-Z]/g;
-  let elements = 0;
-  for (let m = start.exec(html); m && m.index < end; m = start.exec(html)) {
-    if (++elements > limits.elements) {
-      end = m.index;
-      break;
-    }
-  }
+  const lowerCase = anyCase(html);
+  let end = readableEnd(html, limits, lowerCase);
+  // The beginning alone has no capitals: it is parsed with tag names as written, and measured so.
+  if (end < html.length && lowerCase && !anyCase(html.slice(0, end))) end = readableEnd(html.slice(0, end), limits, false);
   return end < html.length ? { html: html.slice(0, end), cut: true } : { html, cut: false };
+}
+
+/** node-html-parser 9.0.7's start or end tag (its kMarkupPattern but the comment), tried where a `<` is. */
+const PARSER_TAG = /<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/uy;
+/** Elements the parser reads as one raw text up to the end tag as written: dropped, or kept as one text (pre). */
+const RAW_TEXT = /^(?:script|style|noscript|pre)$/i;
+/** The element the parser reads a page in. */
+const FRAME = "documentfragmentcontainer";
+
+/**
+ * Where `html` must end for what the parser builds of it to stay within `limits`; its length when all of it does. As
+ * node-html-parser 9.0.7 reads it (base_parse, in BROWSER_LIKE's options): each start tag is an element, each run of
+ * characters between two tags, comments or CDATA sections is a text, and a raw-text element ends at its end tag.
+ */
+function readableEnd(html: string, limits: typeof HTML_LIMITS, lowerCase: boolean): number {
+  const data = `<${FRAME}>${html}</${FRAME}>`;
+  const offset = FRAME.length + 2;
+  const page = (at: number) => Math.min(Math.max(at - offset, 0), html.length);
+  const cdata = data.includes("<![CDATA[");
+  // A comment or CDATA section ends at the first end after it: one with none after it is text (and so all later ones).
+  const lastCommentEnd = data.lastIndexOf("-->");
+  const lastCdataEnd = cdata ? data.lastIndexOf("]]>") : -1;
+  let lower: string | undefined;
+  let chars = 0;
+  let elements = 0;
+  let texts = 0;
+  /** Counts the characters from `from` to `to`; where the page must end when they pass the limit, else -1. */
+  const count = (from: number, to: number, divisible: boolean): number => {
+    if (chars + (to - from) <= limits.chars) {
+      chars += to - from;
+      return -1;
+    }
+    if (!divisible) return page(from);
+    let end = from + (limits.chars - chars);
+    // Not inside a character reference, nor between the halves of a character.
+    const amp = data.lastIndexOf("&", end - 1);
+    if (amp >= from && /^#?[a-zA-Z0-9]*$/.test(data.slice(amp + 1, end))) end = amp;
+    else if (end > from && /[\uDC00-\uDFFF]/.test(data[end]!)) end--;
+    return page(end);
+  };
+  /** Where the text since the last markup starts (none before the first). */
+  let textStart = -1;
+  for (let at = data.indexOf("<"); at !== -1; ) {
+    let markupEnd = -1;
+    let tag: RegExpExecArray | null = null;
+    if (data.startsWith("<!--", at) && at + 4 <= lastCommentEnd) markupEnd = data.indexOf("-->", at + 4) + 3;
+    else if (cdata && data.startsWith("<![CDATA[", at) && at + 9 <= lastCdataEnd) markupEnd = data.indexOf("]]>", at + 9) + 3;
+    else {
+      PARSER_TAG.lastIndex = at;
+      tag = PARSER_TAG.exec(data);
+      if (tag) markupEnd = PARSER_TAG.lastIndex;
+    }
+    if (markupEnd === -1) {
+      at = data.indexOf("<", at + 1);
+      continue;
+    }
+    if (textStart > -1 && at > textStart) {
+      if (++texts > limits.texts) return page(textStart);
+      const end = count(textStart, at, true);
+      if (end !== -1) return end;
+    }
+    textStart = markupEnd;
+    let next = markupEnd;
+    if (!tag) {
+      // A CDATA section is a text; a comment is skipped.
+      if (data[at + 2] === "[") {
+        if (++texts > limits.texts) return page(at);
+        const end = count(at, markupEnd, false);
+        if (end !== -1) return end;
+      }
+    } else if (tag[2] !== FRAME) {
+      if (!tag[1] && ++elements > limits.elements) return page(at);
+      const end = count(at, markupEnd, false);
+      if (end !== -1) return end;
+      if (!tag[1] && RAW_TEXT.test(tag[2]!)) {
+        const close = `</${lowerCase ? tag[2]!.toLowerCase() : tag[2]}>`;
+        const closeAt = lowerCase ? (lower ??= data.toLocaleLowerCase()).indexOf(close, markupEnd) : data.indexOf(close, markupEnd);
+        const textEnd = closeAt === -1 ? data.length - FRAME.length - 3 : closeAt;
+        if (/^pre$/i.test(tag[2]!) && /\S/.test(data.slice(markupEnd, textEnd))) {
+          if (++texts > limits.texts) return page(markupEnd);
+          const end = count(markupEnd, textEnd, true);
+          if (end !== -1) return end;
+        }
+        // Without its end tag, it holds the rest of the page.
+        if (closeAt === -1) return html.length;
+        next = textStart = closeAt + close.length;
+      }
+    }
+    at = data.indexOf("<", next);
+  }
+  return html.length;
 }
 
 /**
@@ -72,7 +159,7 @@ const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClose
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
   // Tag names match in any case, as in a browser (`</p>` closes `<P>`). That makes parsing several times slower,
   // so only on a page that writes some in capitals.
-  const options = /<\/?[A-Z]/.test(html) ? { ...BROWSER_LIKE, lowerCaseTagName: true } : BROWSER_LIKE;
+  const options = anyCase(html) ? { ...BROWSER_LIKE, lowerCaseTagName: true } : BROWSER_LIKE;
   try {
     return readPage(parse(html, options), html, baseUrl);
   } catch (err) {

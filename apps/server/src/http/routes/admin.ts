@@ -99,7 +99,7 @@ import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } f
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
-import { HTML_LIMITS, normalizeDate } from "../../knowledge/html.js";
+import { HTML_LIMITS, HTML_LIMITS_TEXT, normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, TEST_MAX_REQUESTS, testLimits } from "../../knowledge/connectors/jsonApi.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
@@ -690,8 +690,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!files.length) throw badRequest("no files: send them as multipart/form-data fields named \"file\"");
       if (files.length > 25) throw badRequest("at most 25 files per request");
       const results: FileUploadResult["results"] = [];
-      const failed = (name: string, code: FileUploadCode, error: string, limit?: number) =>
-        results.push({ name, documentId: null, title: null, changed: false, error, code, ...(limit ? { limit } : {}) });
+      const failed = (name: string, code: FileUploadCode, error: string, limit?: number, pageLimits?: typeof HTML_LIMITS) =>
+        results.push({ name, documentId: null, title: null, changed: false, error, code, ...(limit ? { limit } : {}), ...(pageLimits ? { pageLimits } : {}) });
       for (const f of files) {
         const name = (f.name || "upload").replace(/[\\/]+/g, "_").slice(0, 200);
         if (!f.size) {
@@ -706,7 +706,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
           const doc = await extractDocument(Buffer.from(await f.arrayBuffer()), { contentType: f.type, name });
           // Knowledge stored in part would look complete (as a PDF with too many pages): the file is split instead.
           if (doc.truncated) {
-            failed(name, "file_too_large", `the page is too large to read whole (more than ${HTML_LIMITS.chars / 1024 / 1024} MB or ${HTML_LIMITS.elements} elements): split it into smaller files`);
+            failed(name, "file_too_large", `the file is too large to read whole (${HTML_LIMITS_TEXT}): split it into smaller files`, undefined, HTML_LIMITS);
             continue;
           }
           if (!doc.text.trim()) throw new DocumentWithoutTextError("no text found");

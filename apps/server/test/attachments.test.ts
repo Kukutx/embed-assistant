@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { cleanName, readFileText, sniffImage } from "../src/attachments/attachments.js";
 import { parseInWorker, zipInflatedSize } from "../src/knowledge/parse.js";
+import { extractDocument } from "../src/knowledge/extract.js";
+import { HTML_LIMITS } from "../src/knowledge/html.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -88,6 +90,15 @@ describe("attachments (unit)", () => {
     clearInterval(tick);
     expect(lag).toBeLessThan(150);
     expect((await parseInWorker("docx", docx, { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1024 * 1024, partial: true })).kind).toBe("docx");
+  });
+
+  it("reads a Word file as a page is read, within its limits", async () => {
+    const read = (breaks: number) =>
+      extractDocument(zipOf("word/document.xml", Buffer.from(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Inizio</w:t>${"<w:br/>".repeat(breaks)}<w:t>Fine</w:t></w:r></w:p></w:body></w:document>`)), { contentType: "", name: "f.docx" });
+    const whole = await read(HTML_LIMITS.elements - 10);
+    expect(whole.text).toBe("Inizio\n\nFine");
+    expect(whole.truncated).toBeUndefined();
+    expect(await read(HTML_LIMITS.elements)).toMatchObject({ text: "Inizio", truncated: true });
   });
 
   it("reads PDFs in a worker with a time limit and a page cap", async () => {

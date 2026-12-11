@@ -14,7 +14,7 @@ import { CHUNKER_VERSION, chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, RobotsUnreachable, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
-import { HTML_LIMITS, parseSitemap } from "./html.js";
+import { HTML_LIMITS_TEXT, parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
 import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
@@ -532,7 +532,7 @@ export async function embedStale(deps: Pick<IngestDeps, "sql" | "log" | "embeddi
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 /** How much of a page is read (HTML_LIMITS), for the source's lastError. */
-const tooLarge = `more than ${HTML_LIMITS.chars / 1024 / 1024} MB or ${HTML_LIMITS.elements} elements`;
+const tooLarge = HTML_LIMITS_TEXT;
 
 /** How long a sync's claim on its source lasts unless renewed; a crashed worker's claim lapses after it. */
 const SYNC_LEASE_SECONDS = 300;
@@ -948,8 +948,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
             hashes.set(externalId, storedHash);
           }
         }
-        // A page read in part: its stored text, and on a website the links in the rest, are missing.
-        if (page.truncated && (storedHash || startUrl)) cut++;
+        // A page read in part: its stored text, and on a website the links in the rest (unless it asks that none be
+        // followed), are missing.
+        if (page.truncated && (storedHash || (startUrl && !page.nofollow))) cut++;
         // Which document the page stored is always remembered (a later failure of this url keeps it);
         // its validators only for a page read without a redirect, with all its links (not one read in part).
         const links = page.links ?? [];

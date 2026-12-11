@@ -612,14 +612,47 @@ describe("reading time", () => {
 
 describe("very large pages", () => {
   it("keeps the beginning of a page within the limits, ending before a tag", () => {
-    const limits = { chars: 40, elements: 3 };
+    const limits = { chars: 40, elements: 3, texts: 99 };
     expect(cutHtml("<p>a</p><p>b</p><p>c</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: false });
-    // The element past the limit goes, with all that follows.
+    // The element past the limit goes, with all that follows; tags in capitals are elements too.
     expect(cutHtml("<p>a</p><p>b</p><p>c</p><p>d</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: true });
+    expect(cutHtml("<P>a<P>b<P>c<P>d", { chars: 99, elements: 3, texts: 99 })).toEqual({ html: "<P>a<P>b<P>c", cut: true });
     // Past the characters: before the tag the limit falls in, or within the text it falls in, never inside a character.
     expect(cutHtml(`<p>${"a".repeat(30)}</p><a href="/xxxxxxxx">x</a>`, limits)).toEqual({ html: `<p>${"a".repeat(30)}</p>`, cut: true });
+    expect(cutHtml("<p>aaaa</p><b>x</b>", { chars: 13, elements: 9, texts: 99 })).toEqual({ html: "<p>aaaa</p>", cut: true });
     expect(cutHtml(`<p>${"a".repeat(60)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
     expect(cutHtml(`<p>${"a".repeat(36)}\u{1F600}\u{1F600}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(36)}`, cut: true });
+    // Nor inside a character reference.
+    expect(cutHtml(`<p>${"a".repeat(30)} caff&egrave; e altro</p>`, limits)).toEqual({ html: `<p>${"a".repeat(30)} caff`, cut: true });
+    // Each text between two tags or comments counts, as the parser makes one of each: end tags and comments split them.
+    expect(cutHtml("x</b>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x</b>x</b>x</b>", cut: true });
+    expect(cutHtml("x<!---->".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x<!---->x<!---->x<!---->", cut: true });
+    expect(cutHtml("<![CDATA[x]]>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "<![CDATA[x]]>".repeat(3), cut: true });
+  });
+
+  it("counts neither scripts, styles nor comments, never cuts inside one, and counts what looks like one but is not", () => {
+    const limits = { chars: 100, elements: 5, texts: 9 };
+    // A script, style or comment of any length, and the tags in it, are no part of the page's text.
+    const big = `<head><script>${"<p>x".repeat(100)}</script><style>${"x".repeat(500)}</style><!-- ${"<i>old</i>".repeat(50)} --><link rel="canonical" href="/a"></head><p>Testo</p>`;
+    expect(cutHtml(big, limits)).toEqual({ html: big, cut: false });
+    // Never inside a comment: the parser would read what an unclosed comment holds as the page.
+    const kept = `<p>x</p>${"<i>x</i>".repeat(4)}<!-- <p>OLD commented</p> -->`;
+    const commented = cutHtml(`${kept}<p>${"y".repeat(40)}</p>`, { chars: 45, elements: 9, texts: 9 });
+    expect(commented).toEqual({ html: `${kept}<p>yy`, cut: true });
+    expect(extractPage(commented.html, `${site}/p`).text).toBe("x\n\nxxxx\n\nyy");
+    // A script ends at its end tag as written: "</script >" ends none, and an unclosed script holds the rest.
+    expect(cutHtml(`<script>x</script ><p>a<p>b<p>c<p>d<p>e<p>f`, limits).cut).toBe(false);
+    // Tags in a comment, in an attribute's value or in capitals are counted as the parser reads them.
+    for (const page of [`<!-- <script> --><p>a<p>b<p>c<p>d<p>e<p>f`, `<a title="<script>">x</a><p>a<p>b<p>c<p>d<p>e`, `<SCRIPT>x</script><p>a<p>b<p>c<p>d<p>e<p>f`]) {
+      expect(cutHtml(page, limits).cut).toBe(true);
+    }
+    expect(cutHtml(`<P>x<SCRIPT>${"<p>x".repeat(20)}</SCRIPT><p>a<p>b`, limits).cut).toBe(false);
+    // Lowercased, "İ" takes two characters, which moves where the parser goes on after a script: a beginning with no
+    // capital tags, read as written, is measured so.
+    expect(cutHtml("İİİ<script>x</script><p>a<p>b<p>c<p>d<p>e<B>", limits)).toEqual({ html: "İİİ<script>x</script><p>a<p>b<p>c<p>d", cut: true });
+    // The text of a <pre> is one text, its tags none.
+    expect(cutHtml(`<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, limits)).toEqual({ html: `<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, cut: false });
+    expect(cutHtml(`<pre>${"x".repeat(200)}</pre>`, limits)).toEqual({ html: `<pre>${"x".repeat(95)}`, cut: true });
   });
 
   it("reads the beginning of a page with too many elements or characters, and says so", async () => {
@@ -633,6 +666,24 @@ describe("very large pages", () => {
     expect(long.text).toContain("Primo atto dell'albo.");
     expect(long.text).not.toContain("Ultimo atto");
     expect((await read(`<html><body><main><h1>Albo</h1><p>Un atto solo.</p></main></body></html>`)).truncated).toBeUndefined();
+    // Texts too: each end tag ends one.
+    const texts = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p>${"atto</b>".repeat(HTML_LIMITS.texts)}<p>Ultimo atto</p></main></body></html>`);
+    expect(texts.truncated).toBe(true);
+    expect(texts.text).not.toContain("Ultimo atto");
+  });
+
+  it("reads whole a page made large by its scripts and styles, with what comes after them", async () => {
+    const head = `<script>${"var a = '<p>x';\n".repeat(HTML_LIMITS.chars / 15)}</script><style>${"p{color:red}".repeat(100_000)}</style>`;
+    const html = `<html><head><title>Prezzi</title>${head}<link rel="canonical" href="${site}/prezzi"><meta name="robots" content="noindex"><script type="application/ld+json">{"@type":"WebPage","datePublished":"2026-03-01"}</script></head><body><main><h1>Prezzi</h1>${"<p>Prezzo di un servizio.".repeat(1000)}<p>Ultima riga</p></main></body></html>`;
+    expect(html.length).toBeGreaterThan(HTML_LIMITS.chars);
+    const doc = await extractDocument(Buffer.from(html), { contentType: "text/html", name: "prezzi.html", baseUrl: `${site}/p` });
+    expect(doc.truncated).toBeUndefined();
+    expect(doc).toMatchObject({ canonical: `${site}/prezzi`, noindex: true, published: "2026-03-01" });
+    expect(doc.text).toContain("Ultima riga");
+    // Comments never closed are text, measured in time.
+    const t = performance.now();
+    expect(cutHtml(`<p>x${"<!--x".repeat(400_000)}`).cut).toBe(false);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 
   it("reads a page of very many elements in time", async () => {

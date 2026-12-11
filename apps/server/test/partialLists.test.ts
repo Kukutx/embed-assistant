@@ -117,8 +117,9 @@ const site = {
   /** /p/<name> and /w/a<i> (with its links at the end) hold more elements than a sync reads, for these names. */
   bigPages: [] as string[],
   bigWebsite: [] as string[],
-  /** Those of the large pages that ask not to be indexed. */
+  /** Those of the large pages that ask not to be indexed, and also not to have their links followed. */
   bigNoindex: [] as string[],
+  bigNofollow: [] as string[],
   /** How long a page of the website waits before it answers, by path. */
   delay: (_path: string) => 0,
   /** Paths of the website fetched, in order. */
@@ -200,7 +201,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       const page = /^\/p\/([\w-]+)$/.exec(u.pathname);
       if (page && site.failPages.includes(page[1]!)) return void rs.writeHead(500).end("down");
       if (page && site.gonePages.includes(page[1]!)) return void rs.writeHead(404).end("not found");
-      const noindex = (name: string) => (site.bigNoindex.includes(name) ? `<meta name="robots" content="noindex">` : "");
+      const noindex = (name: string) =>
+        site.bigNofollow.includes(name) ? `<meta name="robots" content="noindex, nofollow">` : site.bigNoindex.includes(name) ? `<meta name="robots" content="noindex">` : "";
       if (page && site.bigPages.includes(page[1]!)) return html(`Page ${page[1]}`, `${noindex(page[1]!)}<p>This is page ${page[1]}, with enough text to be stored and searched.</p>${"<i></i>".repeat(HTML_LIMITS.elements)}<p>The end of page ${page[1]}.</p>`);
       if (page) return html(`Page ${page[1]}`, `<p>This is page ${page[1]}, with enough text to be stored and searched.</p>`);
       if (u.pathname.startsWith("/w/")) {
@@ -627,7 +629,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     for (let i = 0; i < 2; i++) {
       const big = await sync(id);
       expect(big).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "pages_cut", params: { count: 1 } }] });
-      expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8 MB or 100000 elements) and the pages linked only from there, so nothing was removed");
+      expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8 MB (scripts, styles and comments aside), 100000 elements or 200000 texts) and the pages linked only from there, so nothing was removed");
       expect(await docs(id)).toEqual(all);
     }
     expect(await text("a1")).toContain("grown too large to read whole");
@@ -637,6 +639,12 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 1 } }] });
     expect(await docs(id)).toEqual(all);
     site.bigNoindex = [];
+    // One that stores nothing and asks that its links not be followed hides nothing: the read is complete, and the
+    // pages only it linked to go, as for such a page read whole.
+    site.bigNofollow = ["a1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01"]);
+    site.bigNofollow = [];
     site.bigWebsite = [];
     expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
 
@@ -650,7 +658,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     site.bigNoindex = ["3"];
     expect(await sync(list)).toMatchObject({
       status: "succeeded",
-      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8 MB or 100000 elements)",
+      lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8 MB (scripts, styles and comments aside), 100000 elements or 200000 texts)",
       syncNotes: [{ code: "pages_cut", params: { count: 1 } }],
     });
     expect(await docs(list)).toEqual(["1", "2"]);
