@@ -340,8 +340,13 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     });
     const w = tab();
     await until(() => w.$(".ga-suggestion"));
+    listen(w);
     w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => w.$(".ga-msg-assistant .ga-propose"));
+    // Read out once, the question after the answer's words (not first, nor cut off by them).
+    await until(() => w.said.some((x) => x.includes(said)));
+    await tick(80);
+    expect(w.said.filter((x) => x.includes(HO.question))).toEqual([`${IT.answerReady}. ${said} ${HO.question}`]);
     const answer = w.$(".ga-msg-assistant")!;
     expect(answer.querySelector(".ga-content")!.textContent).toBe(said);
     expect(answer.querySelector(".ga-content")!.nextElementSibling!.className).toBe("ga-propose");

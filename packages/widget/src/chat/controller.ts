@@ -8,7 +8,7 @@ import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js
 import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
-import { Human } from "./human.js";
+import { cardTexts, Human } from "./human.js";
 import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type Part, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
@@ -981,8 +981,9 @@ export class ChatController {
         vm.tools = vm.tools.filter((x) => x.title !== this.d.env.t.stepHandoff);
         const open = this.human.offered(vm);
         vm.proposal = { open, texts };
-        // The focus stays where the visitor types; the question is read out once.
-        if (open && !replay) view.announce(texts.question);
+        // The focus stays where the visitor types; the question is read out once, after the answer's words while they are
+        // written (answered(): one announcement, two in a row would cut each other off).
+        if (open && !replay && vm.status !== "streaming") view.announce(texts.question);
         break;
       }
       case "handoff.requested": {
@@ -1009,8 +1010,10 @@ export class ChatController {
   private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = writtenBy(vm)) {
     if (!replay) {
       if (mode) this.d.env.answers = mode;
-      // No text (e.g. only a request for a person): its notice is read out on its own.
-      if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
+      // No text (e.g. only a request for a person): its notice is read out on its own. An open offer's question follows.
+      const said = vm.content ? `${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}` : "";
+      const ask = vm.proposal?.open ? cardTexts(this.d.env, vm.proposal.texts)?.question : "";
+      if (said || ask) this.d.view.announce([said, ask].filter(Boolean).join(" "));
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });
     }
     this.d.view.busy();
