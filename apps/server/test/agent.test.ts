@@ -265,11 +265,12 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const run = await ask(token, conv, "What is the status of order A-42?");
     const evs = await allEvents(run.run.id);
     const types = evs.map((e) => e.type);
-    expect(types).toEqual(expect.arrayContaining(["tool.started", "tool.completed", "message.completed", "message.suggestions", "run.completed"]));
+    expect(types).toEqual(expect.arrayContaining(["tool.started", "tool.completed", "message.completed", "run.completed"]));
+    // An answer from an action alone, with no passage, gets no follow-up questions.
+    expect(types).not.toContain("message.suggestions");
     expect(evs.find((e) => e.type === "tool.started")!.data).toMatchObject({ name: "get_order_status", title: "Checking your order" });
     const answer = evs.find((e) => e.type === "message.completed")!.data.message;
     expect(answer.content).toContain('"status":"shipped"');
-    expect(evs.find((e) => e.type === "message.suggestions")!.data.suggestions).toEqual(["How do I request a refund?", "What about exchanges?"]);
 
     const hit = hits.find((h) => h.url === "/orders/A-42")!;
     expect(hit.method).toBe("GET");
@@ -285,7 +286,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(second.messages.at(-1)).toMatchObject({ role: "tool" });
 
     const msgs = await json(req("GET", `/v1/conversations/${conv}/messages`, { token }), 200);
-    expect(msgs.items.at(-1).suggestions).toHaveLength(2);
+    expect(msgs.items.at(-1).suggestions ?? []).toHaveLength(0);
   });
 
   it("returns validation errors to the model instead of calling the endpoint", async () => {
@@ -368,6 +369,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const titles = retrievals.at(-1)!.data.sources.map((x: { title: string }) => x.title);
     expect(titles).toContain("Warranty");
     expect(retrievals.at(-1)!.data.sources.map((x: { index: number }) => x.index)).toEqual(titles.map((_: unknown, i: number) => i + 1));
+    // An answer from passages gets follow-up questions, without the model's numbering and bullets.
+    expect(evs.find((e) => e.type === "message.suggestions")!.data.suggestions).toEqual(["How do I request a refund?", "What about exchanges?"]);
+    const msgs = await json(req("GET", `/v1/conversations/${conv}/messages`, { token }), 200);
+    expect(msgs.items.at(-1).suggestions).toHaveLength(2);
     // The question shows its language: the search result ends with it (sources are often in another one).
     const turn = model.requests.at(-1)!.messages.at(-1)!;
     expect(turn.role === "tool" && turn.results[0]!.content).toMatch(/\n\n\(Answer in English, the language of the question\.\)$/);

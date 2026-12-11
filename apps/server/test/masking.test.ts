@@ -1165,7 +1165,8 @@ describe.skipIf(!DB)("masking in runs (postgres)", () => {
     await event(await ask(v.token, v.conv, { content: "E adesso cosa devo fare?", context }), "run.completed");
     const run = rec.seen.slice(from);
     const all = run.map((r) => JSON.stringify(r));
-    expect(all.length).toBeGreaterThanOrEqual(3); // query rewriting, the answer, suggestions
+    // Query rewriting and the answer (the search finds no passage here, so no suggestions are asked for).
+    expect(all.length).toBeGreaterThanOrEqual(2);
     for (const r of all) expect(r).not.toMatch(PERSONAL);
     const answer = run.find((r) => JSON.stringify(r.messages).includes("<page_context>"))!;
     const prompt = JSON.stringify(answer.messages);
