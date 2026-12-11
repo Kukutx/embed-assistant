@@ -400,4 +400,27 @@ describe("chunkText long paragraphs", () => {
     // After a run without spaces, cut by length, the next piece starts at the next word.
     expect(chunkText(`${"x".repeat(2500)} ${"ab ".repeat(1000)}`, "T").map((c) => c.content.length)).toEqual([1100, 1100, 300, 1100, 1100, 797]);
   });
+
+  // Rows of a table exported as text: one sentence longer than 1,600 characters, cut word by word.
+  const rows = Array.from({ length: 80 }, (_, i) => `${i + 1};Voce ${i};via Roma ${i};12.3`).join("\n");
+
+  it("does not leave a short piece as a passage of its own before a sentence cut word by word", () => {
+    // A short sentence before it goes with its first words.
+    const first = chunkText(`N. ${rows}`, "T").map((c) => c.content);
+    expect(first[0]).toMatch(/^N\. 1;Voce 0;/);
+    expect(first.map((c) => c.length)).toEqual([1093, 1099, 19]);
+    // A piece of 200 characters or more still ends at its sentence.
+    expect(chunkText(`${"a ".repeat(150)}fine. ${rows}`, "T").map((c) => c.content.length)).toEqual([305, 1098, 1098, 12]);
+  });
+
+  it("does not leave a short piece as a passage of its own before a sentence of 1,100 to 1,600 characters", () => {
+    // With it when both fit within 1,600 characters, else alone.
+    const after = "Altra frase breve. ".repeat(40);
+    expect(chunkText(`Campi da mostrare. ${"parola ".repeat(185)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([1319, 759]);
+    expect(chunkText(`Campi da mostrare. ${"parola ".repeat(225)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([1599, 759]);
+    expect(chunkText(`Campi da mostrare. ${"parola ".repeat(225)}fines. ${after}`, "T").map((c) => c.content.length)).toEqual([18, 1581, 759]);
+    expect(chunkText(`Campi da mostrare. ${"parola ".repeat(227)}fine12345. ${after}`, "T").map((c) => c.content.length)).toEqual([18, 1599, 759]);
+    // A piece of 200 characters or more still ends at its sentence.
+    expect(chunkText(`${"a ".repeat(150)}fine. ${"parola ".repeat(185)}fine. ${after}`, "T").map((c) => c.content.length)).toEqual([305, 1300, 759]);
+  });
 });
