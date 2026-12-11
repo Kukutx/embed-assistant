@@ -53,7 +53,8 @@ test("the picture with text and its rotating hint fit the screen; a tap on a que
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
   await page.clock.runFor(4000);
-  await expect(page.locator(".ga-teaser-text")).toHaveText(Q1);
+  // The hint holds all its lines, the one shown visible.
+  await expect(page.locator(".ga-teaser-text .ga-now")).toHaveText(Q1);
   await page.clock.resume();
   await page.locator(".ga-teaser-text").tap();
   await expect(page.locator(".ga-msg-user").last()).toContainText(Q1);
@@ -73,4 +74,21 @@ test("a long hint beside the picture with text grows upwards and stays on the sc
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(Math.round(box.y + box.height)).toBeLessThanOrEqual(Math.round(button.y + button.height));
   expect(box.y + box.height).toBeLessThanOrEqual(height);
+});
+
+test("beside the picture, a long button text takes two lines on a narrow screen instead of being cut", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  const text = "Ask the town's virtual helper";
+  const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherSize: 64, launcherLabel: text, iconUrl: pictures.still });
+  // A 390 px phone with text at 130 %: 300 px of page.
+  await page.setViewportSize({ width: 300, height: 650 });
+  await page.goto(`/demo?widget=${w.id}`);
+  const label = page.getByRole("button", { name: text }).locator(".ga-launcher-label");
+  await expect(label).toHaveText(text);
+  const fits = await label.evaluate((el) => [el.scrollHeight <= el.clientHeight + 1, el.scrollWidth <= el.clientWidth + 1, Math.round(el.getBoundingClientRect().height)]);
+  expect(fits.slice(0, 2)).toEqual([true, true]);
+  // Two lines, within the screen.
+  expect(fits[2]).toBeGreaterThan(50);
+  const box = await label.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
 });

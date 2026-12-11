@@ -1,4 +1,4 @@
-import { answeringAssistant, buttonPictures, expect, expectAccessible, openPaused, seed, test } from "./helpers.js";
+import { answeringAssistant, buttonPictures, expect, expectAccessible, openPage, openPaused, seed, signIn, test } from "./helpers.js";
 
 // The button styles and hints of 1.0.47 on the demo page, with the real loader: styles, sizes, the greeting on hover
 // and focus, the rotating hint with the suggested questions, the moving image, and reduced motion. Widgets of their
@@ -16,7 +16,8 @@ test.afterAll(async ({ request }) => {
 
 const launcher = (page) => page.locator(".ga-launcher");
 const hint = (page) => page.locator(".ga-teaser");
-const hintText = (page) => page.locator(".ga-teaser-text");
+/** The line the hint shows: the styles' hint holds all its lines, one visible; the loader's holds its one line. */
+const hintText = (page) => page.locator(".ga-teaser-text .ga-now, .ga-teaser-text:not(:has(.ga-line))");
 /** The page's requests for the styles' file. */
 const lookFiles = (page) => {
   const seen = [];
@@ -39,6 +40,36 @@ test("a widget without the new settings fetches no extra file and keeps its butt
   expect(await launcher(page).evaluate((b) => [b.className, b.offsetWidth, b.offsetHeight])).toEqual(["ga-launcher", 56, 56]);
   await page.waitForLoadState("networkidle");
   expect(seen).toEqual([]);
+});
+
+test("settings saved at the values that change nothing fetch no extra file and keep today's button", async ({ page, request }) => {
+  const seen = lookFiles(page);
+  const w = await town.widget(request, { teaserMode: "once", launcherSize: 56, launcherStyle: "icon", teaserOnHover: false, iconUrlAnimated: null });
+  await page.goto(`/demo?widget=${w.id}`);
+  await expect(launcher(page)).toBeVisible();
+  expect(await launcher(page).evaluate((b) => [b.className, b.offsetWidth, b.offsetHeight, b.querySelector("svg").getBoundingClientRect().width])).toEqual(["ga-launcher", 56, 56, 30]);
+  await page.waitForLoadState("networkidle");
+  expect(seen).toEqual([]);
+});
+
+test("a styles file that has not come after 3 s: today's button and hint; coming later, it changes nothing", async ({ page, request }) => {
+  let release;
+  const late = new Promise((r) => (release = r));
+  await page.route(/\/widget\/launcher\.[0-9a-f]{10}\.js$/, async (route) => {
+    await late;
+    await route.continue();
+  });
+  const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town", teaser: "Questions?", teaserDelay: 0 });
+  const t0 = Date.now();
+  await page.goto(`/demo?widget=${w.id}`);
+  await expect(launcher(page)).toBeVisible({ timeout: 6000 });
+  expect(Date.now() - t0).toBeGreaterThan(2500);
+  await expect(launcher(page)).toHaveClass("ga-launcher ga-pill");
+  await expect(page.locator(".ga-teaser-text")).toHaveText("Questions?");
+  release();
+  await page.waitForTimeout(1000);
+  await expect(launcher(page)).toHaveClass("ga-launcher ga-pill");
+  await expect(page.locator(".ga-teaser")).toHaveAttribute("role", "status");
 });
 
 test("each style and size draws its button, with the label as its name", async ({ page, request }) => {
@@ -159,17 +190,93 @@ test("the hint rotates with the suggested questions: 4 s each, a pause, three ro
   expect(await at(8000)).toBeNull();
   expect(await at(4000)).toBeNull();
   expect(await at(60_000)).toBeNull();
-  // Not closed: the next page rotates again.
+  // It has shown: the next page of the tab, a reload too, keeps the button still.
   await page.reload();
   await expect.poll(async () => (await page.clock.runFor(20), launcher(page).isVisible())).toBe(true);
-  expect(await at(1000)).toBe("Questions about the registry office?");
-  // Its ×: gone for the rest of the tab, also on the next page.
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  expect(await at(1000)).toBeNull();
+  expect(await at(30_000)).toBeNull();
+});
+
+test("the rotation shows on the first page of a tab only; a new tab rotates again, and its × ends it there", async ({ page, request, context }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 1, teaserOnHover: true });
+  await openPaused(page, w.id);
+  await page.clock.runFor(1000);
+  await expect(hintText(page)).toHaveText("Questions?");
+  await page.goto(`/demo?widget=${w.id}&page=2`);
+  await expect(launcher(page)).toBeVisible();
+  await page.clock.runFor(20_000);
   await expect(hint(page)).toHaveCount(0);
-  expect(await at(30_000)).toBeNull();
-  await page.reload();
+  // The greeting on hover still shows there.
+  await launcher(page).hover();
+  await expect(hintText(page)).toHaveText("Questions?");
+  // A new tab: its own session, its own rotation.
+  const tab = await context.newPage();
+  await openPaused(tab, w.id);
+  await tab.clock.runFor(1000);
+  await expect(hintText(tab)).toHaveText("Questions?");
+  await tab.getByRole("button", { name: "Dismiss" }).click();
+  await expect(hint(tab)).toHaveCount(0);
+  await tab.clock.runFor(30_000);
+  await expect(hint(tab)).toHaveCount(0);
+  await tab.close();
+});
+
+test("the rotating hint keeps one size while its lines change; a question says what a press does", async ({ page, request }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaser: "Hi!", teaserDelay: 1 });
+  await openPaused(page, w.id);
+  const boxes = [];
+  for (const line of ["Hi!", Q1, Q2]) {
+    await page.clock.runFor(boxes.length ? 4000 : 1000);
+    await expect(hintText(page)).toHaveText(line);
+    // After the hint's short entrance (it runs on real time).
+    await page.waitForTimeout(400);
+    const b = await hint(page).boundingBox();
+    boxes.push([Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]);
+  }
+  expect(boxes[1]).toEqual(boxes[0]);
+  expect(boxes[2]).toEqual(boxes[0]);
+  const press = page.locator(".ga-teaser-text");
+  await expect(press).toHaveAccessibleName(Q2);
+  await expect(press).toHaveAccessibleDescription("Sends the question to the virtual assistant");
+});
+
+test("a page that opens the chat at load shows no hint while the chat comes", async ({ page, request }) => {
+  let release;
+  const late = new Promise((r) => (release = r));
+  await page.route(/\/widget\/assistant\.[0-9a-f]{10}\.js$/, async (route) => {
+    await late;
+    await route.continue();
+  });
+  const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 0, teaserOnHover: true });
+  await page.goto(`/demo?widget=${w.id}&open=true`);
+  await expect(launcher(page)).toBeVisible();
+  await page.waitForTimeout(2500);
+  await expect(hint(page)).toHaveCount(0);
+  release();
+  await expect(launcher(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(hint(page)).toHaveCount(0);
+});
+
+test('data-teaser="" on a page shows no hint there, the rotation and the hover included', async ({ page, request }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 0, teaserOnHover: true });
+  // A page of the demo's site with its own tag.
+  await page.route("**/teaser-off", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="en"><body><main><h1>Page</h1></main><script src="/widget/loader.js" data-widget-id="${w.id}" data-teaser=""></script></body></html>`,
+    }),
+  );
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.goto("/teaser-off");
   await expect.poll(async () => (await page.clock.runFor(20), launcher(page).isVisible())).toBe(true);
-  expect(await at(30_000)).toBeNull();
+  for (let i = 0; i < 6; i++) {
+    await page.clock.runFor(2000);
+    await expect(hint(page)).toHaveCount(0);
+  }
+  await launcher(page).hover();
+  await page.waitForTimeout(300);
+  await expect(hint(page)).toHaveCount(0);
 });
 
 test("opening the chat ends the rotation for the rest of the tab", async ({ page, request }) => {
@@ -316,4 +423,143 @@ test("under reduced motion: the greeting only, still, as today's hint, and no mo
   await expect(hintText(page)).toHaveText("Questions?");
   await expect(launcher(page).locator("img")).toHaveAttribute("src", pictures.still);
   expect(pictures.requested.filter((u) => u.endsWith("/moving.svg"))).toEqual([]);
+});
+
+test("a greeting on hover stays while the pointer rests on the button; the rotation waits, then goes on", async ({ page, request }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 1, teaserOnHover: true });
+  await openPaused(page, w.id);
+  // Round 1 from 1 s to 13 s, then the pause.
+  await page.clock.runFor(13_000);
+  await expect(hint(page)).toHaveCount(0);
+  await launcher(page).hover();
+  await expect(hintText(page)).toHaveText("Questions?");
+  // Round 2 would run from 21 s to 33 s.
+  for (let i = 0; i < 6; i++) {
+    await page.clock.runFor(4000);
+    await expect(hintText(page)).toHaveText("Questions?");
+    await expect(page.locator(".ga-teaser .ga-line")).toHaveCount(1);
+  }
+  await page.mouse.move(5, 5);
+  await page.clock.runFor(1000);
+  await expect(hint(page)).toHaveCount(0);
+  await page.clock.runFor(3000);
+  await expect(hintText(page)).toHaveText("Questions?");
+  await expect(page.locator(".ga-teaser .ga-line")).toHaveCount(3);
+});
+
+test("beside the picture with text: the hint takes the bubble's place, and a pointer resting on the bubble keeps it steady", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town, we are here", iconUrl: pictures.still, teaser: "Hi!", teaserDelay: 1, teaserOnHover: true });
+  await openPaused(page, w.id);
+  const label = launcher(page).locator(".ga-launcher-label");
+  const box = await label.boundingBox();
+  // Shown once by itself: in the bubble's place, the bubble hidden but keeping its room.
+  await page.clock.runFor(1000);
+  await expect(hintText(page)).toHaveText("Hi!");
+  await expect(hint(page)).toHaveAttribute("role", "status");
+  await expect(label).toHaveCSS("visibility", "hidden");
+  expect(await label.boundingBox()).toEqual(box);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(label).toHaveCSS("visibility", "visible");
+  // The pointer on the far end of the bubble (the greeting is shorter): it shows and stays, the button keeps its size.
+  await page.clock.resume();
+  await page.mouse.move(box.x + 8, box.y + box.height / 2);
+  await expect(hintText(page)).toHaveText("Hi!");
+  // Hovered, the button rises by 1 px as today's does (a short transition); then it stays put.
+  await page.waitForTimeout(400);
+  const hovered = await label.boundingBox();
+  expect({ ...hovered, y: 0 }).toEqual({ ...box, y: 0 });
+  expect(Math.abs(hovered.y - box.y)).toBeLessThanOrEqual(1);
+  const seen = [];
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(250);
+    seen.push((await hint(page).count()) > 0);
+  }
+  expect(seen.every(Boolean)).toBe(true);
+  expect(await label.boundingBox()).toEqual(hovered);
+});
+
+for (const position of ["bottom-right", "bottom-left"]) {
+  test(`on a right-to-left page the picture with text keeps its picture in the corner, and its hint does not cover it (${position})`, async ({ page, request }) => {
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.documentElement.setAttribute("dir", "rtl")));
+    const pictures = await buttonPictures(page);
+    const w = await town.widget(request, { position, launcherStyle: "avatar-capsule", launcherLabel: "Ask the town", iconUrl: pictures.still, teaser: "Hello, I am the town's assistant", teaserDelay: 0 });
+    await page.goto(`/demo?widget=${w.id}`);
+    await expect(hint(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    const width = page.viewportSize().width;
+    const disc = await launcher(page).locator(".ga-look-img").boundingBox();
+    const bubble = await hint(page).boundingBox();
+    if (position === "bottom-right") {
+      expect(Math.round(disc.x + disc.width)).toBe(width - 20);
+      expect(bubble.x + bubble.width).toBeLessThanOrEqual(disc.x);
+    } else {
+      expect(Math.round(disc.x)).toBe(20);
+      expect(bubble.x).toBeGreaterThanOrEqual(disc.x + disc.width);
+    }
+    await expect(hint(page)).toHaveCSS("direction", "rtl");
+  });
+}
+
+test("a picture that is not square shows whole inside the circle; a square one fills it", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  // A crest taller than wide (registered after: the later route answers first).
+  await page.route("https://images.example.test/crest.svg", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 96"><path d="M0 0h80v60L40 96 0 60z" fill="#b8860b"/></svg>' }),
+  );
+  for (const [url, fit] of [
+    ["https://images.example.test/crest.svg", "contain"],
+    [pictures.still, "cover"],
+  ]) {
+    const w = await town.widget(request, { launcherStyle: "avatar", launcherSize: 72, iconUrl: url });
+    await page.goto(`/demo?widget=${w.id}`);
+    const img = launcher(page).locator("img");
+    await expect(img).toHaveCSS("object-fit", fit);
+    if (fit === "contain") {
+      // Its corners inside the circle within the ring: the drawn picture's diagonal is at most the inner circle's.
+      const [w2, h2] = await img.evaluate((i) => {
+        const s = getComputedStyle(i);
+        const inner = i.clientWidth - 2 * parseFloat(s.paddingLeft);
+        const r = i.naturalWidth / i.naturalHeight;
+        return r < 1 ? [inner * r, inner] : [inner, inner / r];
+      });
+      // As large as that allows: its corners on the inner circle.
+      expect(Math.hypot(w2, h2)).toBeLessThanOrEqual(72 - 8 + 0.5);
+      expect(Math.hypot(w2, h2)).toBeGreaterThanOrEqual(72 - 8 - 1);
+    }
+  }
+});
+
+test("the console: the help under the button text and the hint message follow the style and the mode; the preview follows the corner", async ({ page, request }) => {
+  await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town" }, { name: "Console capsule e2e" });
+  await signIn(page);
+  await openPage(page, "widgets");
+  await page.locator("tr", { hasText: "Console capsule e2e" }).getByRole("button", { name: "Edit" }).click();
+  const form = page.locator("dialog[open]").last();
+  const style = form.getByLabel("Button style");
+  const shape = form.locator("label", { hasText: /^Button shape/ });
+  const labelHelp = form.locator("label", { hasText: /^Button text/ }).locator(".hint");
+  await expect(labelHelp).toContainText("Shown in a bubble beside the picture");
+  await expect(shape).toBeHidden();
+  await style.selectOption("avatar");
+  await expect(labelHelp).toContainText("names the button for screen readers");
+  await expect(shape).toBeHidden();
+  await style.selectOption("pill");
+  await expect(labelHelp).toContainText("Shown next to the icon");
+  await expect(shape).toBeVisible();
+  const hintHelp = form.locator("label", { hasText: /^Hint message/ }).locator(".hint");
+  await expect(hintHelp).toContainText("once per visit, e.g.");
+  await form.getByLabel("How the hint shows").selectOption("rotate");
+  await expect(hintHelp).toContainText("The first line of the rotating hint, before the suggested questions");
+  await form.getByLabel("Show the hint message on hover").check();
+  await expect(hintHelp).toContainText("and the message shown while the pointer is on the button");
+  await form.getByLabel("How the hint shows").selectOption("");
+  await expect(hintHelp).toContainText("and while the pointer is on the button");
+  // The preview of the picture with text: its text on the page's side of the picture, in either corner.
+  await style.selectOption("avatar-capsule");
+  const preview = form.locator(".wl-launcher.avatar-capsule");
+  const order = () => preview.evaluate((b) => b.querySelector(".wl-disc").getBoundingClientRect().x < b.querySelector(".wl-words").getBoundingClientRect().x);
+  expect(await order()).toBe(false);
+  await form.getByRole("combobox", { name: /^Position\b/ }).selectOption("bottom-left");
+  expect(await order()).toBe(true);
 });

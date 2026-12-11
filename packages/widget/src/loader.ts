@@ -283,9 +283,10 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
     waiting.forEach((fn) => fn(err));
   };
 
-  /** One of the widget's files beside the loader: the chat UI, or the launcher styles (launcher-look.ts). */
-  const addScript = (file: string) =>
+  /** One of the widget's files beside the loader: the chat UI, or the launcher styles (launcher-look.ts, `ms` at most). */
+  const addScript = (file: string, ms?: number) =>
     new Promise<void>((resolve, reject) => {
+      if (ms) setTimeout(reject, ms);
       const s = document.createElement("script");
       s.src = assetBase + file;
       s.async = true;
@@ -474,17 +475,19 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, theme), false);
         // Paused with the chat hidden: no button (the chat UI shows it for a request for a person still open).
         const hide = (cfg.paused || {}).mode == "hide";
-        // The button styles and hints of 1.0.47 are a file of their own, for the widgets that use them; the button
-        // waits for it (else it would change its look on screen).
-        const look = launcher && (theme.launcherStyle || theme.launcherSize || theme.teaserOnHover || theme.iconUrlAnimated || theme.teaserMode);
+        // The button styles and hints of 1.0.47 are a file of their own, for the widgets the server marks; the button
+        // waits for it (else it would change its look on screen), 3 seconds at most.
+        const look = launcher && cfg.launcherLook;
         if (launcher) launcher.hidden = hide || !!look;
         emit("ready");
-        // Paused, also with the button: no hint, it would invite a question nothing answers.
-        const teaser = () => cfg.paused || scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
+        // Paused, also with the button, or opened by the page at load: no hint (it would invite a question nothing
+        // answers, or show while the chat is coming).
+        const teaser = () =>
+          cfg.paused || options.open || options.inline || scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
         if (look)
-          addScript(__LOOK_FILE__)
+          addScript(__LOOK_FILE__, 3e3)
             .then(() => window.__mAiALook!(launcher!, options, cfg, api, teaser))
-            // Not loaded: the button as without the styles.
+            // Not loaded within 3 seconds: the button as without the styles (a file that comes later is ignored).
             .catch(teaser)
             .finally(() => hide || (launcher!.hidden = false));
         if (options.open || options.inline) api.open();

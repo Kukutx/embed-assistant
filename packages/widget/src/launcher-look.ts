@@ -1,19 +1,23 @@
 /**
  * The button styles and moving hints of 1.0.47 (theme launcherStyle, launcherSize, teaserMode, teaserOnHover,
- * iconUrlAnimated): a file of its own, which the loader fetches only for a widget that uses one of them, so the
- * default button weighs what it weighed before. It restyles the button the loader and the chat UI draw (classes and
- * rules only), and shows the hint itself, except a hint shown once without hover: the loader's, as before.
+ * iconUrlAnimated): a file of its own, which the loader fetches only for a widget the server marks (`launcherLook`), so
+ * the default button weighs what it weighed before. It restyles the button the loader and the chat UI draw (classes and
+ * rules only), and shows the hint itself, except a hint shown once without hover beside a round button or a pill: the
+ * loader's, as before.
  *
- * Motion ends by itself or by one control (WCAG 2.2.2): the moving image plays for 5 seconds after the button shows,
- * and longer only beside a rotating hint (it has its close button), or on hover; the hint rotates 3 rounds at most, and its line
- * stays while the pointer is on it or the focus in it; its close button, a press on it or opening the chat ends both
- * for the rest of the browser tab. Under reduced motion nothing moves. What shows on hover also shows on keyboard focus
- * (not when the chat gives the focus back), stays while the pointer is on it and goes with Esc (WCAG 1.4.13). A paused
- * widget shows no hint; one for signed-in people only shows the greeting alone.
+ * What starts by itself happens once in a browser tab (WCAG 2.2.2): the moving image plays for 5 seconds after the
+ * button shows, and longer only beside a rotating hint (it has its close button), or on hover; the hint rotates 3 rounds
+ * at most, and its line stays while the pointer is on it or the focus in it. Once a hint has shown, or its close button,
+ * a press on it or opening the chat ended it, later pages of the tab show the still button. Under reduced motion nothing
+ * moves. What shows on hover also shows on keyboard focus (not when the chat gives the focus back), stays while the
+ * pointer or the focus is on the button or on it, with no timer of its own, and goes with Esc (WCAG 1.4.13); a rotation
+ * waits for it to go. No hint while paused, when the page opens the chat at load, or when the page's own hint is empty
+ * (`data-teaser=""`); one for signed-in people only shows the greeting alone.
  */
 import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import type { Locale } from "./i18n/index.js";
 import { LAUNCHER_TEXTS, ships } from "./i18n/launcher.js";
+import { ASK_TEXTS } from "./i18n/look.js";
 import { localized } from "./i18n/versions.js";
 import { SYSTEM_FONT } from "./presets.js";
 import { safeImageUrl, type LauncherLook } from "./shared.js";
@@ -31,50 +35,59 @@ const SHADOW = "var(--ga-launcher-shadow,0 6px 24px rgba(0,0,0,.18),0 2px 6px rg
 const CARD_SHADOW = "0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1)";
 const ACCENT_BG = "var(--ga-launcher-bg,var(--ga-accent))";
 const ACCENT_FG = "var(--ga-launcher-fg,var(--ga-accent-text))";
+const SIZE = "var(--ga-launcher-size,56px)";
 // The ring of a picture button, inside its size (an image draws it as its own border and padding): the button keeps
 // the page's offsets, and the focus ring outside it stays distinct from it. The halo is the loader's focus ring.
 const RING = "inset 0 0 0 2px var(--ga-accent),inset 0 0 0 4px var(--ga-bg,#fff)";
 const HALO = "0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)";
 // The capsule's hint, beside the button: centred on it while it is shorter, its bottom on the button's when taller, so
 // a long line grows upwards and stays on the screen.
-const SHIFT = "min(50%,var(--ga-launcher-size,56px)/2)";
+const SHIFT = `min(50%,${SIZE}/2)`;
 
-/** The rules of the styles (`size`: the rule of a size besides 56 px); the button keeps the loader's rules, these win by specificity (`:host` first). */
-function lookCss(side: string, size: string): string {
-  const dir = side == "left" ? "row" : "row-reverse";
+/**
+ * The rules of the styles (`size`: the rule of a size besides 56 px); the button keeps the loader's rules, these win by
+ * specificity (`:host` first). The picture with text keeps its picture in the window's corner in either direction of
+ * the page (`rtl`): its bubble and its hint are on the page's side of it, their text in the page's direction.
+ */
+function lookCss(side: string, rtl: boolean, size: string): string {
+  const dir = (side == "left") != rtl ? "row" : "row-reverse";
   const from = side == "left" ? "-8px" : "8px";
   return /* css */ `${size}
-:host .ga-launcher.ga-pill{height:calc(var(--ga-launcher-size,56px) - 4px)}
-:host .ga-l-icon .ga-look-icon svg,:host .ga-l-icon .ga-look-img,:host .ga-l-avatar .ga-look-icon svg,:host .ga-l-capsule .ga-look-icon svg{width:calc(var(--ga-launcher-size,56px)*.54);height:calc(var(--ga-launcher-size,56px)*.54)}
-:host .ga-l-icon.ga-launcher,:host .ga-l-avatar.ga-launcher{width:var(--ga-launcher-size,56px);height:var(--ga-launcher-size,56px);padding:0;display:grid;border-radius:var(--ga-launcher-radius,50%)}
+:host .ga-launcher.ga-pill{height:calc(${SIZE} - 4px)}
+:host .ga-l-icon .ga-look-icon svg,:host .ga-l-icon .ga-look-img,:host .ga-l-avatar .ga-look-icon svg,:host .ga-l-capsule .ga-look-icon svg{width:calc(${SIZE}*15/28);height:calc(${SIZE}*15/28)}
+:host .ga-l-icon.ga-launcher,:host .ga-l-avatar.ga-launcher{width:${SIZE};height:${SIZE};padding:0;display:grid;border-radius:var(--ga-launcher-radius,50%)}
 :host .ga-l-icon .ga-launcher-label,:host .ga-l-avatar .ga-launcher-label{display:none}
 :host .ga-l-pill.ga-launcher{width:auto;border-radius:var(--ga-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;display:flex;align-items:center;gap:8px;
-font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px);height:calc(var(--ga-launcher-size,56px) - 4px)}
+font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px);height:calc(${SIZE} - 4px)}
 :host .ga-l-pill .ga-look-icon svg,:host .ga-l-pill .ga-look-img{width:22px;height:22px}
 :host .ga-l-pill:not(.ga-pill)[aria-expanded=false]::after,:host .ga-l-capsule:not(.ga-pill)[aria-expanded=false]::after{content:attr(data-ga-name)}
-:host .ga-l-pill::after,:host .ga-l-capsule::after{overflow:hidden;text-overflow:ellipsis}
+:host .ga-l-pill::after{overflow:hidden;text-overflow:ellipsis}
 :host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:${RING},${SHADOW}}
 :host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:100%;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
 object-fit:cover;background:var(--ga-bg,#fff)}
-:host([data-ga-scheme=dark]) .ga-l-avatar .ga-look-img,:host([data-ga-scheme=dark]) .ga-l-capsule .ga-look-img{background:var(--ga-surface,#25272c)}
-:host .ga-l-capsule.ga-launcher{width:auto;height:var(--ga-launcher-size,56px);max-width:calc(100vw - 40px);padding:0;display:flex;flex-direction:${dir};align-items:center;gap:12px;
-background:none;border:0;box-shadow:none;border-radius:calc(var(--ga-launcher-size,56px)/2);color:var(--ga-fg,#16181d)}
-:host .ga-l-capsule>.ga-look-img,:host .ga-l-capsule>.ga-look-icon{flex:none;box-sizing:border-box;width:var(--ga-launcher-size,56px);height:var(--ga-launcher-size,56px);border-radius:50%;box-shadow:${SHADOW}}
+:host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{object-fit:contain;background:#fff;padding:calc((${SIZE} - 4px - var(--ga-fit)*(${SIZE} - 8px))/2)}
+:host([data-ga-scheme=dark]) .ga-l-avatar .ga-look-img:not(.ga-fit),:host([data-ga-scheme=dark]) .ga-l-capsule .ga-look-img:not(.ga-fit){background:var(--ga-surface,#25272c)}
+:host .ga-l-capsule.ga-launcher{width:auto;height:${SIZE};max-width:calc(100vw - 40px);padding:0;display:flex;flex-direction:${dir};align-items:center;gap:12px;
+background:none;border:0;box-shadow:none;border-radius:calc(${SIZE}/2);color:var(--ga-fg,#16181d);white-space:normal}
+:host .ga-l-capsule>.ga-look-img,:host .ga-l-capsule>.ga-look-icon{flex:none;box-sizing:border-box;width:${SIZE};height:${SIZE};border-radius:50%;box-shadow:${SHADOW}}
 :host .ga-l-capsule>.ga-look-icon{border:var(--ga-launcher-border,none);background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${RING},${SHADOW}}
 :host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule:not(.ga-pill)::after{min-width:0;padding:11px 16px;border-radius:var(--ga-launcher-pill-radius,26px);
-background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:${CARD_SHADOW};font:600 15px/1.2 ${FONT};white-space:nowrap}
+background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:${CARD_SHADOW};font:600 15px/1.2 ${FONT};
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word;text-wrap:balance}
 :host([data-ga-scheme=dark]) .ga-l-capsule .ga-launcher-label,:host([data-ga-scheme=dark]) .ga-l-capsule::after{background:var(--ga-surface,#25272c);color:var(--ga-fg,#ececee)}
-:host .ga-l-capsule.ga-hint-on .ga-launcher-label,:host .ga-l-capsule.ga-hint-on::after{display:none}
+:host .ga-l-capsule.ga-hint-on .ga-launcher-label,:host .ga-l-capsule.ga-hint-on::after{visibility:hidden}
 :host .ga-l-capsule:focus-visible{box-shadow:${HALO}}
 :host .ga-l-avatar:focus-visible{box-shadow:${RING},${HALO}}
-:host .ga-l-capsule[aria-expanded=true]{width:var(--ga-launcher-size,56px);display:grid;place-items:center;border-radius:50%;background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${SHADOW}}
-:host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + var(--ga-launcher-size,56px) + 12px);bottom:calc(var(--ga-offset-y,20px) + var(--ga-launcher-size,56px)/2);
+:host .ga-l-capsule[aria-expanded=true]{width:${SIZE};display:grid;place-items:center;border-radius:50%;background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${SHADOW}}
+:host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + ${SIZE} + 12px);bottom:calc(var(--ga-offset-y,20px) + ${SIZE}/2);
 transform:translateY(${SHIFT});align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
-max-width:min(300px,calc(100vw - 52px - var(--ga-offset-x,20px) - var(--ga-launcher-size,56px)));animation:ga-capsule-in .2s ease-out}
-.ga-line{display:block;animation:ga-line-in .25s ease-out}
+max-width:min(300px,calc(100vw - 52px - var(--ga-offset-x,20px) - ${SIZE}));animation:ga-capsule-in .2s ease-out}
+.ga-lines{display:grid}
+.ga-line{grid-area:1/1;visibility:hidden}
+.ga-line.ga-now{visibility:visible;animation:ga-line-in .25s ease-out}
 @keyframes ga-capsule-in{from{opacity:0;transform:translate(${from},${SHIFT})}to{opacity:1;transform:translateY(${SHIFT})}}
 @keyframes ga-line-in{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){:host .ga-l-capsule~.ga-teaser,.ga-line{animation:none}}
+@media (prefers-reduced-motion:reduce){:host .ga-l-capsule~.ga-teaser,.ga-line.ga-now{animation:none}}
 @media (forced-colors:active){:host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule::after{border:1px solid CanvasText}}`;
 }
 
@@ -91,13 +104,15 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   const label = (options.launcherLabel ?? t.launcherLabel ?? "").trim();
   // Absent: as before 1.0.47, a pill when there is a label.
   const style = t.launcherStyle ?? (label ? "pill" : "icon");
+  const capsule = style == "avatar-capsule";
   const side = (options.position ?? t.position) == "bottom-left" ? "left" : "right";
   const size = SIZES.includes(t.launcherSize ?? 0) ? `:host([data-m-ai-a]){--ga-launcher-size:${t.launcherSize}px}` : "";
-  launcher.classList.add(`ga-l-${style == "avatar-capsule" ? "capsule" : style}`);
-  setStyle(root, "launcher-look", lookCss(side, size));
+  launcher.classList.add(`ga-l-${capsule ? "capsule" : style}`);
+  setStyle(root, "launcher-look", lookCss(side, getComputedStyle(launcher).direction == "rtl", size));
+  const known = (ships(lang) ? lang : "en") as Locale;
 
   const reduce = !!matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  // The hint's mark for this tab, the loader's: "1" once it was shown (once), closed, or the chat opened.
+  // The hint's mark for this tab, the loader's: "1" once a hint has shown, was closed, or the chat was opened.
   const key = `m-ai-a:teaser:${options.widgetId}`;
   const done = () => {
     try {
@@ -113,16 +128,18 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       /* storage blocked */
     }
   };
-  // Closed or opened in this tab: nothing moves any more, nothing comes back by itself.
+  // A hint already shown, closed or followed in this tab: nothing moves any more, nothing comes back by itself.
   let still = done();
 
   // ------------------------------------------------------------ texts
-  // Paused (the chat says so once opened): no hint at all, it would invite a question nothing answers.
-  const paused = !!cfg.paused;
-  const greeting = paused ? "" : (options.teaser ?? t.teaser ?? "").trim().slice(0, 140);
+  // No hint at all while paused (the chat says so once opened: it would invite a question nothing answers), when the
+  // page opens the chat at load (data-open: the chat is coming), or when the page's own hint is empty (data-teaser="",
+  // that page's opt-out, the rotation included).
+  const quiet = !!cfg.paused || options.open || !!options.inline || options.teaser?.trim() === "";
+  const greeting = quiet ? "" : (options.teaser ?? t.teaser ?? "").trim().slice(0, 140);
   // The suggested questions in the visitor's language, those the start screen shows (only quotes: those quotes answer).
   // None for a widget for signed-in people only: a signed-out visitor's question stops at the sign-in message.
-  const a = cfg.assistant && !paused && cfg.access != "signed-in" ? localized(cfg, lang).assistant : null;
+  const a = cfg.assistant && !quiet && cfg.access != "signed-in" ? localized(cfg, lang).assistant : null;
   const questions = (a?.suggestions || [])
     .map((q, i) => (cfg.answerMode != "quotes" || a!.suggestionsQuotesReady?.[i] === true ? q.trim() : ""))
     .filter(Boolean)
@@ -135,13 +152,35 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   const hover = t.teaserOnHover === true && !!greeting;
   const delay = Math.max(0, Math.min(120, options.teaserDelay ?? t.teaserDelay ?? 8)) * 1000;
 
+  // ------------------------------------------------------------ pictures
+  /** A picture that is not square shows whole inside the round button, on white; a square one fills it. */
+  const fitted = new WeakSet<HTMLImageElement>();
+  function fit(img: HTMLImageElement) {
+    if (fitted.has(img)) return;
+    fitted.add(img);
+    const go = () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      const m = Math.min(w, h) / Math.max(w, h);
+      // Its diagonal on the circle inside the ring.
+      if (m < 0.95) img.classList.add("ga-fit"), img.style.setProperty("--ga-fit", (1 / Math.hypot(1, m)).toFixed(3));
+    };
+    if (img.complete) go();
+    else img.addEventListener("load", go, { once: true });
+  }
+  const round = style == "avatar" || capsule;
+  const fitAll = () => round && launcher.querySelectorAll<HTMLImageElement>("img.ga-look-img").forEach(fit);
+  fitAll();
+
   // ------------------------------------------------------------ moving image
   const movingUrl = reduce ? null : safeImageUrl(t.iconUrlAnimated, options.apiBase);
   let moving: HTMLImageElement | null = null;
   /** The image at rest the moving one stands in for (the chat UI may draw the button again meanwhile). */
   let rest: Element | null = null;
   const until = Date.now() + MOTION_MS;
+  /** The pointer on the button; the focus on it. */
   let hovered = false;
+  let focused = false;
   /** The hint on screen: "auto" (by itself, with its close button) or "hover" (pointer or focus); null without one. */
   let shown: "auto" | "hover" | null = null;
   // Open: the chat UI marks the button so (the loader's own state is not shared).
@@ -178,18 +217,24 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       // Loaded once: later loads are its restarts.
       img.onload = img.onerror = null;
       moving = img;
+      if (round) fit(img);
       paint();
     };
     img.onerror = () => (img.onload = img.onerror = null);
     img.src = movingUrl;
     setTimeout(paint, MOTION_MS + 50);
-    // The chat UI draws the button again (opened, closed, a badge): the moving image goes back in while it may move.
-    new MutationObserver(paint).observe(launcher, { childList: true });
   }
+  // The chat UI draws the button again (opened, closed, a badge): the picture is fitted again, and the moving image goes
+  // back in while it may move.
+  if (round || movingUrl)
+    new MutationObserver(() => {
+      fitAll();
+      paint();
+    }).observe(launcher, { childList: true });
 
   // ------------------------------------------------------------ the hint
-  /** Its own hint: rotating, with hover, or a question alone; else the loader's (the greeting once, as without these styles). */
-  const own = rotate || hover || single != greeting;
+  /** Its own hint: rotating, with hover, a question alone, or beside the picture with text (in its bubble's place); else the loader's. */
+  const own = rotate || hover || single != greeting || capsule;
   let hint: HTMLDivElement | null = null;
   let body: HTMLButtonElement | null = null;
   let line = 0;
@@ -198,8 +243,9 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   /** The pointer on the hint, the focus in it: its line stays (nobody presses a question they have not read). */
   let onHint = false;
   let focusIn = false;
-  /** A change of line waits for them to leave. */
+  /** A change of line waits until the hint is let go, and a hover hint has gone. */
   let due = false;
+  const held = () => onHint || focusIn || (shown == "hover" && (hovered || focused));
 
   function hide() {
     clearTimeout(leave);
@@ -209,6 +255,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     onHint = focusIn = false;
     launcher.classList.remove("ga-hint-on");
     paint();
+    if (!still) resume();
   }
   /** Ends the hint for this tab: its close button, Esc in the widget, a press on it, or the chat opened. */
   function end() {
@@ -217,10 +264,14 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     remember();
     hide();
   }
-  /** Shows `text` (line `at` of `lines`) in the hint, made when there is none. */
-  function show(text: string, at: number, kind: "auto" | "hover", status = false) {
+  /**
+   * Shows line `at` of `lines` in the hint, made when there is none (or one of the other kind is there). A rotating hint
+   * holds all its lines, one at a time, so its box is the longest line's from the first: only the text changes.
+   */
+  function show(at: number, kind: "auto" | "hover", status = false) {
     if (!canShow()) return;
     clearTimeout(leave);
+    if (hint && shown != kind) hint.remove(), (hint = null);
     if (!hint) {
       hint = document.createElement("div");
       hint.className = "ga-teaser";
@@ -229,6 +280,15 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       body = document.createElement("button");
       body.type = "button";
       body.className = "ga-teaser-text";
+      const box = document.createElement("span");
+      box.className = "ga-lines";
+      for (const text of kind == "auto" && rotate ? lines : [lines[at]!]) {
+        const span = document.createElement("span");
+        span.className = "ga-line";
+        span.textContent = text;
+        box.append(span);
+      }
+      body.append(box);
       // The greeting opens the chat; a question is asked, through the API a site's own button uses. The hint goes at
       // once (the chat's code may still be on its way) and, followed, does not come back in this tab.
       body.addEventListener("click", () => {
@@ -237,13 +297,18 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
         if (question) api.ask(question);
         else api.open();
       });
+      // What a press on a question does, read as its description (the greeting only opens the chat).
+      const ask = document.createElement("span");
+      ask.id = "ga-ask";
+      ask.hidden = true;
+      ask.textContent = ASK_TEXTS[known];
       const close = document.createElement("button");
       close.type = "button";
       close.className = "ga-teaser-close";
       close.textContent = "×";
-      close.setAttribute("aria-label", LAUNCHER_TEXTS[(ships(lang) ? lang : "en") as Locale][1]);
+      close.setAttribute("aria-label", LAUNCHER_TEXTS[known][1]);
       close.addEventListener("click", end);
-      hint.append(body, close);
+      hint.append(body, close, ask);
       hint.addEventListener("pointerenter", () => {
         onHint = true;
         clearTimeout(leave);
@@ -251,67 +316,64 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       hint.addEventListener("pointerleave", () => {
         onHint = false;
         away();
-        resume();
       });
       hint.addEventListener("focusin", () => (focusIn = true));
       hint.addEventListener("focusout", (e) => {
-        if (!hint?.contains(e.relatedTarget as Node | null)) {
-          focusIn = false;
-          resume();
-        }
-        blur(e);
+        const to = e.relatedTarget as Node | null;
+        if (hint?.contains(to)) return;
+        focusIn = false;
+        if (to === launcher) resume();
+        else away();
       });
       launcher.after(hint);
     }
     line = at;
-    const span = document.createElement("span");
-    span.className = "ga-line";
-    span.textContent = text;
-    body!.replaceChildren(span);
+    const spans = body!.querySelectorAll(".ga-line");
+    spans.forEach((s, i) => s.classList.toggle("ga-now", spans.length == 1 || i == at));
+    if (line > 0 || !greeting) body!.setAttribute("aria-describedby", "ga-ask");
+    else body!.removeAttribute("aria-describedby");
     shown = kind;
     launcher.classList.add("ga-hint-on");
     paint();
   }
-  /** The pointer or the focus left the button and the hint: a hover hint goes a second later. */
+  /** The pointer or the focus left the button or the hint: a hover hint goes a second after both have left. */
   function away() {
-    hovered = false;
     paint();
-    if (shown == "hover") leave = setTimeout(hide, LEAVE_MS);
-  }
-  function blur(e: FocusEvent) {
-    const to = e.relatedTarget as Node | null;
-    if (!to || (to !== launcher && !hint?.contains(to))) away();
+    if (shown == "hover" && !held()) clearTimeout(leave), (leave = setTimeout(hide, LEAVE_MS));
+    resume();
   }
 
   // Rotation: each line LINE_MS, then PAUSE_MS without, ROUNDS rounds at most; `once`: the greeting, as the loader's.
-  let round = 0;
+  let rounds = 0;
   let next = 0;
   function step() {
-    if (still || done() || !canShow()) return;
-    // Held: no new line, no end of the round, until the pointer and the focus have left the hint.
-    if (onHint || focusIn) return void (due = true);
+    if (still || !canShow()) return;
+    // Held: no new line, no end of the round, until the hint is let go and a hover hint has gone.
+    if (held()) return void (due = true);
     if (next < lines.length) {
-      show(lines[next]!, next, "auto");
+      show(next, "auto");
+      // It has shown: later pages of the tab do not rotate again.
+      remember();
       next++;
       timer = setTimeout(step, LINE_MS);
     } else {
       next = 0;
       hide();
-      if (++round < ROUNDS) timer = setTimeout(step, PAUSE_MS);
+      if (++rounds < ROUNDS) timer = setTimeout(step, PAUSE_MS);
     }
   }
-  /** Released: the line shown gets its full time again before the next one. */
+  /** Let go: the line shown gets its full time again before the next one. */
   function resume() {
-    if (!due || onHint || focusIn) return;
+    if (!due || held()) return;
     due = false;
     timer = setTimeout(step, LINE_MS);
   }
-  if (!own) teaser();
+  if (!own) quiet || teaser();
   else if (!still)
     timer = setTimeout(() => {
       if (rotate) return step();
       if (!single || done() || !canShow()) return;
-      show(single, lines.indexOf(single), "auto", true);
+      show(0, "auto", true);
       // Shown once per tab, as the loader's.
       remember();
     }, delay);
@@ -322,11 +384,15 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     launcher.addEventListener("pointerenter", (e) => {
       if (e.pointerType == "touch") return;
       hovered = true;
-      if (hover && !shown) show(greeting, 0, "hover");
+      if (hover && !shown) show(0, "hover");
       else clearTimeout(leave);
       paint();
     });
-    launcher.addEventListener("pointerleave", (e) => e.pointerType != "touch" && away());
+    launcher.addEventListener("pointerleave", (e) => {
+      if (e.pointerType == "touch") return;
+      hovered = false;
+      away();
+    });
   }
   if (hover) {
     // The chat closed from the keyboard gives the focus back to the button (app.ts close(), right after its event):
@@ -337,15 +403,20 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       queueMicrotask(() => (back = false));
     });
     launcher.addEventListener("focus", () => {
+      focused = true;
       let keyboard = true;
       try {
         keyboard = launcher.matches(":focus-visible");
       } catch {
         /* a browser without :focus-visible */
       }
-      if (keyboard && !back && !shown) show(greeting, 0, "hover");
+      if (keyboard && !back && !shown) show(0, "hover");
+      else clearTimeout(leave);
     });
-    launcher.addEventListener("blur", blur);
+    launcher.addEventListener("blur", (e) => {
+      focused = false;
+      if (!hint?.contains(e.relatedTarget as Node | null)) away();
+    });
   }
   // Esc: a hover hint goes wherever the focus is; in the widget, Esc closes whatever hint shows (as its button).
   if (own)

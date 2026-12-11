@@ -25,6 +25,8 @@ const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => 
 let lookRequests: number;
 let lookMode: "load" | "fail" | "hold";
 let held: HTMLScriptElement | undefined;
+/** The chat UI's file never arrives (the chat is still on its way). */
+let holdApp: boolean;
 const release = () => held!.onload!(new Event("load"));
 let images: HTMLImageElement[];
 
@@ -33,9 +35,13 @@ const KEY = `m-ai-a:teaser:${WIDGET}`;
 const STILL = "https://cdn.example.org/still.png";
 const MOVING = "https://cdn.example.org/moving.webp";
 
+/** The button settings of 1.0.47: a theme with one of them is marked by the server (`launcherLook`, its rule is tested there). */
+const NEW = ["launcherStyle", "launcherSize", "teaserMode", "teaserOnHover", "iconUrlAnimated"];
+
 async function load(theme: Record<string, unknown> = {}, extra: Record<string, unknown> = {}, attrs: Record<string, string> = {}) {
   config = {
     theme: { accentColor: "#2563eb", position: "bottom-right", ...theme },
+    ...(NEW.some((k) => k in theme) ? { launcherLook: true } : {}),
     defaultLocale: null,
     features: {},
     assistant: { name: "Assistente", greeting: "", placeholder: "", disclaimer: "", suggestions: ["Orari?", "Tari?"] },
@@ -55,7 +61,8 @@ const api = () => window.MAiA as MAiAApi;
 const host = () => document.querySelector<HTMLElement>("[data-m-ai-a]")!;
 const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ga-launcher")!;
 const hint = () => host().shadowRoot!.querySelector<HTMLElement>(".ga-teaser");
-const hintText = () => hint()?.querySelector(".ga-teaser-text")?.textContent ?? null;
+/** The line the hint shows (the styles' hint holds its lines, one visible; the loader's, its text). */
+const hintText = () => (hint()?.querySelector(".ga-teaser-text .ga-now") ?? hint()?.querySelector(".ga-teaser-text"))?.textContent ?? null;
 const lookSheet = () =>
   host()
     .shadowRoot!.adoptedStyleSheets.filter((s) => (s as CSSStyleSheet & { gaName?: string }).gaName === "launcher-look")
@@ -97,9 +104,11 @@ beforeEach(() => {
   lookRequests = 0;
   lookMode = "load";
   held = undefined;
+  holdApp = false;
   images = [];
   const append = document.head.appendChild.bind(document.head);
   vi.spyOn(document.head, "appendChild").mockImplementation(<T extends Node>(n: T): T => {
+    if (holdApp && n instanceof HTMLScriptElement && n.src.endsWith("/widget/assistant.test.js")) return n;
     if (!(n instanceof HTMLScriptElement) || !n.src.endsWith("/widget/launcher.test.js")) return append(n);
     lookRequests++;
     if (lookMode == "hold") held = n;
@@ -119,7 +128,7 @@ afterEach(() => {
   } catch {
     /* already gone */
   }
-  for (const k of ["MAiA", "__mAiAMount"]) delete g[k];
+  for (const k of ["MAiA", "__mAiAMount", "MAiAConfig"]) delete g[k];
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -150,10 +159,16 @@ describe("a widget that sets none of the 1.0.47 button settings", () => {
     expect(lookRequests).toBe(0);
   });
 
-  it("teaserOnHover off, as saved by the console, fetches no extra file either", async () => {
-    await load({ teaserOnHover: false, iconUrlAnimated: null });
+  it("the loader reads only the server's mark: settings at the values that change nothing fetch no extra file", async () => {
+    // As the server serves them: no mark (it leaves such values out; an older server has none of these settings).
+    await load({ teaserMode: "once", launcherSize: 56, launcherStyle: "icon", teaserOnHover: false, iconUrlAnimated: null }, { launcherLook: undefined });
     expect(lookRequests).toBe(0);
     expect(launcher().className).toBe("ga-launcher");
+    expect(launcher().hidden).toBe(false);
+    api().destroy();
+    // The mark alone fetches it.
+    await load({}, { launcherLook: true });
+    expect(lookRequests).toBe(1);
   });
 });
 
@@ -258,8 +273,34 @@ describe("rotating hint (teaserMode rotate)", () => {
     expect(hint()).toBeNull();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(hint()).toBeNull();
-    // Not closed: the next page rotates again (three rounds a page).
+  });
+
+  it("rotates on the first page of the tab only: later pages keep the button still, the greeting still shows on hover", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    await load({ ...rotating, teaserOnHover: true, launcherStyle: "avatar", iconUrl: STILL, iconUrlAnimated: MOVING });
     expect(sessionStorage.getItem(KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hintText()).toBe("Ciao!");
+    // Marked as it shows, not only when closed or followed; this page goes on with its rounds.
+    expect(sessionStorage.getItem(KEY)).toBe("1");
+    expect(await timeline([4000, 8000])).toEqual(["Orari?", "Tari?"]);
+    api().destroy();
+    images = [];
+    // The next page of the tab (a reload too): nothing rotates, the moving image is not even fetched.
+    await load({ ...rotating, teaserOnHover: true, launcherStyle: "avatar", iconUrl: STILL, iconUrlAnimated: MOVING });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hint()).toBeNull();
+    expect(images.some((i) => i.src == MOVING)).toBe(false);
+    pointer(launcher(), "pointerenter");
+    expect(hintText()).toBe("Ciao!");
+    expect(buttonImage()).toBe(STILL);
+    api().destroy();
+    // A new tab (its own session storage): it rotates again.
+    sessionStorage.clear();
+    await load(rotating);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hintText()).toBe("Ciao!");
   });
 
   it("its × ends it for the rest of the tab, on the next page too", async () => {
@@ -334,6 +375,7 @@ describe("rotating hint (teaserMode rotate)", () => {
     await load(rotating, { answerMode: "quotes", assistant: { name: "A", greeting: "", placeholder: "", disclaimer: "", suggestions: ["Orari?", "Tari?"], suggestionsQuotesReady: [false, true] } });
     expect(await timeline([2000, 6000, 10000])).toEqual(["Ciao!", "Tari?", null]);
     api().destroy();
+    sessionStorage.clear();
     await load(rotating, { answerMode: "quotes", assistant: { name: "A", greeting: "", placeholder: "", disclaimer: "", suggestions: ["Orari?"], suggestionsQuotesReady: [false] } });
     await vi.advanceTimersByTimeAsync(2000);
     expect(hintText()).toBe("Ciao!");
@@ -634,5 +676,207 @@ describe("the greeting on hover and keyboard focus (teaserOnHover)", () => {
     expect(hintText()).toBe("Ciao!");
     expect(hint()!.getAttribute("role")).toBe("status");
     expect(sessionStorage.getItem(KEY)).toBe("1");
+  });
+});
+
+describe("after the review of 1.0.47", () => {
+  const rotating = { teaserMode: "rotate", teaser: "Ciao!", teaserDelay: 2 };
+  const capsule = { launcherStyle: "avatar-capsule", launcherLabel: "Chiedi a noi", iconUrl: STILL };
+  /** As in a browser that shows the focus ring: happy-dom matches :focus-visible on the document's active element only. */
+  const keyboardFocus = () => {
+    const l = launcher();
+    const matches = l.matches.bind(l);
+    l.matches = (s: string) => s == ":focus-visible" || matches(s);
+    l.focus();
+  };
+
+  it("a greeting shown on hover stays while the pointer rests on the button; the rotation waits for it, then goes on", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    await load({ ...rotating, teaserOnHover: true });
+    // Round 1 from 2 s to 14 s, then the pause; round 2 would show from 22 s to 34 s.
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(hint()).toBeNull();
+    pointer(launcher(), "pointerenter");
+    const greeting = hint();
+    expect(hintText()).toBe("Ciao!");
+    await vi.advanceTimersByTimeAsync(30_000);
+    // The same hover hint, neither replaced by a line nor removed at a round's end.
+    expect(hint()).toBe(greeting);
+    expect(hintText()).toBe("Ciao!");
+    pointer(launcher(), "pointerleave");
+    await vi.advanceTimersByTimeAsync(LEAVE_MS);
+    expect(hint()).toBeNull();
+    // A line's time after the pointer left, the rotation goes on with its round.
+    await vi.advanceTimersByTimeAsync(LINE_MS - LEAVE_MS - 1);
+    expect(hint()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hintText()).toBe("Ciao!");
+    expect(hint()!.querySelectorAll(".ga-line")).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(LINE_MS);
+    expect(hintText()).toBe("Orari?");
+  });
+
+  it("a greeting shown on keyboard focus stays while the focus is on the button, also over a rotating line's time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    await load({ ...rotating, teaserOnHover: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    keyboardFocus();
+    const greeting = hint();
+    expect(hintText()).toBe("Ciao!");
+    // The rotation would start at 2 s.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hint()).toBe(greeting);
+    // The pointer passing over the button and away does not take it while the focus stays.
+    pointer(launcher(), "pointerenter");
+    pointer(launcher(), "pointerleave");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hint()).toBe(greeting);
+    outside.focus();
+    await vi.advanceTimersByTimeAsync(LEAVE_MS);
+    expect(hint()).toBeNull();
+    await vi.advanceTimersByTimeAsync(LINE_MS - LEAVE_MS);
+    expect(hintText()).toBe("Ciao!");
+    expect(hint()!.querySelectorAll(".ga-line")).toHaveLength(3);
+  });
+
+  it("beside the picture with text, the bubble keeps its place under the hint (the button does not shrink under the pointer)", async () => {
+    await load({ ...capsule, teaserOnHover: true, teaser: "Ciao!", teaserDelay: 120 });
+    expect(lookSheet()).toMatch(/\.ga-l-capsule\.ga-hint-on \.ga-launcher-label[^{]*\{\s*visibility: ?hidden/);
+    expect(lookSheet()).not.toMatch(/\.ga-hint-on[^{]*\{[^}]*display: ?none/);
+  });
+
+  it("beside the picture with text, the hint shown once takes the bubble's place: its own hint, as the loader's", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const app = recordingApp();
+    await load({ ...capsule, teaser: "Ciao!", teaserDelay: 1 });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(hint()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hintText()).toBe("Ciao!");
+    expect(hint()!.getAttribute("role")).toBe("status");
+    expect(launcher().classList.contains("ga-hint-on")).toBe(true);
+    expect(sessionStorage.getItem(KEY)).toBe("1");
+    hint()!.querySelector<HTMLButtonElement>(".ga-teaser-text")!.click();
+    await settle();
+    expect(app.opened()).toBe(1);
+    expect(hint()).toBeNull();
+    expect(launcher().classList.contains("ga-hint-on")).toBe(false);
+  });
+
+  it("a styles file that has not come after 3 s: the button and the hint as without it; coming later, it is ignored", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    lookMode = "hold";
+    await load({ launcherStyle: "avatar", iconUrl: STILL, launcherLabel: "Chiedi a noi", teaser: "Ciao!", teaserDelay: 1 });
+    expect(launcher().hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(launcher().hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(launcher().hidden).toBe(false);
+    expect(launcher().className).toBe("ga-launcher ga-pill");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hintText()).toBe("Ciao!");
+    expect(hint()!.getAttribute("role")).toBe("status");
+    // The file now: nothing changes on this page.
+    release();
+    await settle();
+    expect(launcher().className).toBe("ga-launcher ga-pill");
+    expect(lookSheet()).toBe("");
+  });
+
+  it("a page that opens the chat at load shows no hint while the chat comes, with the styles' file or without it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    holdApp = true;
+    for (const [mode, theme] of [
+      ["load", { ...rotating, teaserDelay: 0, teaserOnHover: true }],
+      ["load", { ...capsule, teaser: "Ciao!", teaserDelay: 0 }],
+      ["fail", { ...rotating, teaserDelay: 0 }],
+      ["load", { teaser: "Ciao!", teaserDelay: 0 }],
+    ] as const) {
+      lookMode = mode;
+      await load(theme, {}, { "data-open": "true" });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(launcher().getAttribute("aria-expanded"), mode).toBe("false");
+      expect(hint(), `${mode} ${JSON.stringify(theme)}`).toBeNull();
+      pointer(launcher(), "pointerenter");
+      expect(hint(), mode).toBeNull();
+      api().destroy();
+      sessionStorage.clear();
+    }
+  });
+
+  it('data-teaser="" is that page\'s opt-out: no hint there at all, the rotation and the hover included', async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    const start = Date.now();
+    // As MAiAConfig.teaser (happy-dom reads no empty data-* attribute; the page's attribute is the same option).
+    g.MAiAConfig = { teaser: "" };
+    await load({ ...rotating, teaserOnHover: true });
+    for (const at of [2000, 6000, 10_000, 30_000, 60_000]) {
+      await vi.advanceTimersByTimeAsync(at - Date.now() + start);
+      expect(hint(), `${at} ms`).toBeNull();
+    }
+    pointer(launcher(), "pointerenter");
+    expect(hint()).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    api().destroy();
+    // The same with the picture with text, whose hint is its own.
+    g.MAiAConfig = { teaser: " " };
+    await load({ ...capsule, teaser: "Ciao!", teaserDelay: 0 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hint()).toBeNull();
+  });
+
+  it("a rotating hint holds all its lines from the first, one shown: its box is the longest line's, only the text changes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await load(rotating);
+    await vi.advanceTimersByTimeAsync(2000);
+    const box = hint()!;
+    expect([...box.querySelectorAll(".ga-line")].map((l) => l.textContent)).toEqual(["Ciao!", "Orari?", "Tari?"]);
+    expect(box.querySelectorAll(".ga-now")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(LINE_MS);
+    expect(hint()).toBe(box);
+    expect(hintText()).toBe("Orari?");
+    expect(box.querySelectorAll(".ga-now")).toHaveLength(1);
+    // The lines share one cell; those not shown keep their room, unseen.
+    expect(lookSheet()).toMatch(/\.ga-line \{\s*grid-area: ?1 ?\/ ?1;\s*visibility: ?hidden/);
+  });
+
+  it("a question in the hint says what a press does, in the visitor's language; the greeting does not", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await load(rotating, {}, { "data-locale": "it" });
+    await vi.advanceTimersByTimeAsync(2000);
+    const text = () => hint()!.querySelector(".ga-teaser-text")!;
+    expect(text().hasAttribute("aria-describedby")).toBe(false);
+    await vi.advanceTimersByTimeAsync(LINE_MS);
+    expect(hintText()).toBe("Orari?");
+    expect(text().getAttribute("aria-describedby")).toBe("ga-ask");
+    const said = host().shadowRoot!.getElementById("ga-ask")!;
+    expect(said.textContent).toBe("Invia la domanda all'assistente virtuale");
+    expect(said.hidden).toBe(true);
+    // The visible text stays the question.
+    expect(text().querySelector(".ga-now")!.textContent).toBe("Orari?");
+  });
+
+  it("a picture that is not square shows whole inside the circle; a square one fills it", async () => {
+    for (const [w, h, fitted] of [
+      [80, 96, "0.768"],
+      [96, 96, null],
+      [300, 100, "0.949"],
+    ] as const) {
+      lookMode = "hold";
+      await load({ launcherStyle: "avatar", iconUrl: STILL });
+      const img = launcher().querySelector("img")!;
+      // happy-dom loads no image: its size as the browser reads it once loaded.
+      Object.defineProperties(img, { naturalWidth: { value: w }, naturalHeight: { value: h }, complete: { value: true } });
+      release();
+      await settle();
+      expect(img.classList.contains("ga-fit"), `${w}x${h}`).toBe(!!fitted);
+      expect(img.style.getPropertyValue("--ga-fit") || null, `${w}x${h}`).toBe(fitted);
+      api().destroy();
+    }
   });
 });

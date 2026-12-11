@@ -181,23 +181,31 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 
 Saved per widget since 1.0.47 (console: *Icon of the button and the header* and the hint fields; or `theme` in the
 admin API). There is no page attribute for them. A widget that sets none of them looks and behaves as before, and its
-page loads nothing more; one that sets any of them loads one small extra file next to the chat UI
-(`launcher.<hash>.js`, about 5 KB compressed) once the config is read, and shows the button when it is there.
+page loads nothing more; a value that changes nothing (the size 56, the hint once, no hover, a moving image without a
+still one, the round style without a button text) counts as not set, and the server leaves it out of the public config.
+A widget that sets one of them loads one small extra file next to the chat UI (`launcher.<hash>.js`, about 6 KB
+compressed) once the config is read, and shows the button when it is there, 3 seconds at most: after that, or if the
+file does not load (a Content Security Policy that does not allow it, a network error), that page view shows the button
+and the hint as without these settings, and a file that comes later is ignored.
 
 | Field | Meaning |
 |---|---|
-| `launcherStyle` | `icon`: round, the button text only names it. `pill`: the icon and the button text (without one, the built-in name in the visitor's language). `avatar`: the image (`iconUrl`) fills a round button, with a ring in the accent colour. `avatar-capsule`: the round image with the button text in a bubble beside it; the hint shows in that bubble's place. Absent: as before, round, or a pill when there is a button text. |
+| `launcherStyle` | `icon`: round, the button text only names it. `pill`: the icon and the button text (without one, the built-in name in the visitor's language). `avatar`: the image (`iconUrl`) fills a round button, with a ring in the accent colour; an image that is not square shows whole inside the circle, on white. `avatar-capsule`: the round image with the button text in a bubble beside it (on two lines at most where the screen is narrow); the hint shows in that bubble's place. The image stays in the window's corner, also on a right-to-left page: the bubble and the hint are on its page side, their text in the page's direction. Absent: as before, round, or a pill when there is a button text. |
 | `launcherSize` | `56` (as without it), `64` or `72` px. Sets `--ga-launcher-size`. |
-| `teaserMode` | `once` (as without it): the hint message once per tab. `rotate`: the hint message, then the assistant's suggested questions in the visitor's language (at most 6; while only quotes answer, those the sources answer), 4 seconds each, then 8 seconds without, at most three rounds per page; a line stays while the pointer is on the hint or the focus is in it. A click on the hint message opens the chat; a click on a question asks it, as `MAiA.ask()`; either way the hint goes at once, for the rest of the tab. With fewer than two lines nothing rotates: the one line shows once, as with `once` (the hint message, or a question alone without one). A widget for signed-in people only shows the hint message alone. |
-| `teaserOnHover` | `true`: the hint message also shows while the pointer is on the button or the button has keyboard focus, and goes a second after the pointer leaves the button and the hint, or with Esc. A touch does not show it. |
+| `teaserMode` | `once` (as without it): the hint message once per tab. `rotate`: the hint message, then the assistant's suggested questions in the visitor's language (at most 6; while only quotes answer, those the sources answer), 4 seconds each, then 8 seconds without, at most three rounds, on the first page of the tab only (a reload too keeps the button still; a new tab rotates again). The hint keeps the size of its longest line while the lines change. A line stays while the pointer is on the hint or the focus is in it, and while a hint shown on hover or focus is there. A question in the hint is described to screen readers as sent to the virtual assistant when pressed. A click on the hint message opens the chat; a click on a question asks it, as `MAiA.ask()`; either way the hint goes at once, for the rest of the tab. With fewer than two lines nothing rotates: the one line shows once, as with `once` (the hint message, or a question alone without one). A widget for signed-in people only shows the hint message alone. |
+| `teaserOnHover` | `true`: the hint message also shows while the pointer is on the button or the button has keyboard focus, also on later pages of the tab; it stays while the pointer is on the button or the hint or the focus on the button, and goes a second after they leave, or with Esc. A touch does not show it. |
 | `iconUrlAnimated` | The same picture as `iconUrl`, moving (an `https://` address, for example an animated WebP that plays once). Shown in place of the still image for the first 5 seconds after the page loads, while the hint rotates and on hover; the still image otherwise. Without `iconUrl` it is not used. |
 
 Motion stops by itself or with one action ([WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide)):
-the hint's × (or Esc while the focus is in the widget) and opening the chat end the rotation and the moving image for
-the rest of the tab. With the system setting to reduce motion, nothing moves: the hint message shows once, still, and
-the moving image is never loaded. A rotating hint is not announced to screen readers line by line; the single hint of
-`once` is, as before. While the widget is paused, no hint shows, with these settings or without them: it would invite
-a question the chat does not answer.
+what starts by itself happens once in a tab. Once a hint has shown (the rotation's first line, or the single hint), or
+the hint's × (or Esc while the focus is in the widget) or opening the chat ended it, later pages of the tab show the
+still button, without the rotation or the moving image; the hint's × and opening the chat also end them on the page.
+With the system setting to reduce motion, nothing moves: the hint message shows once, still, and the moving image is
+never loaded. A rotating hint is not announced to screen readers line by line; the single hint of `once` is, as before.
+No hint shows, with these settings or without them, while the widget is paused (it would invite a question the chat
+does not answer), on a page that opens the chat at load (`data-open`, `MAiAConfig.open`), or on a page that sets an
+empty hint (`data-teaser=""`, `MAiAConfig.teaser: ""`): that page's way to show no hint at all, the rotation and the
+hint on hover included.
 
 ## Languages
 
