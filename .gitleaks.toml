@@ -1,0 +1,15 @@
+# gitleaks configuration for the security workflow and local runs (gitleaks git .).
+# The default rules apply everywhere. Tests, end-to-end tests and the Helm CI values use fixed,
+# fake keys (SECRET_KEY, apiKey) that the generic-api-key rule would report; that one rule is
+# switched off there, so a real provider key in those files is still caught by its own rule.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake keys in test fixtures"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^apps/server/test/''',
+  '''^e2e/''',
+  '''^deploy/helm/[^/]+/ci/''',
+]

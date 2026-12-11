@@ -14,7 +14,7 @@
  * SEED_SUGGESTIONS, SEED_DISCLAIMER. The demo widget allows PUBLIC_BASE_URL's own site, and local
  * development servers only when PUBLIC_BASE_URL is this computer.
  */
-import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
+import { AssistantInput, DEFAULT_ANSWER_LANGUAGES, DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
 import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
@@ -118,6 +118,7 @@ try {
         signInUrl: null,
         signInMessage: null,
         texts: {},
+        answerLanguages: DEFAULT_ANSWER_LANGUAGES,
       },
       encrypt(deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"), secret),
     );

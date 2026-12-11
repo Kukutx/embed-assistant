@@ -10,7 +10,7 @@ import {
   Session,
 } from "@m-ai-a/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
-import { getAssistant, pauseOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { answerLanguagesOf, getAssistant, pauseOf, styleOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
 import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
@@ -82,6 +82,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const anyListed = items.length > 0 || local.assistant.suggestions.length > 0 || Object.values(local.texts).some((v) => v.suggestions?.length);
       const checks = anyListed ? await loadChecks(s.sql, assistant.tenant_id, assistant.id) : { get: () => undefined };
       const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
+      const address = styleOf(assistant).address;
+      const answerLanguages = answerLanguagesOf(widget);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
@@ -91,12 +93,14 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           suggestionsQuotesReady: lists.main.suggestionsQuotesReady,
           placeholder: local.assistant.placeholder,
           disclaimer: local.assistant.disclaimer,
+          ...(address && address !== "default" ? { address } : {}),
         },
         theme: await publicTheme(widget),
         defaultLocale: widgetLocaleOf(widget),
         mainLocale: local.mainLocale,
         texts: lists.texts,
         languages: local.languages,
+        ...(answerLanguages.mode === "list" ? { answerLanguages: answerLanguages.list } : {}),
         ...(quotes ? { answerMode: "quotes" as const } : {}),
         features: {
           ...widget.features,

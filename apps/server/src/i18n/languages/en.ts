@@ -5,6 +5,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "English",
   englishName: "English",
+  address: {},
   messages: {
     extractiveIntro: "Here is what I found in the documentation:",
     extractiveNothing:
@@ -28,6 +29,17 @@ export default {
     draftFailed: "The model did not return a draft. Try again, or check the model under AI models.",
     teamName: "Support team",
     quotesModeNotice: "The assistant answers with passages from its sources, without writing a summary.",
+    handoffUnavailable: "Nobody from the team is available right now.",
+    nextAvailable: "The team is back {when}.",
+    availableUntil: "Someone from the team is available until {time}.",
+    handoffRecorded: "I've passed your request to the team. Nobody is available right now: someone will reply here {when}.",
+    when: {
+      at: { today: "today at {time}", tomorrow: "tomorrow at {time}", weekday: "on {weekday} at {time}", date: "on {weekday} {date} at {time}" },
+      from: { today: "from {time} today", tomorrow: "from tomorrow at {time}", weekday: "from {weekday} at {time}", date: "from {weekday} {date} at {time}" },
+    },
+    answersOnlyIn: "I answer only in {languages}.",
+    languageInList: "{language}",
+    officialIn: "Official text in {language}: {refs}",
   },
   newAssistant: {
     greeting: "Hi! How can I help you today?",

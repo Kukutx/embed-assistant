@@ -13,6 +13,11 @@ export const unansweredRun = (sql: Sql) => sql`coalesce(r.unanswered, r.source_c
 export interface AnswerFacts {
   /** Passages the answer was given, extra searches included (none when a quotes-only answer found none that fits). */
   passages: number;
+  /**
+   * Of those, the passages a short follow-up got only from the topic before it: neither its own search found them nor do
+   * they hold its words (runs/assist.ts, turnPassages). 0 when none.
+   */
+  earlier?: number;
   /** Of those, the ones the answer cites. */
   cited: number;
   /** A guardrail stopped the question or the answer. */
@@ -28,14 +33,16 @@ export interface AnswerFacts {
 }
 
 /**
- * A question without an answer: the search found nothing, or the model, answering only from the sources, searched
+ * A question without an answer: the search found nothing (for a short follow-up, nothing but the earlier topic, which the
+ * answer does not cite), or the model, answering only from the sources, searched
  * again and its answer still cites none of them (it says it does not know). Never only because nothing is cited: a
  * greeting or a thank-you cites nothing too, and neither does an answer from a tool, a file or a remembered fact.
  * A guardrail's refusal is counted as such, not as a question without an answer.
  */
 export function unansweredAnswer(f: AnswerFacts): boolean {
   if (f.guardrail) return false;
-  if (f.passages === 0) return true;
+  // Nothing found, or for a short follow-up only the earlier topic's passages, none of them cited.
+  if (f.passages - (f.earlier ?? 0) <= 0 && f.cited === 0) return true;
   if (f.refused || f.cited > 0) return false;
   return f.grounded && f.searched && !f.otherMaterial;
 }

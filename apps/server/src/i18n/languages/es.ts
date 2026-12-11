@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "Español",
   englishName: "Spanish",
+  address: { default: "informal" },
   messages: {
     extractiveIntro: "Esto es lo que he encontrado en la documentación:",
     extractiveNothing:
@@ -28,6 +29,20 @@ export default {
     draftFailed: "El modelo no ha devuelto un borrador. Inténtalo de nuevo o revisa el modelo en Modelos de IA.",
     teamName: "Equipo de atención",
     quotesModeNotice: "El asistente responde con fragmentos de sus fuentes, sin redactar un resumen.",
+    handoffUnavailable: "Ahora mismo no hay nadie del equipo disponible.",
+    nextAvailable: "El equipo vuelve {when}.",
+    availableUntil: "Hay alguien del equipo disponible hasta las {time}.",
+    handoffRecorded: "He pasado tu solicitud al equipo. Ahora mismo no hay nadie disponible: te responderán aquí {when}.",
+    when: {
+      at: { today: "hoy a las {time}", tomorrow: "mañana a las {time}", weekday: "el {weekday} a las {time}", date: "el {weekday} {date} a las {time}" },
+      from: { today: "a partir de las {time} de hoy", tomorrow: "a partir de mañana a las {time}", weekday: "a partir del {weekday} a las {time}", date: "a partir del {weekday} {date} a las {time}" },
+      atOne: { today: "hoy a la {time}", tomorrow: "mañana a la {time}", weekday: "el {weekday} a la {time}", date: "el {weekday} {date} a la {time}" },
+      fromOne: { today: "a partir de la {time} de hoy", tomorrow: "a partir de mañana a la {time}", weekday: "a partir del {weekday} a la {time}", date: "a partir del {weekday} {date} a la {time}" },
+      untilOne: "Hay alguien del equipo disponible hasta la {time}.",
+    },
+    answersOnlyIn: "Solo respondo en {languages}.",
+    languageInList: "{language}",
+    officialIn: "Texto oficial en {language}: {refs}",
   },
   newAssistant: {
     greeting: "¡Hola! ¿En qué puedo ayudarte?",

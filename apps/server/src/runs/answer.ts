@@ -8,15 +8,15 @@ import type { Citation, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
-import { coversPassage, keptApart, parallelSections, retrieve } from "../knowledge/retrieve.js";
+import { coversPassage, keptApart, parallelSections, retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { queryTokens } from "../knowledge/tokenize.js";
 import { metrics } from "../lib/metrics.js";
 import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
-import { auxAlias, contextualQuery, helperModels } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels, quotesQueryOf, turnPassages } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, trimHistory, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -141,8 +141,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
 
   // Search models only as private as the assistant's own.
   const searchModels = deps.models.searchFor(a.model_alias);
-  const find = (q: string, exclude: string[] = []) =>
-    retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q, exclude });
+  const find = (q: string, exclude: string[] = [], m: SearchModels = searchModels) =>
+    retrieve(deps.sql, m, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q, exclude });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
   /** The text the search used: answers that only quote passages judge them against it. */
   let searched: string = question;
@@ -151,8 +151,11 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
       const q = await contextualQuery(helpers, { alias: aux, question, history, useModel: a.query_rewrite, signal });
-      searched = q;
-      return find(q);
+      // As a widget run: a short follow-up is searched with the previous question too, by its words only, in the
+      // history as a run reads it.
+      const turn = await turnPassages((x) => find(x), (x) => find(x, [], { embeddings: null }), { query: q, question, history: trimHistory(history), log: deps.log });
+      searched = quotesQueryOf(turn, q, question);
+      return turn.sources;
     })(),
   ]);
   if (blocked) return result({ answer: blocked.message, guardrail: { kind: blocked.kind, detail: blocked.detail }, refused: true });
@@ -230,7 +233,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       if (call.name === SEARCH_TOOL) content = withAnswerLanguage((await search(String(call.input.query ?? ""))).text, answerIn);
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = handoffResult(confirmation, a.handoff.url, answerIn, handoffForeign(a, spoken, confirmation));
+        content = handoffResult({ message: confirmation, url: a.handoff.url }, answerIn, handoffForeign(a, spoken, confirmation));
       } else if (call.name === PLAYBOOK_TOOL) content = withAnswerLanguage(openPlaybook(playbooks, String(call.input.name ?? "")).content, answerIn);
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });
