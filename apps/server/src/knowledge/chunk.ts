@@ -148,8 +148,9 @@ function placeSections(heads: Heading[], parent: number[], intro: string[], path
   );
 }
 
-// Long paragraphs are read by scans, not by patterns that repeat a group: such a pattern runs out of stack on a sentence
-// or an address of millions of characters, and the whole document then fails to be read.
+// Long paragraphs are read by scans over the text itself: a pattern that repeats a group runs out of stack on a
+// sentence or an address of millions of characters, and a copy of the text, or a list of its sentences or words, grows
+// with the count of pieces, so a paragraph of millions of tiny ones would fill the memory.
 
 /** A space as `\s` reads it. */
 const isSpace = (c: number) =>
@@ -158,6 +159,8 @@ const isSpace = (c: number) =>
 const isMark = (c: number) => c === 0x2e || c === 0x21 || c === 0x3f;
 /** 。！？ */
 const isCjkMark = (c: number) => c === 0x3002 || c === 0xff01 || c === 0xff1f;
+/** A character of a link's address: not past the end (NaN), not a parenthesis, not a space. */
+const plain = (c: number) => c === c && c !== 0x28 && c !== 0x29 && !isSpace(c);
 
 /**
  * The end of a Markdown link `[text](address)` that starts at `i`, as the page reader writes it (the address as in
@@ -167,8 +170,6 @@ function linkEnd(p: string, i: number): number {
   let j = i + 1;
   for (let c = p.charCodeAt(j); j < p.length && c !== 0x5b && c !== 0x5d && c !== 0x0a; c = p.charCodeAt(++j));
   if (p.charCodeAt(j) !== 0x5d || p.charCodeAt(j + 1) !== 0x28) return -1;
-  // Not past the end (NaN), not a parenthesis, not a space.
-  const plain = (c: number) => c === c && c !== 0x28 && c !== 0x29 && !isSpace(c);
   let k = j + 2;
   let parts = 0;
   for (;;) {
@@ -184,50 +185,6 @@ function linkEnd(p: string, i: number): number {
   return parts && p.charCodeAt(k) === 0x29 ? k + 1 : -1;
 }
 
-/** Each link, and each character the stand-ins are made of, replaced by `stand`. */
-function maskLinks(p: string, stand: (link: string) => string): string {
-  const out: string[] = [];
-  let last = 0;
-  for (let i = 0; i < p.length; i++) {
-    const c = p.charCodeAt(i);
-    const end = c === 0x5b ? linkEnd(p, i) : c === 0xe000 || c === 0xe001 ? i + 1 : -1;
-    if (end < 0) continue;
-    out.push(p.slice(last, i), stand(p.slice(i, end)));
-    last = end;
-    i = end - 1;
-  }
-  out.push(p.slice(last));
-  return out.join("");
-}
-
-/**
- * The sentences of a text, each with the spaces after it, together the whole text. A sentence ends at . ! ? followed
- * by a space or the end (not inside 1.250,00, art.5, an e-mail or an address), or at CJK marks; marks with nothing
- * before them are a piece of their own, so no text is lost.
- */
-function sentences(s: string): string[] {
-  const n = s.length;
-  // At the end of the text a sentence ends anyway.
-  const ends = (i: number) => {
-    const c = s.charCodeAt(i);
-    return isCjkMark(c) || (isMark(c) && isSpace(s.charCodeAt(i + 1)));
-  };
-  const out: string[] = [];
-  for (let i = 0; i < n; ) {
-    const start = i;
-    if (ends(i)) {
-      while (i < n && (isMark(s.charCodeAt(i)) || isCjkMark(s.charCodeAt(i)))) i++;
-    } else {
-      while (i < n && !ends(i)) i++;
-      if (isMark(s.charCodeAt(i))) i++;
-      else while (i < n && isCjkMark(s.charCodeAt(i))) i++;
-    }
-    while (i < n && isSpace(s.charCodeAt(i))) i++;
-    out.push(s.slice(start, i));
-  }
-  return out;
-}
-
 /**
  * A paragraph longer than MAX in pieces of about TARGET: between sentences, else at spaces, so never inside a word, an
  * address or a link (a cut there would show half an address and give search its pieces). A link counts as one word:
@@ -235,42 +192,61 @@ function sentences(s: string): string[] {
  * without punctuation) is cut anywhere, as before.
  */
 function splitLong(p: string): string[] {
-  // Each link stands in as a token without spaces or sentence marks, put back at the end; so does each character the
-  // stand-ins are made of that the text already holds (an icon font's), so it comes back as it was.
-  const links: string[] = [];
-  const masked = maskLinks(p, (m) => `\uE000${links.push(m) - 1}\uE001`);
-  const restore = (s: string) => s.replace(/\uE000(\d+)\uE001/g, (m, i: string) => links[Number(i)] ?? m);
-  const size = (s: string) => restore(s).length;
+  const n = p.length;
+  const at = (i: number) => p.charCodeAt(i);
+  /** The end of the link, or of the character U+E000 or U+E001 (an icon font's), at i, each one word; else -1. */
+  const unitEnd = (i: number) => (at(i) === 0x5b ? linkEnd(p, i) : at(i) === 0xe000 || at(i) === 0xe001 ? i + 1 : -1);
+  // A sentence ends at . ! ? followed by a space (not inside 1.250,00, art.5, an e-mail or an address), or at CJK
+  // marks, never inside a link; at the end of the text it ends anyway.
+  const ends = (i: number) => isCjkMark(at(i)) || (isMark(at(i)) && isSpace(at(i + 1)));
+  /** The end of the sentence that starts at i, with the spaces after it. Marks with nothing before them are one too. */
+  const sentenceEnd = (i: number) => {
+    if (ends(i)) {
+      while (i < n && (isMark(at(i)) || isCjkMark(at(i)))) i++;
+    } else {
+      while (i < n && !ends(i)) {
+        const link = at(i) === 0x5b ? linkEnd(p, i) : -1;
+        i = link > 0 ? link : i + 1;
+      }
+      if (isMark(at(i))) i++;
+      else while (i < n && isCjkMark(at(i))) i++;
+    }
+    while (i < n && isSpace(at(i))) i++;
+    return i;
+  };
   const out: string[] = [];
-  let buf = "";
-  // size(buf), kept as buf grows: each piece added holds whole stand-ins, so the sizes add up.
-  let bufSize = 0;
-  const add = (s: string, n: number) => {
-    buf += s;
-    bufSize += n;
+  // The piece being filled, p.slice(from, to): it always grows by what follows it.
+  let from = 0;
+  let to = 0;
+  const add = (start: number, end: number) => {
+    if (from === to) from = start;
+    to = end;
   };
   const flush = () => {
-    if (buf.trim()) out.push(restore(buf.trim()));
-    buf = "";
-    bufSize = 0;
+    const piece = p.slice(from, to).trim();
+    if (piece) out.push(piece);
+    from = to;
   };
-  for (const s of sentences(masked)) {
-    const sentence = size(s);
-    if (buf && bufSize + sentence > TARGET) flush();
-    if (sentence <= MAX) {
-      add(s, sentence);
+  for (let start = 0, end = 0; start < n; start = end) {
+    end = sentenceEnd(start);
+    if (to > from && to - from + end - start > TARGET) flush();
+    if (end - start <= MAX) {
+      add(start, end);
       continue;
     }
     // A sentence longer than MAX: word by word (a link is one word), cut at the spaces.
-    for (const w of s.match(/\uE000\d+\uE001|\s+|[^\s\uE000]+/g) ?? []) {
-      const word = size(w);
-      if (buf && bufSize + word > TARGET && !/^\s+$/.test(w)) flush();
-      if (!w.startsWith("\uE000") && w.trim() && w.length > TARGET) {
+    for (let i = start, j = start; i < end; i = j) {
+      const space = isSpace(at(i));
+      const unit = space ? -1 : unitEnd(i);
+      j = i + 1;
+      if (space) while (j < end && isSpace(at(j))) j++;
+      else if (unit > 0) j = unit;
+      else while (j < end && !isSpace(at(j)) && unitEnd(j) < 0) j++;
+      if (to > from && to - from + j - i > TARGET && !space) flush();
+      if (unit < 0 && !space && j - i > TARGET) {
         flush();
-        for (let i = 0; i < w.length; i += TARGET) out.push(w.slice(i, i + TARGET));
-        continue;
-      }
-      if (buf || w.trim()) add(w, word);
+        for (let k = i; k < j; k += TARGET) out.push(p.slice(k, Math.min(k + TARGET, j)));
+      } else if (to > from || !space) add(i, j);
     }
   }
   flush();
