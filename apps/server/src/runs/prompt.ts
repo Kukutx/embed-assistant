@@ -381,11 +381,12 @@ export function extractCitations(answer: string, sources: SourcePassage[]): Cita
 const sourceLike = (n: string) => !n.startsWith("0");
 
 /**
- * Source numbers written loosely, as markers: "[1, 2]" and "[1,2]" become "[1][2]", "[ 1 ]" becomes "[1]", when at
- * least one of the numbers is one of `indexes` and each looks like a source number (sourceLike); otherwise the brackets
- * may hold other numbers ("[18, 65]" years of age, "[0,76]" a decimal), so they stay as written, as text. A range
- * ("[1-3]") becomes "[1][2][3]" only when it goes up, has at most RANGE_MOST numbers and each is one of `indexes`.
- * Code, links and addresses stay as written.
+ * Source numbers written loosely, as markers: "[1, 2]" and "[1,2]" become "[1][2]", "[ 1 ]" becomes "[1]", when each
+ * of the numbers is one of `indexes` and looks like a source number (sourceLike); otherwise the brackets may hold other
+ * numbers ("[18, 65]" years of age, "[1,50]" an amount, "[0,76]" a decimal), so they stay as written, as text: a
+ * number that names no source would be removed with the markers made up. A range ("[1-3]") becomes "[1][2][3]" only
+ * when it goes up, has at most RANGE_MOST numbers and each is one of `indexes`. Code, links and addresses stay as
+ * written.
  */
 export function normalizeCitationMarks(answer: string, indexes: ReadonlySet<number>): string {
   return answer.replace(LOOSE_MARKS, (match: string, ...rest: unknown[]) => {
@@ -393,7 +394,7 @@ export function normalizeCitationMarks(answer: string, indexes: ReadonlySet<numb
     if (g.kept !== undefined) return match;
     if (g.list !== undefined) {
       const numbers = [...match.matchAll(/\d{1,2}/gu)].map((m) => m[0]);
-      if (!numbers.every(sourceLike) || !numbers.some((n) => indexes.has(Number(n)))) return match;
+      if (!numbers.every(sourceLike) || !numbers.every((n) => indexes.has(Number(n)))) return match;
       return numbers.map((n) => `[${n}]`).join("");
     }
     if (!sourceLike(g.lo!) || !sourceLike(g.hi!)) return match;
