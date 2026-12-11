@@ -39,11 +39,26 @@ export interface Messages {
   quotesModeNotice: string;
 }
 
+/** A form of address: the polite "you" (Lei, Sie, vous, usted, 您) or the familiar one (tu, du, tú, 你). */
+export type AddressForm = "formal" | "informal";
+
+/**
+ * The form of address of a language's `messages` (1.0.47), and its texts in the other form where they differ (only the
+ * keys that change). An assistant set to a form the language has no texts in gets `messages` as they are.
+ */
+export interface LanguageAddress {
+  /** The form `messages` use; absent: the language has only one (English). */
+  default?: AddressForm;
+  formal?: Partial<Messages>;
+  informal?: Partial<Messages>;
+}
+
 export interface ServerLanguage {
   /** The language's own name ("Italiano"), for visitors choosing a language. */
   name: string;
   /** Its English name ("Italian"), for instructions to a model. */
   englishName: string;
+  address: LanguageAddress;
   messages: Messages;
   /** Texts a new assistant in the console starts with. */
   newAssistant: { greeting: string; disclaimer: string };

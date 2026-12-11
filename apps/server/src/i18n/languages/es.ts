@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "Español",
   englishName: "Spanish",
+  address: { default: "informal" },
   messages: {
     extractiveIntro: "Esto es lo que he encontrado en la documentación:",
     extractiveNothing:

@@ -3,6 +3,7 @@
  * so a bug in a route cannot read across tenants by forgetting a WHERE clause.
  */
 import type {
+  AnswerLanguages,
   AnswerStyleUpdate,
   ApiSourceSettings,
   Attachment,
@@ -32,6 +33,7 @@ import {
   DEFAULT_STYLE,
   GuardrailConfig,
   LanguageCode,
+  MAX_ANSWER_LANGUAGES,
   MAX_TEXT_LANGUAGES,
   SuggestionSources as SuggestionSourcesSchema,
   WidgetTextVersion as WidgetTextVersionSchema,
@@ -184,12 +186,27 @@ export interface WidgetRow {
   sign_in_message: string | null;
   /** Visitor texts per language (1.0.43); read through widgetTextsOf(). */
   texts?: Record<string, WidgetTextVersion> | null;
+  /** 056: the only languages it answers in, in order (null = the visitor's); read through answerLanguagesOf(). Absent on rows built by older code. */
+  answer_languages?: string[] | null;
+  source_language_note?: boolean | null;
   /** 046: paused since (null = it runs), by whom, and what visitors see; read through pauseOf(). Absent on rows built by older code. */
   paused_at?: Date | null;
   paused_by?: string | null;
   pause_mode?: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/**
+ * A widget's answer languages (1.0.47): no list = the visitor's. A stored list is read code by code: codes that are not
+ * language codes, or come again, are left out (logged), at most MAX_ANSWER_LANGUAGES; none left = the visitor's.
+ */
+export function answerLanguagesOf(r: Pick<WidgetRow, "id" | "answer_languages" | "source_language_note">): AnswerLanguages {
+  const sourceNote = r.source_language_note ?? false;
+  const saved = Array.isArray(r.answer_languages) ? r.answer_languages : [];
+  const list = [...new Set(saved.filter((c) => LanguageCode.safeParse(c).success))].slice(0, MAX_ANSWER_LANGUAGES);
+  if (list.length !== saved.length || (r.answer_languages != null && !Array.isArray(r.answer_languages))) unreadable({ table: "widgets", id: r.id, column: "answer_languages" });
+  return list.length ? { mode: "list", list, sourceNote } : { mode: "visitor", list: [], sourceNote };
 }
 
 /** A widget's pause, or null while it runs. A mode this version does not know reads as `notice` (the chat stays, says it is paused). */
@@ -343,6 +360,7 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   signInUrl: r.sign_in_url,
   signInMessage: r.sign_in_message,
   texts: widgetTextsOf(r),
+  answerLanguages: answerLanguagesOf(r),
   identitySecretUnreadable: isUnreadable(key, r.identity_secret),
   paused: pausedOf(r),
   createdAt: iso(r.created_at),

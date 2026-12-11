@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "中文",
   englishName: "Chinese",
+  address: { default: "informal" },
   messages: {
     extractiveIntro: "以下是我在文档中找到的内容：",
     extractiveNothing: "在我能查阅的文档中没有找到相关内容。请换一种方式提问，或联系客服团队。",

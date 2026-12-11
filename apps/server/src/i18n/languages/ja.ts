@@ -4,6 +4,7 @@ import type { ServerLanguage } from "./types.js";
 export default {
   name: "日本語",
   englishName: "Japanese",
+  address: { default: "formal" },
   messages: {
     extractiveIntro: "ドキュメントで見つかった内容は次のとおりです：",
     extractiveNothing:

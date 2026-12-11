@@ -26,6 +26,14 @@ export const TIME_ZONE_HINT = "must be an IANA time zone such as Europe/Rome, or
 /** See AnswerStyle.quotesMinRelevance. */
 const QuotesFloor = z.number().min(0).max(1).nullable();
 
+/**
+ * How the assistant addresses the visitor (1.0.47): `default` = the usual form of each language; `formal` = the polite
+ * "you" where the language has one (Lei, Sie, vous, usted, 您); `informal` = the familiar one (tu, du, tú, 你).
+ * Separate from `tone`.
+ */
+export const AddressForm = z.enum(["default", "formal", "informal"]);
+export type AddressForm = z.infer<typeof AddressForm>;
+
 /** "Talk to a person". The handoff itself is delivered through the `handoff.requested` webhook. */
 /** How answers sound. Applied as rules in the system prompt, on top of the instructions. */
 export const AnswerStyle = z.object({
@@ -49,12 +57,14 @@ export const AnswerStyle = z.object({
    * they are; null = the server's QUOTES_MIN_RELEVANCE.
    */
   quotesMinRelevance: QuotesFloor.default(null),
+  /** Form of address (1.0.47, see AddressForm); absent = `default` (responses leave out `default`). */
+  address: AddressForm.optional(),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
 export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null, quotesMinRelevance: null };
 /**
- * `style` on update (PATCH, preview drafts). `quotesMinRelevance` omitted, as by clients written before it,
- * is unchanged; null is the server's.
+ * `style` on update (PATCH, preview drafts). `quotesMinRelevance` and `address` omitted, as by clients written before
+ * them, are unchanged; null is the server's.
  */
 export const AnswerStyleUpdate = AnswerStyle.extend({ quotesMinRelevance: QuotesFloor.optional() });
 export type AnswerStyleUpdate = z.infer<typeof AnswerStyleUpdate>;
@@ -122,6 +132,28 @@ export function textInLanguage(texts: Readonly<Record<string, string>> | null | 
   return inLanguage(texts, locale)?.trim() || null;
 }
 
+/** At most this many languages in a widget's answer languages (AnswerLanguages.list). */
+export const MAX_ANSWER_LANGUAGES = 8;
+
+/**
+ * The languages a widget answers in (1.0.47). `visitor`: the visitor's language, as before. `list`: only the
+ * languages of `list`, in order, the first being the main one: a question in another language is answered in one of
+ * them. `list` is read only in `list` mode (saved only then); it must hold the widget's main language
+ * (refused with `languages_default`), and is refused empty (`languages_empty`) or with a language twice
+ * (`languages_duplicate`). Any language code is accepted. `sourceNote`: under an answer that cites a passage in
+ * another language than the answer's, say which language the official text is in.
+ */
+export const AnswerLanguages = z
+  .object({
+    mode: z.enum(["visitor", "list"]).default("visitor"),
+    list: z.array(LanguageCode).max(MAX_ANSWER_LANGUAGES).default([]),
+    sourceNote: z.boolean().default(false),
+  })
+  .refine((a) => a.mode !== "list" || a.list.length > 0, { ...because("list at least one language, or answer in the visitor's language", "languages_empty"), path: ["list"] })
+  .refine((a) => new Set(a.list).size === a.list.length, { ...because("each language once", "languages_duplicate"), path: ["list"] });
+export type AnswerLanguages = z.infer<typeof AnswerLanguages>;
+export const DEFAULT_ANSWER_LANGUAGES: AnswerLanguages = { mode: "visitor", list: [], sourceNote: false };
+
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
   /** Shown to the visitor after a handoff (the main text: for visitors whose language has none in `messages`). Trimmed: blank is refused. */
@@ -142,6 +174,144 @@ export const HandoffConfig = z.object({
   agentName: VisibleLine().min(1).max(80).nullable().optional(),
 });
 export type HandoffConfig = z.infer<typeof HandoffConfig>;
+
+// Operator hours (1.0.47): when people of the organization answer requests for a person.
+
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const TIME_HINT = "a time such as 09:00 or 17:30 (24-hour clock); an end may be 24:00";
+
+/** Minutes since midnight of "HH:MM" (an end may be "24:00" = 1440), or null when it is not such a time. */
+export function clockMinutes(time: string, end = false): number | null {
+  if (end && time === "24:00") return 1440;
+  const m = CLOCK.exec(time);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * A range of local time on one day: `from` "HH:MM", `to` "HH:MM" or "24:00", end not included. A range never crosses
+ * midnight: one ending at 24:00 runs on into the next day's range from 00:00. A malformed time is refused with
+ * `hours_time`, an end not after the start with `hours_order`.
+ */
+export const TimeRange = z
+  .object({
+    from: z.string().refine((v) => clockMinutes(v) !== null, because(TIME_HINT, "hours_time")),
+    to: z.string().refine((v) => clockMinutes(v, true) !== null, because(TIME_HINT, "hours_time")),
+  })
+  .refine(
+    (r) => {
+      const from = clockMinutes(r.from);
+      const to = clockMinutes(r.to, true);
+      return from === null || to === null || to > from;
+    },
+    { ...because("the end must come after the start, on the same day", "hours_order"), path: ["to"] },
+  );
+export type TimeRange = z.infer<typeof TimeRange>;
+
+/** At most this many ranges on one day (week day or exception). */
+export const MAX_DAY_RANGES = 4;
+/** At most this many exceptions (holidays, special days). */
+export const MAX_HOURS_EXCEPTIONS = 200;
+
+/** The ranges of one day, at most MAX_DAY_RANGES; none = closed. Ranges that overlap are refused with `hours_overlap`. */
+const DayRanges = z
+  .array(TimeRange)
+  .max(MAX_DAY_RANGES)
+  .superRefine((ranges, ctx) => {
+    const spans = ranges.map((r, i) => ({ i, from: clockMinutes(r.from), to: clockMinutes(r.to, true) }));
+    for (const a of spans)
+      for (const b of spans)
+        if (a.i < b.i && a.from !== null && a.to !== null && b.from !== null && b.to !== null && a.from < b.to && b.from < a.to)
+          ctx.addIssue({ code: "custom", ...because("ranges of the same day must not overlap", "hours_overlap"), path: [b.i] });
+  });
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** True for a day of the calendar written YYYY-MM-DD; `yearly`: any year, so 29 February is always a day. */
+export function isCalendarDate(date: string, yearly = false): boolean {
+  const m = DATE.exec(date);
+  if (!m) return false;
+  const year = yearly ? 2000 : Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** The day exceptions name (`MM-DD` for a yearly one, the whole date otherwise), to find the same day twice. */
+const exceptionDay = (e: { date: string; yearly: boolean }) => (e.yearly ? `yearly ${e.date.slice(5)}` : e.date);
+
+/**
+ * A day with other hours than its week day: `date` YYYY-MM-DD (refused with `hours_date` when it is not a day);
+ * `yearly`: every year on that month and day (the year is ignored; a yearly 29 February applies only in leap years);
+ * `ranges` empty = closed all day. On a day with both, an exact date wins over a yearly one.
+ */
+export const HoursException = z
+  .object({
+    date: z.string(),
+    yearly: z.boolean().default(false),
+    ranges: DayRanges.default([]),
+    /** For the team, e.g. "Christmas". */
+    note: OneLine().max(100).nullable().default(null),
+  })
+  .refine((e) => isCalendarDate(e.date, e.yearly), { ...because("a day such as 2026-12-25", "hours_date"), path: ["date"] });
+export type HoursException = z.infer<typeof HoursException>;
+
+/** What a request for a person gets outside hours: `contact`, nothing is recorded and the visitor sees how to reach the team; `message`, it is recorded for when the team is back. */
+export const OutsideHours = z.enum(["contact", "message"]);
+export type OutsideHours = z.infer<typeof OutsideHours>;
+
+/**
+ * When people of the organization answer requests for a person (1.0.47), in local time of `timeZone` (refused with
+ * `time_zone` when unknown). One schedule per organization; no schedule = always open.
+ */
+export const OperatorHours = z.object({
+  timeZone: z.string().max(64).refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone")),
+  weekly: z.object({
+    mon: DayRanges.default([]),
+    tue: DayRanges.default([]),
+    wed: DayRanges.default([]),
+    thu: DayRanges.default([]),
+    fri: DayRanges.default([]),
+    sat: DayRanges.default([]),
+    sun: DayRanges.default([]),
+  }),
+  /** Days with other hours; the same day twice (two exact dates, or two yearly ones) is refused with `hours_duplicate_date`. */
+  exceptions: z
+    .array(HoursException)
+    .max(MAX_HOURS_EXCEPTIONS)
+    .default([])
+    .superRefine((list, ctx) => {
+      const seen = new Set<string>();
+      list.forEach((e, i) => {
+        const day = exceptionDay(e);
+        if (seen.has(day)) ctx.addIssue({ code: "custom", ...because("each day once", "hours_duplicate_date"), path: [i, "date"] });
+        seen.add(day);
+      });
+    }),
+  outsideHours: OutsideHours.default("contact"),
+  /**
+   * `contact` mode: what the visitor reads instead of the handoff confirmation (main text: for visitors whose language
+   * has none in `messages`); null = a built-in text with the next opening. Not used in `message` mode.
+   */
+  message: z.string().trim().min(1).max(1000).nullable().default(null),
+  /** The message in other languages, by language code. Omitted: none. */
+  messages: TextByLanguage(1000).optional(),
+});
+export type OperatorHours = z.infer<typeof OperatorHours>;
+
+/** Whether people answer now, computed by the server: `opensAt` when closed, `closesAt` when open; null = not within 400 days, or never. */
+export const OperatorHoursStatus = z.object({
+  open: z.boolean(),
+  opensAt: Timestamp.nullable(),
+  closesAt: Timestamp.nullable(),
+});
+export type OperatorHoursStatus = z.infer<typeof OperatorHoursStatus>;
+
+/** GET /v1/admin/operator-hours: the schedule (null = always open) and, with one, its status now. */
+export const OperatorHoursView = z.object({ hours: OperatorHours.nullable(), status: OperatorHoursStatus.nullable() });
+export type OperatorHoursView = z.infer<typeof OperatorHoursView>;
+
+/** PUT /v1/admin/operator-hours: the whole schedule, or null for always open. */
+export const OperatorHoursInput = z.object({ hours: OperatorHours.nullable() });
+export type OperatorHoursInput = z.infer<typeof OperatorHoursInput>;
 
 export const DEFAULT_REFUSAL_MESSAGE = "Sorry, I can't help with that. Is there something else I can help you with?";
 export const DEFAULT_SUPPORT_MESSAGE =
@@ -769,6 +939,8 @@ export const Widget = z.object({
   signInMessage: z.string().nullable(),
   /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. Absent before 1.0.43 (= `{}`). */
   texts: z.record(z.string(), WidgetTextVersion).default({}),
+  /** The languages it answers in (1.0.47); absent before (= the visitor's). */
+  answerLanguages: AnswerLanguages.default(DEFAULT_ANSWER_LANGUAGES),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
   /**
@@ -866,6 +1038,8 @@ const WidgetFields = {
   signInMessage: VisibleLine().max(200).nullable(),
   /** Replaced as a whole when sent; an empty version is dropped, and one in the widget's own language is not used. */
   texts: ByLanguage(WidgetTextVersion),
+  /** Replaced as a whole when sent (1.0.47). In `list` mode the widget's main language must be listed (`languages_default`). */
+  answerLanguages: AnswerLanguages,
 };
 
 export const WidgetInput = z.object({
@@ -880,6 +1054,7 @@ export const WidgetInput = z.object({
   signInUrl: WidgetFields.signInUrl.default(null),
   signInMessage: WidgetFields.signInMessage.default(null),
   texts: WidgetFields.texts.default({}),
+  answerLanguages: WidgetFields.answerLanguages.default(DEFAULT_ANSWER_LANGUAGES),
 });
 export type WidgetInput = z.infer<typeof WidgetInput>;
 /** PATCH body. `theme` and `features` are replaced as a whole (missing keys take their defaults). */
@@ -1710,6 +1885,8 @@ export const AdminConversation = z.object({
   handoffReleasedAt: Timestamp.nullable().optional(),
   /** Since when the request has been waiting for a person (1.0.42): the last hand-back after it, else the request; null when not waiting. */
   waitingSince: Timestamp.nullable().optional(),
+  /** The open request was recorded outside the operator hours (1.0.47): nobody could answer it then. Absent otherwise. */
+  handoffOutsideHours: z.boolean().optional(),
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),
@@ -2267,6 +2444,11 @@ export const AdminDefaults = z.object({
    * language and earlier wording, and the templates'): an assistant whose message is one of them needs no version of it.
    */
   selfTranslating: z.object({ refusal: z.array(z.string()), handoff: z.array(z.string()) }),
+  /**
+   * For each form of address, the languages whose built-in visitor texts change when an assistant uses it (1.0.47):
+   * those with their own version of the texts in that form. Answers follow the form in every language.
+   */
+  address: z.object({ formal: z.array(z.string()), informal: z.array(z.string()) }),
 });
 export type AdminDefaults = z.infer<typeof AdminDefaults>;
 
