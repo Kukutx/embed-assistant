@@ -170,8 +170,8 @@ export const PublicLanguage = z.object({
   availability: z.string().optional(),
   /**
    * The texts of a request for a person, in this language (1.0.47), with handoff on: the confirmation card (`question`,
-   * `line` on what happens, the buttons `yes` and `no`), `cancel` for a waiting request and `busy` when the wait ended at
-   * the limit. Outside operator hours the card's line is `availability` instead of `line`.
+   * `line` on what "yes" leads to, the buttons `yes` and `no`), `cancel` for a waiting request and `busy` when the wait
+   * ended at the limit. Outside operator hours the card also shows `availability`.
    */
   handoff: z.object({ question: z.string(), line: z.string(), yes: z.string(), no: z.string(), cancel: z.string(), busy: z.string() }).optional(),
 });
