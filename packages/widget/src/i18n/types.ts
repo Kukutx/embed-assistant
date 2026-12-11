@@ -185,6 +185,14 @@ export interface Strings {
   handoffClosedPaused: string;
   /** After a while waiting for a person. */
   handoffWaitLong: string;
+  /** Above the input while a request for a person waits (1.0.47): `{n}`, the whole minutes waited, by the server's time. */
+  handoffWaitingFor: string;
+  /** The visitor cancelled their request for a person (1.0.47). */
+  handoffCancelled: string;
+  /** The office's contacts offered when nobody joined in time (1.0.47): the contact page, a phone call, an e-mail. */
+  contactPage: string;
+  contactCall: string;
+  contactMail: string;
   /** Short fixed tag next to the assistant's name: it is an AI system. */
   aiTag: string;
   /** What the tag means, read out by screen readers and shown as a tooltip. */

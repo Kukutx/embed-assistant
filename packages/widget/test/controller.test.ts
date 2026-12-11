@@ -1054,7 +1054,7 @@ describe("a person on the team", () => {
   it("the visitor asks for a person", async () => {
     const s = setup();
     await s.chat.human.request();
-    expect(s.client.handoff).toHaveBeenCalledWith("conv_1");
+    expect(s.client.handoff).toHaveBeenCalledWith("conv_1", undefined);
     expect(s.chat.messages).toMatchObject([{ role: "notice", handoff: { message: "A person will answer here.", url: null } }]);
     expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "visitor", message: "A person will answer here.", url: null }]);
     expect(s.chat.human.pending).toBe(true);
@@ -1071,7 +1071,7 @@ describe("a person on the team", () => {
     created.resolve(conv());
     await Promise.all([asking, sending]);
     expect(s.client.createConversation).toHaveBeenCalledOnce();
-    expect(s.client.handoff).toHaveBeenCalledWith("conv_1");
+    expect(s.client.handoff).toHaveBeenCalledWith("conv_1", undefined);
     expect(s.client.createRun.mock.calls[0]![0]).toBe("conv_1");
     expect(s.chat.conversationId).toBe("conv_1");
   });
@@ -1096,7 +1096,7 @@ describe("a person on the team", () => {
     await expect(s.chat.human.request()).rejects.toThrow();
     await s.chat.human.request();
     expect(s.client.createConversation).toHaveBeenCalledTimes(2);
-    expect(s.client.handoff).toHaveBeenCalledWith("conv_1");
+    expect(s.client.handoff).toHaveBeenCalledWith("conv_1", undefined);
   });
 
   it("a person joins, answers, and hands the conversation back", async () => {

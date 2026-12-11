@@ -133,6 +133,11 @@ export default {
   handoffLeft: "The operator left the conversation.",
   handoffClosedPaused: "Your request has been closed.",
   handoffWaitLong: "While you wait, you can keep asking the assistant. A person's reply will appear here.",
+  handoffWaitingFor: "Waiting for an operator for {n} min",
+  handoffCancelled: "You cancelled your request. You are chatting with the assistant again.",
+  contactPage: "Contact page",
+  contactCall: "Call",
+  contactMail: "Send an e-mail",
   aiTag: "AI",
   aiAssistant: "Assistant powered by artificial intelligence",
 } satisfies Strings;

@@ -133,6 +133,11 @@ export default {
   handoffLeft: "工作人员已离开对话。",
   handoffClosedPaused: "您的人工服务请求已结束。",
   handoffWaitLong: "等待期间，您可以继续向 AI 助手提问。工作人员的回复会显示在这里。",
+  handoffWaitingFor: "正在等待工作人员（已等待 {n} 分钟）",
+  handoffCancelled: "您已取消人工服务请求，已切换回 AI 助手。",
+  contactPage: "联系页面",
+  contactCall: "拨打电话",
+  contactMail: "发送电子邮件",
   aiTag: "AI",
   aiAssistant: "人工智能助手",
 } satisfies Strings;

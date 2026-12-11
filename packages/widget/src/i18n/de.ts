@@ -133,6 +133,11 @@ export default {
   handoffLeft: "Die Ansprechperson hat das Gespräch verlassen.",
   handoffClosedPaused: "Ihre Anfrage wurde abgeschlossen.",
   handoffWaitLong: "Während Sie warten, können Sie dem Assistenten weiter Fragen stellen. Die Antwort des Teams erscheint hier.",
+  handoffWaitingFor: "Warten auf das Team seit {n} Min.",
+  handoffCancelled: "Sie haben Ihre Anfrage abgebrochen. Sie chatten wieder mit dem Assistenten.",
+  contactPage: "Kontaktseite",
+  contactCall: "Anrufen",
+  contactMail: "E-Mail schreiben",
   aiTag: "KI",
   aiAssistant: "Assistent mit künstlicher Intelligenz",
 } satisfies Strings;

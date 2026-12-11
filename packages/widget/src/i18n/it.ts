@@ -133,6 +133,11 @@ export default {
   handoffLeft: "L'operatore ha lasciato la conversazione.",
   handoffClosedPaused: "La tua richiesta è stata chiusa.",
   handoffWaitLong: "Nell'attesa puoi continuare a fare domande all'assistente virtuale. La risposta dell'operatore comparirà qui.",
+  handoffWaitingFor: "In attesa di un operatore da {n} min",
+  handoffCancelled: "Hai annullato la richiesta. Ora ti risponde di nuovo l'assistente virtuale.",
+  contactPage: "Pagina dei contatti",
+  contactCall: "Chiama",
+  contactMail: "Scrivi un'e-mail",
   aiTag: "IA",
   aiAssistant: "Assistente con intelligenza artificiale",
 } satisfies Strings;

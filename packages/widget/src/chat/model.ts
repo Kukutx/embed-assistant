@@ -8,6 +8,27 @@ export interface ToolChip {
   state: "running" | "waiting" | "done" | "error" | "declined" | "stopped";
 }
 
+/** The texts of the card that asks whether the visitor wants a person (1.0.47), in the visitor's language. */
+export interface ProposalTexts {
+  question: string;
+  line: string;
+  yes: string;
+  no: string;
+  lang?: string;
+}
+
+/**
+ * The assistant offers the visitor a person (1.0.47): the card with Yes and No while `open` (`busy` while Yes is sent);
+ * a past offer shows no buttons. `texts`: the run's, else the settings' at the time it is drawn. `focus`: the card takes
+ * the focus once drawn (a new offer, not one loaded again).
+ */
+export interface Proposal {
+  open: boolean;
+  busy?: boolean;
+  focus?: boolean;
+  texts?: ProposalTexts;
+}
+
 export interface ViewMessage {
   key: string;
   id: string | null;
@@ -44,6 +65,10 @@ export interface ViewMessage {
   paused?: boolean;
   /** A question the server refused because the widget is paused: shown as not sent, its text back in the box, until the next one is sent. */
   unsent?: boolean;
+  /** An offer of a person (1.0.47): on the assistant's message, or on a notice for the person button's own card. */
+  proposal?: Proposal | null;
+  /** A notice followed by the office's contacts from the settings (a wait that ended at its limit, 1.0.47). */
+  contacts?: boolean;
 }
 
 /**
@@ -142,5 +167,7 @@ export function fromMessage(m: Message): ViewMessage {
     createdAt: m.createdAt,
     runId: m.status === "streaming" ? ((m as Message & Extra).runId ?? null) : null,
     quotes: quotesOnly(m),
+    // Past until the conversation's state says it is still open (Human.offers).
+    ...(m.handoffProposed ? { proposal: { open: false } } : {}),
   });
 }

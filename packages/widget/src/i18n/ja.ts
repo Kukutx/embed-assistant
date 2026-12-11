@@ -133,6 +133,11 @@ export default {
   handoffLeft: "担当者が会話から退出しました。",
   handoffClosedPaused: "お問い合わせは終了しました。",
   handoffWaitLong: "お待ちの間も、アシスタントに質問を続けられます。担当者からの返信はここに表示されます。",
+  handoffWaitingFor: "担当者を待っています（{n}分）",
+  handoffCancelled: "リクエストを取り消しました。アシスタントとの会話に戻りました。",
+  contactPage: "お問い合わせページ",
+  contactCall: "電話する",
+  contactMail: "メールを送る",
   aiTag: "AI",
   aiAssistant: "人工知能（AI）を使ったアシスタント",
 } satisfies Strings;

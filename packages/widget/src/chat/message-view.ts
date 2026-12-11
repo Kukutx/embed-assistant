@@ -5,7 +5,7 @@
  */
 import type { Citation } from "@m-ai-a/protocol";
 import type { Client } from "../client.js";
-import { DOTS, I, fileLabel, h, link, markdownOptions } from "../dom.js";
+import { DOTS, I, LINK_ICONS, fileLabel, h, link, markdownOptions } from "../dom.js";
 import { clock, formatDate, maskedData } from "../format.js";
 import type { Strings } from "../i18n/types.js";
 import { webUrl } from "../links.js";
@@ -14,6 +14,7 @@ import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
 import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
+import { cardTexts } from "./human.js";
 import { handoffParts, type Handoff, type ViewMessage } from "./model.js";
 
 export interface MessageDeps {
@@ -33,6 +34,10 @@ export interface MessageDeps {
   links(): HTMLElement | null;
   /** The focus to the input box, without scrolling the page. */
   focusInput(): void;
+  /** The visitor's answer to an offer of a person (1.0.47): Yes asks for one, No sends nothing. */
+  answer(vm: ViewMessage, yes: boolean): void;
+  /** A new offer's card takes the focus, unless the visitor is busy elsewhere (typing, or outside the chat). */
+  focusCard(card: HTMLElement): void;
 }
 
 export class MessageView {
@@ -178,6 +183,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const done = vm.status === "complete";
   const stopped = vm.status === "cancelled";
   const last = chat.messages.at(-1) === vm;
+  // The focus in an offer's card stays where it was when the message is drawn again (its answer streams on).
+  const active = (wrap.getRootNode() as Document | ShadowRoot).activeElement;
+  const kept = vm.proposal && active && wrap.contains(active) ? (active as HTMLElement).dataset.k : undefined;
   wrap.replaceChildren();
   if (vm.role === "user") {
     wrap.appendChild(speakerLabel(env, vm));
@@ -187,15 +195,18 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     return;
   }
   if (vm.role === "notice") {
-    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    if (vm.proposal) wrap.appendChild(proposalCard(d, vm, kept));
+    else if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    else if (vm.contacts) wrap.appendChild(busyBox(env, vm.content));
     else if (vm.content) wrap.appendChild(h("div", { class: "ga-system", text: vm.content }));
     return;
   }
-  // Nothing to read (e.g. only a request for a person): its notice alone, else nothing at all.
+  // Nothing to read (e.g. only a request for a person, or an offer of one): its notice or card alone, else nothing at all.
   const blank = !vm.content && !streaming && !stopped && !vm.tools.length && !vm.confirm && !vm.error;
-  wrap.hidden = blank && !vm.handoff;
+  wrap.hidden = blank && !vm.handoff && !vm.proposal;
   if (blank) {
-    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    if (vm.proposal) wrap.appendChild(proposalCard(d, vm, kept));
+    else if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
     return;
   }
   wrap.appendChild(speakerLabel(env, vm));
@@ -209,6 +220,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     wrap.appendChild(list);
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
+  // An offer of a person with the assistant's words (1.0.47): the card after them, before the line under the message.
+  const offer = vm.proposal?.open && done ? proposalCard(d, vm, kept) : null;
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
   const content = h("div", { class: `ga-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ga-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
@@ -224,6 +237,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
   // Never an empty box: a failed answer with no text shows only the error, a step under way (an approval card) only itself.
   if (content.firstChild) wrap.appendChild(content);
+  if (offer) wrap.appendChild(offer);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
@@ -254,7 +268,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const text = bare(vm.content);
   const repeats = !!said && text.includes(said);
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
-  if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
+  // An offer of a person is not an answer (1.0.47): nothing to rate.
+  if (done && vm.content && !vm.author && !vm.proposal && !(said && text === said)) wrap.appendChild(actions(d, vm));
   if (done && vm.suggestions.length && !chat.answering && last && d.nav.view !== "paused") {
     const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
@@ -312,6 +327,76 @@ function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
   );
   const href = ho.url ? webUrl(ho.url) : null;
   if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
+  return box;
+}
+
+/**
+ * An offer of a person (1.0.47): the question, what happens, Yes and No; Escape is No. A group named by its question, so
+ * it is read once when it takes the focus (nothing else reads it out). A past offer (answered, or the conversation went
+ * on) shows only its question, as a line. `kept`: what had the focus in it before it was drawn again.
+ */
+function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLElement {
+  const p = vm.proposal!;
+  const x = cardTexts(d.env, p.texts);
+  if (!x) return h("span");
+  if (!p.open) return h("div", { class: "ga-system", lang: x.lang, text: x.question });
+  const q = h("p", { class: "ga-propose-q", id: `ga-pq-${vm.key}`, text: x.question });
+  const line = h("p", { class: "ga-propose-line", id: `ga-pl-${vm.key}`, text: x.line });
+  // Outside operator hours: when the team is back, in the language in use (the run's texts may be in another).
+  const back = x.back ? h("p", { class: "ga-propose-line", id: `ga-pb-${vm.key}`, lang: d.env.lang, text: x.back }) : null;
+  const yes = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: x.yes, disabled: p.busy, "data-k": "yes" });
+  const no = h("button", { class: "ga-btn", type: "button", text: x.no, disabled: p.busy, "data-k": "no" });
+  const card = h(
+    "div",
+    { class: "ga-propose", role: "group", tabindex: "-1", lang: x.lang, "aria-labelledby": q.id, "aria-describedby": back ? `${line.id} ${back.id}` : line.id, "data-k": "card" },
+    h("span", { class: "ga-propose-icon", "aria-hidden": "true", html: I.person }),
+    h("div", { class: "ga-propose-body" }, q, line, back, h("div", { class: "ga-confirm-row" }, yes, no)),
+  );
+  yes.addEventListener("click", () => d.answer(vm, true));
+  no.addEventListener("click", () => d.answer(vm, false));
+  card.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || p.busy) return;
+    // No, not closing the chat.
+    e.preventDefault();
+    e.stopPropagation();
+    d.answer(vm, false);
+  });
+  const again = kept && (kept === "card" ? card : kept === "yes" ? yes : kept === "no" ? no : null);
+  if (again) requestAnimationFrame(() => again.isConnected && again.focus({ preventScroll: true }));
+  else if (p.focus)
+    // Once on screen (not before: the message may be drawn again first).
+    requestAnimationFrame(() => {
+      if (!card.isConnected || !p.focus) return;
+      p.focus = false;
+      d.focusCard(card);
+    });
+  return card;
+}
+
+/** The text when nobody joined within the limit, and the office's contacts from the settings (1.0.47), each a button. */
+function busyBox(env: Env, text: string): HTMLElement {
+  const t = env.t;
+  const ho = env.cfg?.handoff;
+  const items: [icon: string, label: string, detail: string, href: string | null][] = [];
+  if (ho && (ho.afterWait ?? "contacts") === "contacts") {
+    const page = webUrl(ho.url);
+    if (page) items.push(["link", t.contactPage, page.replace(/^https?:\/\//, "").replace(/\/$/, ""), page]);
+    const phone = ho.phone?.trim();
+    const dial = phone?.replace(/[^\d+]/g, "");
+    if (phone && dial && /^\+?\d{3,}$/.test(dial)) items.push(["phone", t.contactCall, phone, `tel:${dial}`]);
+    const mail = ho.email?.trim();
+    if (mail && /^[^\s@<>()"]+@[^\s@<>()"]+$/.test(mail)) items.push(["mail", t.contactMail, mail, `mailto:${mail}`]);
+  }
+  const box = h("div", { class: "ga-handoff ga-busy" }, h("span", { text }));
+  if (items.length) {
+    const list = h("div", { class: "ga-links" });
+    for (const [icon, label, detail, href] of items) {
+      const a = link(t, href!, "card", { class: "ga-link-card" }, h("span", { class: "ga-link-text" }, h("b", { text: label }), h("span", { dir: "ltr", text: detail })));
+      a.insertAdjacentHTML("afterbegin", LINK_ICONS[icon]!);
+      list.appendChild(a);
+    }
+    box.appendChild(list);
+  }
   return box;
 }
 

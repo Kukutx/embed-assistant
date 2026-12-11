@@ -248,6 +248,13 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-banner-text{flex:1;min-width:0;padding-top:2px;overflow-wrap:anywhere}
 .ga-banner .ga-icon-btn{width:26px;height:26px}
 
+/* while a request for a person waits (1.0.47): the minutes waited and the cancel button, above the composer */
+.ga-wait{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;flex:none;margin:6px 12px 0;padding:6px 8px 6px 12px;background:var(--ga-surface);color:var(--ga-fg);
+  font-size:var(--ga-font-size-sm);line-height:1.45;border-radius:var(--ga-radius-md)}
+.ga-wait-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ga-accent)}
+.ga-wait-text{flex:1 1 12em;min-width:0}
+.ga-wait .ga-link-btn{flex:none;margin-inline-start:auto}
+
 /* composer */
 .ga-footer{padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));flex:none}
 .ga-composer{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--ga-border);border-radius:var(--ga-radius-input);padding:6px 6px 6px 14px;background:var(--ga-bg);transition:border-color .12s}
@@ -321,6 +328,17 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-handoff a{color:var(--ga-accent-link)}
 .ga-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ga-system{text-align:center;color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin:4px 0}
+/* an offer of a person (1.0.47): the question, what happens, Yes and No */
+.ga-propose{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--ga-border);border-radius:var(--ga-radius-md);padding:12px 14px;margin:6px 0;background:var(--ga-surface-2)}
+.ga-propose:focus-visible{outline:2px solid var(--ga-focus);outline-offset:2px}
+.ga-propose-icon{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ga-bg);color:var(--ga-accent-link)}
+.ga-propose-icon svg{width:16px;height:16px}
+.ga-propose-body{flex:1;min-width:0}
+.ga-propose p{margin:0;overflow-wrap:anywhere}
+.ga-propose-q{font-weight:600}
+.ga-propose .ga-propose-line{margin-top:2px;font-size:var(--ga-font-size-sm);color:var(--ga-muted)}
+.ga-propose .ga-confirm-row{flex-wrap:wrap;margin-top:10px}
+.ga-busy .ga-links{align-self:stretch;margin-top:2px}
 .ga-author-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--ga-accent)}
 .ga-followups{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .ga-followups-label{font-size:var(--ga-font-size-xs);font-weight:var(--ga-label-weight);color:var(--ga-label-color);text-transform:uppercase;letter-spacing:.04em}

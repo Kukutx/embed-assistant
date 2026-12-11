@@ -133,6 +133,11 @@ export default {
   handoffLeft: "El operador ha salido de la conversación.",
   handoffClosedPaused: "Tu solicitud se ha cerrado.",
   handoffWaitLong: "Mientras esperas, puedes seguir preguntando al asistente. La respuesta de un operador aparecerá aquí.",
+  handoffWaitingFor: "Esperando a un operador desde hace {n} min",
+  handoffCancelled: "Has cancelado tu solicitud. Vuelves a hablar con el asistente.",
+  contactPage: "Página de contacto",
+  contactCall: "Llamar",
+  contactMail: "Enviar un correo",
   aiTag: "IA",
   aiAssistant: "Asistente con inteligencia artificial",
 } satisfies Strings;

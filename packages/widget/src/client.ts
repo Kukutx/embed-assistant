@@ -531,8 +531,13 @@ export class Client {
   toolResult(runId: string, body: { callId: string; approved?: boolean; output?: unknown; isError?: boolean }): Promise<void> {
     return this.request("POST", `/v1/runs/${encodeURIComponent(runId)}/tool-results`, body);
   }
-  handoff(conversationId: string, reason?: string): Promise<HandoffResult> {
-    return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/handoff`, reason ? { reason } : {});
+  /** A request for a person; `proposalId`: the assistant's offer the visitor accepts (1.0.47), none for the person button. */
+  handoff(conversationId: string, proposalId?: string): Promise<HandoffResult> {
+    return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/handoff`, proposalId ? { proposalId } : {});
+  }
+  /** The visitor cancels their waiting request (1.0.47): the conversation as it is now (unchanged when nothing waits). */
+  cancelHandoff(conversationId: string): Promise<Conversation> {
+    return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/handoff/cancel`);
   }
   getConversation(id: string): Promise<Conversation> {
     return this.request("GET", `/v1/conversations/${encodeURIComponent(id)}`);

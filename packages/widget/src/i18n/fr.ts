@@ -133,6 +133,11 @@ export default {
   handoffLeft: "Le conseiller a quitté la conversation.",
   handoffClosedPaused: "Votre demande a été clôturée.",
   handoffWaitLong: "En attendant, vous pouvez continuer à poser vos questions à l’assistant. La réponse d’un conseiller s’affichera ici.",
+  handoffWaitingFor: "En attente d’un conseiller depuis {n} min",
+  handoffCancelled: "Vous avez annulé votre demande. Vous discutez de nouveau avec l’assistant.",
+  contactPage: "Page de contact",
+  contactCall: "Appeler",
+  contactMail: "Envoyer un e-mail",
   aiTag: "IA",
   aiAssistant: "Assistant doté d’intelligence artificielle",
 } satisfies Strings;
