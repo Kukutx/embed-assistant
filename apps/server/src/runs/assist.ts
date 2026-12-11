@@ -169,12 +169,31 @@ function merged(list: SourcePassage[], tokens: string[]): SourcePassage[] {
   return out.map((x, i) => ({ ...x, index: i + 1, ...(x.copies ? { copies: x.copies.map((c) => ({ ...c, index: i + 1 })) } : {}) }));
 }
 
-/** Up to three short follow-up questions, in the user's language. */
+const CLOSERS = `["'”’»)\\]]*`;
+const MARKED = new RegExp(`(?:[?？؟‽፧]|か。?|[吗嗎])${CLOSERS}$`, "u");
+const GREEK = /\p{Script=Greek}/u;
+const GREEK_MARK = new RegExp(`[;\u037e]${CLOSERS}$`, "u");
+const UNMARKED = [/\p{Script=Thai}/u, /\p{Script=Lao}/u, /\p{Script=Khmer}/u, /\p{Script=Myanmar}/u];
+
+/**
+ * Whether a line the model gave is a question: it ends with its writing's question mark (? ？ ؟ ‽ ፧, Greek ;),
+ * Japanese か or Chinese 吗, or holds Armenian ՞. Thai, Lao, Khmer and Burmese mark no question, so a line in one of
+ * those scripts counts when the visitor's question is in it too. Lists of keywords, and the model's notes on why it
+ * has nothing to suggest, are not questions.
+ */
+export function isQuestionLine(line: string, question: string): boolean {
+  if (MARKED.test(line) || line.includes("՞")) return true;
+  if (GREEK.test(line) && GREEK_MARK.test(line)) return true;
+  return UNMARKED.some((script) => script.test(line) && script.test(question));
+}
+
+/** Up to three short follow-up questions, in the user's language; none for an answer without passages. */
 export async function suggestFollowUps(
   models: ModelRegistry,
   p: { alias: string; question: string; answer: string; sources: SourcePassage[]; signal?: AbortSignal; beforeFailover?: () => Promise<void> },
 ): Promise<string[]> {
-  if (!p.answer.trim()) return [];
+  // Without passages nothing grounds a follow-up (the model can only say so), so the model is not asked.
+  if (!p.answer.trim() || !p.sources.length) return [];
   const titles = [...new Set(p.sources.map((s) => s.title))].slice(0, 8).join("; ");
   const out = await models.complete(p.alias, {
     system:
@@ -191,7 +210,7 @@ export async function suggestFollowUps(
   return out
     .split("\n")
     .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["'“]|["'”]$/g, "").trim())
-    .filter((l) => l.length >= 3 && l.length <= 140 && !/^(none|n\/a)$/i.test(l))
+    .filter((l) => l.length >= 3 && l.length <= 140 && isQuestionLine(l, p.question))
     .slice(0, 3);
 }
 
