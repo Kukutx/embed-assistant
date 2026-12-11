@@ -1,5 +1,6 @@
 import type { AnswerStyle, Citation } from "@m-ai-a/protocol";
 import { answerPart } from "../knowledge/answerText.js";
+import { pdfPageHeading, pdfPageOf } from "../knowledge/chunk.js";
 import type { SourcePassage, TextTurn } from "../models/types.js";
 import type { ModelFile, ModelPage, ModelText } from "./visitorText.js";
 
@@ -548,10 +549,19 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
   return kept;
 }
 
+/** Percent-encoding as RFC 3986 compares it (§6.2.2.1-6.2.2.2): hex digits in upper case, unreserved characters decoded. */
+const percentEncoding = (s: string) =>
+  s.replace(/%([0-9A-Fa-f]{2})/gu, (_, hex: string) => {
+    const c = String.fromCharCode(Number.parseInt(hex, 16));
+    return /^[A-Za-z0-9\-._~]$/u.test(c) ? c : `%${hex.toUpperCase()}`;
+  });
+
 /**
- * A web address as one page: scheme and host in any case, no fragment ("#orari" is a place on the page), no slash at
- * the end of the path. The query stays ("?id=4" can be another page), and so does a fragment that is a route
- * ("#/servizi/4", "#!servizi"). Anything else compares as written: an address that is not http(s), or not one.
+ * A web address as one page: scheme and host in any case, no default port, no fragment ("#orari" is a place on the
+ * page), no slash at the end of the path, percent-encoding as RFC 3986 compares it ("%7e" is "~", "%c3%a9" is
+ * "%C3%A9"). The query stays ("?id=4" can be another page, and so can another order), and so do the path's case and a
+ * fragment that is a route ("#/servizi/4", "#!servizi"), as written. Anything else compares as written: an address
+ * that is not http(s), or not one.
  */
 export function pageAddress(url: string): string {
   const raw = url.trim();
@@ -559,25 +569,33 @@ export function pageAddress(url: string): string {
   const u = new URL(raw);
   if (u.protocol !== "http:" && u.protocol !== "https:") return raw;
   const route = /^#[!/]/u.test(u.hash) ? u.hash : "";
-  return `${u.protocol}//${u.host}${u.pathname.replace(/(?<=.)\/+$/u, "")}${u.search}${route}`;
+  return `${u.protocol}//${u.host}${percentEncoding(u.pathname).replace(/(?<=.)\/+$/u, "")}${percentEncoding(u.search)}${route}`;
 }
 
-/** A link whose text is a source number, or a reference-style label: their number is never changed (KEEP). */
+/** A link whose text is a source number, or a reference-style label (KEEP): their number is never changed. */
 const KEPT_NUMBERS = new RegExp(`${SKIP}|(?<pinned>${KEEP})`, "gmu");
+/** The number such a link or label shows: the link's text ("[[2]](…)", never a number in its address), or the label ("[modulo][2]"). */
+const PINNED_NUMBER = /^\[\[(\d{1,2})\]\]|\[(\d{1,2})\]$/u;
 
 /**
- * Citations of one page as one: the same document, or the same page address (pageAddress). A page keeps the number
- * it has first in the answer and that passage's row (excerpt, date); its other numbers become that one in the text,
- * and a group of markers names each number once ("[1][1]" is "[1]"). Passages with different titles (two sections)
- * give the row the title of that passage's page, without a section. Numbers are not made 1..n again: the widget
- * numbers them as they come, and elsewhere a number still names the passage found under it. A number written in a
- * link's text or a reference-style label is never changed, so its passage keeps its own row.
+ * Citations of one page as one: the same document, or the same page address (pageAddress); in a PDF, each of its
+ * pages is a page (pdfPageOf). A page keeps the number it has first in the answer and that passage's row (excerpt,
+ * date); its other numbers become that one in the text, and a group of markers names each number once ("[1][1]" is
+ * "[1]"). Passages with different titles (two sections) give the row the title of that passage's page, without a
+ * section (in a PDF: with its page). Numbers are not made 1..n again: the widget numbers them as they come, and
+ * elsewhere a number still names the passage found under it. A number written in a link's text or a reference-style
+ * label is never changed, so its passage keeps its own row.
  */
-function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassage, "index" | "title">[]): { text: string; citations: Citation[]; to: Map<number, number> } {
+function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassage, "index" | "title" | "heading">[]): { text: string; citations: Citation[]; to: Map<number, number> } {
   const first = new Map<number, number>();
   for (const m of answer.replace(SKIPPED, " ").matchAll(/\[(\d{1,2})\](?!\()/gu)) if (!first.has(Number(m[1]))) first.set(Number(m[1]), first.size);
   const pinned = new Set<number>();
-  for (const m of answer.matchAll(KEPT_NUMBERS)) for (const n of m.groups?.pinned?.matchAll(MARK_NUMBER) ?? []) pinned.add(Number(n[1]));
+  for (const m of answer.matchAll(KEPT_NUMBERS)) {
+    const n = m.groups?.pinned && PINNED_NUMBER.exec(m.groups.pinned);
+    if (n) pinned.add(Number(n[1] ?? n[2]));
+  }
+  const passage = new Map(sources.map((s) => [s.index, s]));
+  const pdfPage = (c: Citation) => pdfPageOf(passage.get(c.index)?.heading);
   const lead = new Map<string, Citation>();
   const to = new Map<number, number>();
   const rows = new Map<number, Citation[]>();
@@ -585,11 +603,12 @@ function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassa
   // would go last, by number.
   const at = (n: number) => first.get(n) ?? first.size + n;
   for (const c of [...found].sort((a, b) => at(a.index) - at(b.index))) {
-    const keys = [`document ${c.documentId}`, ...(c.url ? [`address ${pageAddress(c.url)}`] : [])];
-    const page = pinned.has(c.index) ? undefined : keys.map((k) => lead.get(k)).find(Boolean);
-    if (page) {
-      to.set(c.index, page.index);
-      rows.get(page.index)!.push(c);
+    const page = pdfPage(c) ?? "";
+    const keys = [`document\n${c.documentId}\n${page}`, ...(c.url ? [`address\n${pageAddress(c.url)}\n${page}`] : [])];
+    const same = pinned.has(c.index) ? undefined : keys.map((k) => lead.get(k)).find(Boolean);
+    if (same) {
+      to.set(c.index, same.index);
+      rows.get(same.index)!.push(c);
       continue;
     }
     for (const k of keys) if (!lead.has(k)) lead.set(k, c);
@@ -598,7 +617,10 @@ function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassa
   const citations = found
     .filter((c) => rows.has(c.index))
     .map((c) => {
-      const title = rows.get(c.index)!.every((x) => x.title === c.title) ? c.title : (sources.find((s) => s.index === c.index)?.title ?? c.title);
+      const s = passage.get(c.index);
+      if (!s || rows.get(c.index)!.every((x) => x.title === c.title)) return c;
+      const page = pdfPage(c);
+      const title = page === null ? s.title : citationTitle({ title: s.title, heading: pdfPageHeading(page) });
       return title === c.title ? c : { ...c, title };
     });
   const text = answer.replace(CITATION_MARKS, (group: string, kept?: string) => {
@@ -621,17 +643,97 @@ function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassa
 }
 
 /**
- * An answer as stored and sent, with the sources it cites: loose numbers as markers (normalizeCitationMarks), then
- * the citations, without markers that name none of them (withKnownCitationMarks), one citation per page (onePerPage:
- * after the others go, so markers they kept apart are one group) and without a list of its sources at its end
- * (withoutSourceList). `cite` false: it cites nothing (a refusal, a guardrail's answer, a stopped answer), so it
- * keeps no marker.
+ * An answer with its source numbers as stored, before a list of its sources at its end goes (citedAnswer): loose
+ * numbers as markers (normalizeCitationMarks), without markers that name no passage (withKnownCitationMarks), one
+ * citation per page (onePerPage: after the others go, so markers they kept apart are one group). The stream ends with
+ * this text (streamedMarks).
+ */
+export function markedAnswer(answer: string, sources: SourcePassage[]): { text: string; citations: Citation[]; to: Map<number, number> } {
+  const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
+  const found = extractCitations(text, sources);
+  return onePerPage(withKnownCitationMarks(text, found), found, sources);
+}
+
+/**
+ * An answer as stored and sent, with the sources it cites: markedAnswer, then without a list of its sources at its end
+ * (withoutSourceList). `cite` false: it cites nothing (a refusal, a guardrail's answer, a stopped answer), so it keeps
+ * no marker.
  */
 export function citedAnswer(answer: string, sources: SourcePassage[], cite = true): { text: string; citations: Citation[] } {
-  const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
-  if (!cite) return { text: withoutSourceList(withKnownCitationMarks(text, []), sources), citations: [] };
-  const found = extractCitations(text, sources);
-  const page = onePerPage(withKnownCitationMarks(text, found), found, sources);
-  const named = sources.map((s) => ({ ...s, index: page.to.get(s.index) ?? s.index }));
-  return { text: withoutSourceList(page.text, named), citations: page.citations };
+  if (!cite) {
+    const text = withKnownCitationMarks(normalizeCitationMarks(answer, new Set(sources.map((s) => s.index))), []);
+    return { text: withoutSourceList(text, sources), citations: [] };
+  }
+  const marked = markedAnswer(answer, sources);
+  // A list of the sources may name a page under each of its numbers: each passage's title names the number it has now.
+  const named = sources.map((s) => ({ ...s, index: marked.to.get(s.index) ?? s.index }));
+  return { text: withoutSourceList(marked.text, named), citations: marked.citations };
+}
+
+/**
+ * Every passage an answer cites, one each, as citedAnswer reads its markers but before passages of one page become one
+ * citation: what evaluations match "Must cite" against, so a section or a source a merged citation stands for counts.
+ */
+export function citedPassages(answer: string, sources: SourcePassage[], cite = true): Citation[] {
+  return cite ? extractCitations(normalizeCitationMarks(answer, new Set(sources.map((s) => s.index))), sources) : [];
+}
+
+/** What markers, groups of them and loose numbers are written with ("[1], [2]", "([3])", "[1-3]"), spaces included. */
+const GROUP_CHAR = /[ \t[\]\d(,;、，；\-–—]/u;
+/** A link at the end of a line whose target is not closed yet ("[[2]](https://…", "[modulo](/m?a[2]"). */
+const OPEN_LINK = /!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*)?(?:[ \t]+"[^"\n]*"?)?$/u;
+/** Inline code, as CODE reads it. */
+const INLINE_CODE = /(`+)[^\n]*?\1/gu;
+
+/**
+ * Where what a streamed answer has so far reads the same whatever follows ends: before a tail whose reading by
+ * markedAnswer can still change. That is a run of what markers are written with at the end (the group may go on, a
+ * parenthesis close it, a marker become a link; spaces before a group go with it), a link whose target is not closed
+ * yet (its text may be a number that is never changed, its target holds no markers) and inline code not closed yet.
+ * Each of them ends with its line, so the tail is never longer than the last line.
+ */
+function settledEnd(text: string): number {
+  let end = text.length;
+  while (end > 0 && GROUP_CHAR.test(text[end - 1]!)) end--;
+  const lineStart = text.lastIndexOf("\n") + 1;
+  const line = text.slice(lineStart);
+  const link = OPEN_LINK.exec(line);
+  if (link) end = Math.min(end, lineStart + link.index);
+  const code = line.replace(INLINE_CODE, (m) => " ".repeat(m.length)).indexOf("`");
+  if (code >= 0) end = Math.min(end, lineStart + code);
+  return end;
+}
+
+/**
+ * An answer's text as it streams, with its source numbers as they will be stored (markedAnswer): loose numbers as
+ * markers, markers that name no passage left out, and each page under the number it has first, once in a group. So the
+ * numbers shown while it is written are the final ones. `take` adds the text that came and returns what can be shown
+ * now: a tail whose reading can still change (settledEnd) waits for what follows, or for `take(…, true)` at the end
+ * of a step. Together the pieces are markedAnswer of the whole text, whatever the pieces were; `passages` gives the
+ * passages it may cite, as a search or an answer that only quotes changes them. What it cannot know yet stays as
+ * before: a list of the sources at the end is removed only when stored (citedAnswer), and a number first cited as a
+ * marker, then in a link's text or a label (never changed, so not merged), shows the page's number until then.
+ */
+export function streamedMarks(passages: () => SourcePassage[]): { take(piece: string, all?: boolean): string } {
+  let raw = "";
+  /** How much of `raw` was shown. */
+  let done = 0;
+  /** markedAnswer of raw.slice(0, done), and the passages it was read with (a search adds some in place). */
+  let shown = { text: "", of: [] as SourcePassage[], count: 0 };
+  return {
+    take(piece, all = false) {
+      raw += piece;
+      const end = all ? raw.length : Math.max(done, settledEnd(raw));
+      if (end === done) return "";
+      const of = passages();
+      const before = shown.of === of && shown.count === of.length ? shown.text : markedAnswer(raw.slice(0, done), of).text;
+      const now = markedAnswer(raw.slice(0, end), of).text;
+      // The text shown so far reads otherwise now (a number in a link's text that was merged before): the rest as it
+      // came, which the final text replaces.
+      const out = now.startsWith(before) ? now.slice(before.length) : raw.slice(done, end);
+      shown = { text: now, of, count: of.length };
+      done = end;
+      return out;
+    },
+  };
 }

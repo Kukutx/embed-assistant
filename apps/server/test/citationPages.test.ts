@@ -2,9 +2,13 @@
  * One row per page under an answer: citations of the same document, or of the same page address, become one. The
  * page keeps the number it has first in the answer and that passage's row; the text names that number instead.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { deterministicChecks, type CaseRow } from "../src/evals/evals.js";
+import { chunkText, pdfPageHeading, pdfPageOf } from "../src/knowledge/chunk.js";
+import { extractDocument } from "../src/knowledge/extract.js";
 import type { SourcePassage } from "../src/models/types.js";
-import { citedAnswer, extractCitations, pageAddress, toCitation, withoutCitationMarks } from "../src/runs/prompt.js";
+import { citedAnswer, citedPassages, extractCitations, markedAnswer, normalizeCitationMarks, pageAddress, streamedMarks, toCitation, withoutCitationMarks } from "../src/runs/prompt.js";
 
 const PAGE = "https://comune.example/servizi/carta-identita";
 const TITLE = "Carta d'identità elettronica";
@@ -79,6 +83,9 @@ describe("citations of one page", () => {
       "https://comune.example/servizi/carta-identita/#come-si-richiede",
       "https://comune.example:443/servizi/carta-identita",
       `  ${PAGE}  `,
+      // Percent-encoding as RFC 3986 compares it: an unreserved character encoded ("%2D" is "-", "%63" is "c").
+      "https://comune.example/servizi/carta%2Didentita",
+      "https://comune.example/servizi/%63arta%2didentita/",
     ]) {
       expect(pageAddress(same), same).toBe(PAGE);
       const r = citedAnswer("Si richiede [1]. Costa [2].", [card[0]!, { ...card[1]!, documentId: "other", url: same }]);
@@ -87,6 +94,16 @@ describe("citations of one page", () => {
     expect(pageAddress("https://comune.example/")).toBe("https://comune.example/");
     expect(pageAddress("https://comune.example")).toBe("https://comune.example/");
     expect(pageAddress("https://comune.example/?id=4")).toBe("https://comune.example/?id=4");
+    // Hex digits in any case, and an encoded unreserved character as itself, in the path and the query.
+    for (const same of [
+      ["https://comune.example/caf%c3%a9", "https://comune.example/caf%C3%A9", "https://comune.example/café"],
+      ["https://comune.example/%7Euser", "https://comune.example/%7euser", "https://comune.example/~user"],
+      ["https://comune.example/x?q=%7e&a=%c3%a9", "https://comune.example/x?q=~&a=%C3%A9", "https://comune.example/x/?q=~&a=é"],
+    ]) {
+      expect(new Set(same.map(pageAddress)), same[0]).toEqual(new Set([pageAddress(same[2]!)]));
+    }
+    expect(pageAddress("https://comune.example/%7Euser")).toBe("https://comune.example/~user");
+    expect(pageAddress("https://comune.example/caf%c3%a9?q=%e2%82%ac")).toBe("https://comune.example/caf%C3%A9?q=%E2%82%AC");
   });
 
   it("keeps apart addresses that differ in the query, the path, the scheme, the host or a route", () => {
@@ -101,6 +118,11 @@ describe("citations of one page", () => {
       ["https://comune.example/#!servizi/1", "https://comune.example/#!servizi/2"],
       ["https://comune.example/servizi", "https://comune.example/servizi/index.html"],
       ["mailto:anagrafe@comune.example", "mailto:ANAGRAFE@comune.example"],
+      // A reserved character encoded is not that character ("%2F" in a name is not a "/" between names).
+      ["https://comune.example/servizi/a/b", "https://comune.example/servizi/a%2Fb"],
+      [`${PAGE}?q=a/b`, `${PAGE}?q=a%2Fb`],
+      // A route as written.
+      ["https://comune.example/#/servizi/%7Ecie", "https://comune.example/#/servizi/~cie"],
     ]) {
       expect(pageAddress(a!), `${a} ${b}`).not.toBe(pageAddress(b!));
       const r = citedAnswer("Si richiede [1]. Costa [2].", [{ ...card[0]!, url: a! }, { ...card[1]!, documentId: "other", url: b! }]);
@@ -228,5 +250,251 @@ describe("citations of one page", () => {
         expect(c.snippet, answer).toBe(toCitation(sources[c.index - 1]!).snippet);
       }
     }
+  });
+});
+
+describe("what a page's citation stands for", () => {
+  const base = {
+    id: "c", suite_id: "s", tenant_id: "t", question: "q", expected_answer: null, must_include: [], must_not_include: [],
+    expected_sources: [], expected_outcome: null, access: [], tags: [], history: [], created_at: new Date(), updated_at: new Date(),
+  } satisfies CaseRow;
+  /** The "Must cite" check of an evaluation, on the answer as answerOnce returns it. */
+  const mustCite = (answer: string, sources: SourcePassage[], expected: string[]) => {
+    const r = citedAnswer(answer, sources);
+    const result = { answer: r.text, citations: r.citations, cited: citedPassages(answer, sources), guardrail: null, refused: false, handoff: false };
+    return deterministicChecks({ ...base, expected_sources: expected }, result).find((c) => c.name === "sources")!;
+  };
+
+  it("lets an evaluation find each section and each source a page's citation stands for, as before pages were merged", () => {
+    expect(mustCite("Costa 22,21 euro [2].", card, ["Costi e tempi"]).passed).toBe(true);
+    // The page's citation is the first section's, with the page's title; the second section is cited all the same.
+    expect(mustCite("Si richiede [1]. Costa 22,21 euro [2].", card, ["Costi e tempi"]).passed).toBe(true);
+    expect(mustCite("Si richiede [1]. Costa 22,21 euro [2].", card, ["Come si richiede", "Costi e tempi", "cie", PAGE]).passed).toBe(true);
+    const two: SourcePassage[] = [
+      { index: 1, documentId: "api-cie", title: "CIE (servizio)", url: `${PAGE}/`, heading: null, content: "Scheda del servizio." },
+      { index: 2, documentId: "web-cie", title: TITLE, url: `${PAGE}#costi`, heading: "Costi e tempi", content: "Costa 22,21 euro." },
+    ];
+    expect(mustCite("Costa 22,21 euro [2].", two, ["web-cie"]).passed).toBe(true);
+    expect(mustCite("Il servizio [1] costa 22,21 euro [2].", two, ["web-cie", "api-cie"]).passed).toBe(true);
+    // What the answer does not cite still fails.
+    expect(mustCite("Si richiede [1].", card, ["Costi e tempi"])).toMatchObject({ passed: false, detail: "not cited: Costi e tempi" });
+    expect(mustCite("Il servizio [1].", two, ["web-cie"]).passed).toBe(false);
+    // A refusal cites nothing.
+    expect(citedPassages("Non posso [1].", card, false)).toEqual([]);
+  });
+
+  it("merges by the label of a link or reference, never by a number in a link's address", () => {
+    // [[3]] links to another page; the [2] in its address is no marker, so the page of 1 and 2 is one row.
+    for (const answer of [
+      "Si richiede [1]. Vedi [[3]](https://comune.example/servizi/spid?q=x). Costa [2].",
+      "Si richiede [1]. Vedi [[3]](https://comune.example/servizi/spid?q[2]=x). Costa [2].",
+      "Si richiede [1]. Vedi [[3]](/servizi/spid?q[2]=x). Costa [2].",
+    ]) {
+      const r = citedAnswer(answer, card);
+      expect(indexes(r), answer).toEqual([1, 3]);
+      expect(r.text, answer).toBe(answer.replace("Costa [2]", "Costa [1]"));
+    }
+  });
+
+  it("removes a list of the sources after the merge: a list naming only a page's other number goes too", () => {
+    expect(citedAnswer("Si richiede all'anagrafe [1].\n\nFonti:\n[2] Costi e tempi", card).text).toBe("Si richiede all'anagrafe [1].");
+  });
+
+  it("takes one document at two addresses for one page", () => {
+    const moved = [{ ...card[0]! }, { ...card[1]!, url: "https://comune.example/altro" }];
+    const r = citedAnswer("A [1]. B [2].", moved);
+    expect(r.text).toBe("A [1]. B [1].");
+    expect(indexes(r)).toEqual([1]);
+  });
+});
+
+describe("pages of a PDF", () => {
+  const PDF = "https://comune.example/regolamento.pdf";
+  /** A regulation: page 3 in two passages and an annex section, and page 47. */
+  const regolamento: SourcePassage[] = [
+    { index: 1, documentId: "reg", title: "Regolamento", url: PDF, heading: "Page 3", content: "Art. 2: il servizio è gratuito." },
+    { index: 2, documentId: "reg", title: "Regolamento", url: PDF, heading: "Page 47", content: "Art. 90: ricorso entro 30 giorni." },
+    { index: 3, documentId: "reg", title: "Regolamento", url: PDF, heading: "Page 3", content: "Art. 3: si richiede online." },
+    { index: 4, documentId: "reg", title: "Regolamento", url: PDF, heading: "Page 3 › Allegato A", content: "Modulo di domanda." },
+    { index: 5, documentId: "reg-scheda", title: "Regolamento (scheda)", url: PDF, heading: null, content: "Scheda del regolamento." },
+  ];
+
+  it("reads the page from a passage's heading path, as the PDF reader writes it", () => {
+    expect(pdfPageHeading(47)).toBe("Page 47");
+    expect(pdfPageOf("Page 3")).toBe(3);
+    expect(pdfPageOf("Indice › Page 4 › Art. 5")).toBe(4);
+    for (const none of [null, undefined, "", "Pagina 3", "Page", "Page 3a", "Regolamento"]) expect(pdfPageOf(none), String(none)).toBeNull();
+  });
+
+  it("keeps each page of a PDF apart and merges the passages of one page, sections within it too", () => {
+    const r = citedAnswer("Gratuito [1]. Ricorso [2]. Online [3]; modulo [4]. Scheda [5].", regolamento);
+    expect(r.text).toBe("Gratuito [1]. Ricorso [2]. Online [1]; modulo [1]. Scheda [5].");
+    expect(indexes(r)).toEqual([1, 2, 5]);
+    // The row of a page with sections says its page; its excerpt is the first passage's.
+    expect(r.citations.map((c) => c.title)).toEqual(["Regolamento › Page 3", "Regolamento › Page 47", "Regolamento (scheda)"]);
+    expect(r.citations[0]!.snippet).toBe("Art. 2: il servizio è gratuito.");
+    // Uploaded, without an address: the same by the document.
+    const file = regolamento.slice(0, 4).map((s) => ({ ...s, url: null }));
+    expect(citedAnswer("Ricorso [2]. Gratuito [1]; modulo [4], [3].", file).text).toBe("Ricorso [2]. Gratuito [1]; modulo [1].");
+  });
+
+  it("keeps the pages of a PDF read by the knowledge reader apart", async () => {
+    const pdf = await extractDocument(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)), { contentType: "application/pdf", name: "returns.pdf" });
+    const passages: SourcePassage[] = chunkText(pdf.text, pdf.title).map((c, i) => ({ index: i + 1, documentId: "returns", title: pdf.title, url: null, heading: c.heading, content: c.content }));
+    expect(passages.map((p) => pdfPageOf(p.heading))).toEqual([1, 2]);
+    const r = citedAnswer("Within 45 days [1]; refunds [2].", passages);
+    expect(r.text).toBe("Within 45 days [1]; refunds [2].");
+    expect(r.citations.map((c) => c.title)).toEqual(["Returns guide › Page 1", "Returns guide › Page 2"]);
+  });
+});
+
+describe("the answer as it streams", () => {
+  /** The pieces a stream sends for an answer that comes in these pieces, then ends. */
+  const streamed = (pieces: string[], sources: SourcePassage[]) => {
+    const marks = streamedMarks(() => sources);
+    return pieces.map((p) => marks.take(p)).join("") + marks.take("", true);
+  };
+  /** The answer cut at these places. */
+  const cut = (answer: string, at: number[]) => [0, ...at, answer.length].slice(1).map((end, i, all) => answer.slice(i ? all[i - 1] : 0, end));
+  /**
+   * A number the stream cannot know yet: cited as a marker first (also written loosely, "[1, 2]"), then in a link's
+   * text or a reference label, which is never changed (so its page is not merged in the end, and the marker before it
+   * keeps its number).
+   */
+  const pinnedLater = (written: string, sources: SourcePassage[] = card) => {
+    const answer = normalizeCitationMarks(written, new Set(sources.map((s) => s.index)));
+    return [...answer.matchAll(/\[\[(\d{1,2})\]\]\(|\[[^\[\]\n\d][^\[\]\n]*\]\[(\d{1,2})\]/gu)].some((m) => {
+      const n = m[1] ?? m[2];
+      return new RegExp(`(?<!\\[)\\[${n}\\](?![\\](])`, "u").test(answer.slice(0, m.index));
+    });
+  };
+  /** Answers of these tests and others the stream must read ahead for. */
+  const answers = [
+    "Si richiede all'anagrafe [1]. Costa 22,21 euro [2]. Si accede con SPID [3].",
+    "Costa 22,21 euro [2]. Si richiede all'anagrafe [1].",
+    "Costa 22,21 euro [1][2].",
+    "Costa 22,21 euro [1] [2] [3].",
+    "Costa 22,21 euro ([2], [1], [3]).",
+    "Costa 22,21 euro [1], [3], [2].",
+    "Costa 22,21 euro [1]; [2].",
+    "费用为22.21欧元[1]、[2]。",
+    "Costa 22,21 euro [1, 2].",
+    "Si accede con SPID [3][3].",
+    "Si accede con SPID [3], [3], [4].",
+    "Si richiede all'anagrafe [1]. Si accede con SPID [3]. Costa 22,21 euro [2]. La TARI [4].",
+    "Non posso aiutarti su questo [1][2]. Vedi ([1], [2]) e [3].",
+    "Si richiede [1]; il [modulo][2] costa 22,21 euro [2].\n\n[2]: https://comune.example/modulo",
+    "Si richiede [1]; vedi [[2]](https://comune.example/servizi/carta-identita) e il costo [2].",
+    "Il [modulo][1] serve [2].\n\n[1]: https://comune.example/modulo",
+    "Vedi [[2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].",
+    "Il [modulo][2] e il costo [1]; SPID [3]. Anche [4].",
+    "Vedi [la scheda [2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].",
+    "Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [4].",
+    "Si richiede [1]. Vedi [[3]](https://comune.example/servizi/spid?q[2]=x). Costa [2].",
+    "Si richiede [1]. Vedi [[3]](/servizi/spid?q[2]=x). Costa [2].",
+    "Vedi [il modulo](/moduli?a[2]=1) [1] [2].",
+    "Usa `curl [2]` e poi [1] [2]; ```\nblocco [1][2]\n``` fine [2].",
+    "Si richiede [1]; usa `curl [2] -s` o `[9] x` e poi [2].",
+    "Indirizzo https://comune.example/?p[2]=1 e [2] [1].",
+    "Costa [9] e [1], [9].",
+    "Fatto [1], [9].",
+    "Prima [1] (vedi [2]) e poi [3] ([9]) [2].",
+    "Intervallo [1-3] e anni [18, 65] e [ 2 ].",
+    "Si richiede all'anagrafe [1]. Costa 22,21 euro [2].\n\nFonti:\n[1] Come si richiede\n[2] Costi e tempi",
+    "Si richiede all'anagrafe [1]. Costa 22,21 euro [2].\n\n---\n**Fonti**\n- [2] Costi e tempi",
+    "Si richiede all'anagrafe [1].\n\nFonti:\n[2] Costi e tempi",
+    "Costa [2].\n\nFonti: [1], [2]",
+  ];
+
+  it("ends with the text that is stored, the source list the store removes apart, however the answer comes in pieces", () => {
+    for (const answer of answers) {
+      const want = markedAnswer(answer, card).text;
+      // What is stored is that text without a list of the sources at its end.
+      expect(want.startsWith(citedAnswer(answer, card).text), answer).toBe(true);
+      expect(streamed([answer], card), answer).toBe(want);
+      // One character at a time; cut once at every place; cut at random places.
+      expect(streamed([...answer], card), answer).toBe(want);
+      for (let i = 1; i < answer.length; i++) expect(streamed(cut(answer, [i]), card), `${answer} | ${i}`).toBe(want);
+      for (let k = 0; k < 50; k++) {
+        const at = [...new Set(Array.from({ length: 1 + (k % 6) }, (_, j) => 1 + ((k * 7919 + j * 104729) % (answer.length - 1))))].sort((a, b) => a - b);
+        expect(streamed(cut(answer, at), card), `${answer} | ${at}`).toBe(want);
+      }
+    }
+  });
+
+  it("shows the page's number while it streams, and the number in the link once the link comes, when the number is in a link only later", () => {
+    const answer = "Costa [2]. Si richiede [1]. Vedi [[1]](https://comune.example/servizi/cie).";
+    expect(pinnedLater(answer)).toBe(true);
+    // In one piece, or with the link in the piece of [1]: the final text.
+    const final = "Costa [2]. Si richiede [1]. Vedi [[1]](https://comune.example/servizi/cie).";
+    expect(citedAnswer(answer, card).text).toBe(final);
+    expect(streamed([answer], card)).toBe(final);
+    // The link after [1] was shown: [1] showed the page's number 2 (as both rows were one), the rest comes as written.
+    expect(streamed(cut(answer, [27]), card)).toBe("Costa [2]. Si richiede [2]. Vedi [[1]](https://comune.example/servizi/cie).");
+    // Also when that changed the length of what was shown: a group named the page once.
+    const group = "Costa [2]. Si richiede [1][2]. Vedi [[1]](https://comune.example/servizi/cie).";
+    expect(citedAnswer(group, card).text).toBe(group);
+    expect(streamed(cut(group, [group.indexOf(" Vedi")]), card)).toBe("Costa [2]. Si richiede [2]. Vedi [[1]](https://comune.example/servizi/cie).");
+  });
+
+  it("follows the passages it may cite as they change", () => {
+    let sources: SourcePassage[] = [card[0]!];
+    const marks = streamedMarks(() => sources);
+    expect(marks.take("Si richiede [1]. Costa [2] ")).toBe("Si richiede [1]. Costa");
+    // A search found passage 2, of the same page as 1 (added in place), then the passages the answer quotes came.
+    sources.push(card[1]!);
+    expect(marks.take("e SPID [3]. ")).toBe(" [1] e SPID.");
+    sources = card.slice(0, 3);
+    expect(marks.take("TARI [3].", true)).toBe(" TARI [3].");
+  });
+
+  it("never merges different pages and ends with the stored text over random answers in random pieces", () => {
+    let seed = 47;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const docs: [string, string | null][] = [
+      ["d1", "https://comune.example/a"],
+      ["d2", "https://Comune.example/a/"],
+      ["d3", "https://comune.example/a#orari"],
+      ["d4", "https://comune.example/a?id=1"],
+      ["d5", null],
+      ["d6", "https://comune.example/#/a"],
+    ];
+    const words = [
+      "Apre", "alle", "8:30", "lunedì,", "costa", "22,21", "euro.", "e", "(vedi", "\n", "\n\n", "`a [1]`", "```\nx [2]\n```",
+      "[modulo](https://comune.example/m[2])", "[modulo](/m?a[3]=1)", "https://comune.example/?p[3]=1", "[[2]](https://comune.example/x)",
+      "[modulo][3]", "[1, 2]", "[2-4]", "[ 1 ]", "[18, 65]", "\n\nFonti:\n[1] Pagina d1\n[2] Pagina d2",
+    ];
+    const seps = ["", " ", ", ", "; ", "、"];
+    let diverged = 0;
+    for (let i = 0; i < 1500; i++) {
+      const sources: SourcePassage[] = Array.from({ length: 1 + next(6) }, (_, k) => {
+        const [documentId, url] = docs[next(docs.length)]!;
+        return { index: k + 1, documentId, url, title: `Pagina ${documentId}`, heading: [null, "Page 2", "Orari"][next(3)]!, content: `Testo ${k + 1}.` };
+      });
+      const parts: string[] = [];
+      for (let k = 0, n = 1 + next(10); k < n; k++) {
+        if (next(2)) parts.push(words[next(words.length)]!);
+        else {
+          const group = Array.from({ length: 1 + next(3) }, (_, j) => (j ? seps[next(seps.length)] : "") + `[${1 + next(8)}]`).join("");
+          parts.push(next(4) ? group : `(${group})`);
+        }
+      }
+      const answer = parts.join(next(3) ? " " : "");
+      const want = markedAnswer(answer, sources).text;
+      expect(want.startsWith(citedAnswer(answer, sources).text), answer).toBe(true);
+      for (let k = 0; k < 8; k++) {
+        const at = [...new Set(Array.from({ length: next(8) }, () => 1 + next(Math.max(1, answer.length - 1))))].sort((a, b) => a - b).filter((x) => x < answer.length);
+        const got = streamed(cut(answer, at), sources);
+        if (got === want) continue;
+        // Only where the stream cannot know yet.
+        diverged++;
+        expect(pinnedLater(answer, sources), `${answer} | ${at}\n${got}\n${want}`).toBe(true);
+      }
+    }
+    // Rare: most answers have no number cited first as a marker and later in a link's text or a label.
+    expect(diverged).toBeLessThan(12000 / 100);
   });
 });

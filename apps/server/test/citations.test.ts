@@ -10,8 +10,10 @@ import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey, insertMessage } from "../src/db/store.js";
+import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "../src/models/types.js";
@@ -67,7 +69,7 @@ class Stalling implements ChatModel {
   }
 }
 
-/** Cites every passage it gets, one sentence each, in their order. */
+/** Cites every passage it gets, one sentence each, in their order, a few characters at a time (a marker in two pieces). */
 class CitesAll implements ChatModel {
   readonly id = "cites-all";
   readonly provider = "test";
@@ -78,7 +80,7 @@ class CitesAll implements ChatModel {
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     this.seen.push(req.sources);
-    yield { type: "text", text: req.sources.map((s) => `Fatto ${s.index} [${s.index}].`).join(" ") };
+    for (const piece of req.sources.map((s) => `Fatto ${s.index} [${s.index}].`).join(" ").match(/[\s\S]{1,3}/gu) ?? []) yield { type: "text", text: piece };
     yield { type: "usage", inputTokens: 1, outputTokens: 1 };
   }
 }
@@ -206,9 +208,9 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     await ended(run);
     const [done] = await sql<{ data: { message: { content: string; citations: { index: number }[] } } }[]>`
       SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.completed'`;
-    // The streamed text had them: the widget replaces it with this one.
+    // The streamed text left them out already, as the model wrote them before the stream sent them.
     const streamed = await sql<{ data: { text: string } }[]>`SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.delta' ORDER BY seq`;
-    expect(streamed.map((e) => e.data.text).join("")).toBe(INVENTED);
+    expect(streamed.map((e) => e.data.text).join("")).toBe(KNOWN_ONLY);
     expect(done!.data.message.content).toBe(KNOWN_ONLY);
     expect(done!.data.message.citations.map((c) => c.index)).toEqual([1]);
     const [stored] = await sql<{ content: string }[]>`SELECT content FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
@@ -249,9 +251,9 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const api = await admin("POST", "/sources", { name: "Servizi (API)", type: "manual" }, 201);
     const page = "https://comune.example/servizi/carta-identita";
     const sections = ["## Come si richiede", "La carta d'identità elettronica si richiede all'anagrafe su appuntamento.", "## Costi", "La carta d'identità elettronica costa 22,21 euro."];
-    await admin("PUT", `/sources/${pages.id}/documents`, { title: "Carta d'identità elettronica", url: page, content: sections.join("\n\n") }, 200);
+    const cardDoc = await admin("PUT", `/sources/${pages.id}/documents`, { title: "Carta d'identità elettronica", url: page, content: sections.join("\n\n") }, 200);
     await admin("PUT", `/sources/${pages.id}/documents`, { title: "SPID", url: "https://comune.example/servizi/spid", content: "Con SPID o con la carta d'identità elettronica si accede ai servizi online." }, 200);
-    await admin("PUT", `/sources/${api.id}/documents`, { title: "Carta d'identità elettronica (scheda)", url: "https://Comune.example/servizi/carta-identita/", content: "Scheda del servizio carta d'identità elettronica." }, 200);
+    const apiDoc = await admin("PUT", `/sources/${api.id}/documents`, { title: "Carta d'identità elettronica (scheda)", url: "https://Comune.example/servizi/carta-identita/", content: "Scheda del servizio carta d'identità elettronica." }, 200);
     const own = { modelAlias: "cites-all", sourceIds: [pages.id, api.id], followUps: false, queryRewrite: false, agenticSearch: false };
     const assistant = (await admin("POST", "/assistants", { name: "Pagine", ...own }, 201)).id as string;
     const widget = (await admin("POST", "/widgets", { assistantId: assistant, name: "Pagine", allowedOrigins: [ORIGIN] }, 201)).widget.id as string;
@@ -277,10 +279,29 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     expect(done!.data.message.citations.map((c) => c.index)).toEqual(want.indexes);
     const [stored] = await sql<{ content: string; citations: { index: number }[] }[]>`SELECT content, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
     expect(stored).toMatchObject({ content: want.text, citations: done!.data.message.citations });
+    // While it streamed, the same numbers: each page under its first one, also with a marker sent in two pieces.
+    const deltas = await sql<{ data: { text: string } }[]>`SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.delta' ORDER BY seq`;
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.map((d) => d.data.text).join("")).toBe(want.text);
 
     const r = await admin("POST", "/assistants/preview", { assistantId: assistant, question }, 200);
     const preview = expected(citesAll.seen.at(-1)!);
     expect(r.answer).toBe(preview.text);
     expect(r.citations.map((c: { index: number }) => c.index)).toEqual(preview.indexes);
+
+    // An evaluation finds each section and each source the page's one citation stands for, as before the merge.
+    const suite = await admin("POST", "/evals", { name: "Pagine", assistantId: assistant }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question, expectedSources: ["Come si richiede", "Costi", page, cardDoc.id, apiDoc.id] }, { question, expectedSources: ["Tributi"] }] }, 201);
+    const evalRun = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    const worker = new JobWorker(sql, s.log, { ingest_source: async () => {}, deliver_webhook: async () => {}, run_eval: (job) => runEvalJob({ sql, models: s.models, log: s.log }, job) });
+    while (await worker.tick()) {}
+    const result = await admin("GET", `/eval-runs/${evalRun.id}`, undefined, 200);
+    expect(result).toMatchObject({ status: "completed", total: 2, passed: 1 });
+    expect(result.results.map((x: { checks: { name: string; passed: boolean; detail: string | null }[] }) => x.checks.find((c) => c.name === "sources"))).toEqual([
+      expect.objectContaining({ passed: true, detail: null }),
+      expect.objectContaining({ passed: false, detail: "not cited: Tributi" }),
+    ]);
+    // It shows the citations as the visitor sees them: one per page.
+    expect(result.results[0].citations.map((c: { index: number }) => c.index)).toEqual(expected(citesAll.seen.at(-1)!).indexes);
   }, 90_000);
 });

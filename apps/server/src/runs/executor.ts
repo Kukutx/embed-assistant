@@ -22,7 +22,7 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson, onlyAsksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, streamedMarks, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -735,12 +735,15 @@ export class RunExecutor {
       /** When the first piece of text was sent. */
       let firstFlush = 0;
       const messageId = assistantMsg.id;
-      const flush = async () => {
+      // Sent with the source numbers it will be stored with (one per page), so the numbers shown do not change at the end.
+      const marks = streamedMarks(() => cited ?? sources);
+      /** `all`: also a tail whose numbers can still change (the step or the answer ends). */
+      const flush = async (all = false) => {
         if (flushTimer) clearTimeout(flushTimer);
         flushTimer = null;
-        if (!pending) return;
-        const chunk = pending;
+        const chunk = marks.take(pending, all);
         pending = "";
+        if (!chunk) return;
         lastFlush = Date.now();
         firstFlush ||= lastFlush;
         await send("message.delta", { messageId, text: chunk });
@@ -820,7 +823,7 @@ export class RunExecutor {
           }
         }
         if (!calls.length || refused || answerTerm) break;
-        await flush();
+        await flush(true);
         transcript.push({ role: "assistant", content: stepText, toolCalls: calls, ...(raw ? { raw } : {}) });
         const results: ToolResult[] = [];
         for (const call of calls) {
@@ -846,7 +849,8 @@ export class RunExecutor {
         await sql`UPDATE runs SET guardrail = 'answer_term', guardrail_detail = ${answerTerm} WHERE id = ${job.runId}`;
         metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
       } else if (refused && !text.trim()) await push(t.refusal);
-      await flush();
+      // Stopped by a blocked term: nothing more of the text goes out.
+      await flush(!answerTerm);
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
       // Refusals cite nothing, even when the model numbered sources in them. Stored, sent and shown with loose numbers

@@ -354,7 +354,7 @@ export function lexicalRecall(answer: string, reference: string): number {
   return want.filter((t) => have.has(t)).length / want.length;
 }
 
-export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" | "citations" | "guardrail" | "refused" | "handoff">): Check[] {
+export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" | "citations" | "guardrail" | "refused" | "handoff"> & Partial<Pick<AnswerResult, "cited">>): Check[] {
   const checks: Check[] = [];
   const text = norm(r.answer);
   if (c.must_include.length) {
@@ -378,7 +378,9 @@ export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" |
     });
   }
   if (c.expected_sources.length) {
-    const missing = c.expected_sources.filter((e) => !r.citations.some((x) => sourceMatches(e, x)));
+    // Each passage cited, also those a citation of one page stands for (a section, a second source of its address).
+    const cited = r.cited ?? r.citations;
+    const missing = c.expected_sources.filter((e) => !cited.some((x) => sourceMatches(e, x)));
     checks.push({
       name: "sources",
       passed: missing.length === 0,
