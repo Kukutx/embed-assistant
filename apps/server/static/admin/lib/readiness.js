@@ -54,22 +54,34 @@ export const onlyIn = (s) => [
 ];
 
 /**
- * Before Resume: a notice is part of the widget's texts, not of the pause, so it stays on the start screen once the
- * chat answers again (a notice written for the pause would go on saying it is closed). Its first words when the main
- * texts have one, else the languages whose texts have one; "" without a notice.
+ * Under the Resume question: a notice is part of the widget's texts, not of the pause, so it stays on the start screen
+ * once the chat answers again (a notice written for the pause would go on saying it is closed). The main texts' notice
+ * as visitors read it, else the languages whose texts have one; then where to remove it: Edit in the Widgets list, the
+ * field itself in the widget's form (`inForm`). null without a notice.
  */
-export const noticeAfterResume = (w) => {
+export const noticeAfterResume = (w, inForm = false) => {
   const main = (w.theme?.notice ?? "").trim().replace(/\s+/g, " ");
-  if (main) {
-    // A long one up to the last whole word within 80 characters.
-    const end = main.lastIndexOf(" ", 80);
-    const words = main.length > 80 ? `${main.slice(0, end > 0 ? end : 80)}…` : main;
-    return tx("Its notice {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.", tx("“{0}”", words));
-  }
-  const codes = Object.entries(w.texts ?? {})
-    .filter(([, t]) => Boolean(t?.notice?.trim()))
-    .map(([code]) => code);
-  return codes.length ? tx("The notice for visitors who use the chat in {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.", languagesInSentence(codes)) : "";
+  const codes = main
+    ? []
+    : Object.entries(w.texts ?? {})
+        .filter(([, t]) => Boolean(t?.notice?.trim()))
+        .map(([code]) => code);
+  if (!main && !codes.length) return null;
+  const where = h("p", {
+    class: "muted",
+    text: !inForm
+      ? tx("If it is no longer needed, remove it with Edit.")
+      : main
+        ? tx("If it is no longer needed, remove it from the Notice field of this form.")
+        : codes.length === 1
+          ? tx("If it is no longer needed, remove it from the Notice field in that language's tab of this form.")
+          : tx("If it is no longer needed, remove it from the Notice field in each of those languages' tabs of this form."),
+  });
+  if (!main) return h("div", { class: "notice-stays" }, h("strong", { text: tx("The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.", languagesInSentence(codes)) }), where);
+  // As text, whatever quotes or markup it has; a long one up to the last whole word within 80 characters.
+  const end = main.lastIndexOf(" ", 80);
+  const shown = main.length > 80 ? `${main.slice(0, end > 0 ? end : 80)}…` : main;
+  return h("div", { class: "notice-stays" }, h("strong", { text: tx("This notice stays after resuming too, on the start screen:") }), h("div", { class: "tool-text", dir: "auto", text: shown }), where);
 };
 
 /** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */

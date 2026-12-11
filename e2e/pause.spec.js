@@ -352,7 +352,7 @@ test("the pause dialog promises what every visitor reads, names the languages th
   }
 });
 
-test("the Resume confirmation says that a notice stays on the start screen, in the list and in the form, and says nothing of one a widget does not have", async ({ page, request, baseURL }) => {
+test("the Resume confirmation shows a notice that stays on the start screen, and where to remove it in the list and in the form; nothing for a widget without one", async ({ page, request, baseURL }) => {
   const own = await ownWidgets(request, baseURL);
   const headers = { authorization: `Bearer ${seed().adminKey}` };
   // Named for this run: widgets an earlier run could not remove do not get in the way.
@@ -360,31 +360,62 @@ test("the Resume confirmation says that a notice stays on the start screen, in t
   const noticed = `Resume notice widget ${stamp}`;
   const italian = `Resume Italian notice widget ${stamp}`;
   const bare = `Resume bare widget ${stamp}`;
-  const noticedId = await own.make(noticed, { notice: "The registry office is closed for maintenance until Monday at 9:00; for urgent certificates write to the office." });
-  const ids = [noticedId, await own.make(italian, {}, { it: { notice: "Ufficio chiuso per manutenzione fino a lunedì." } }), await own.make(bare)];
+  // Quotes and markup in a notice are text: shown as written, never as HTML.
+  const noticedId = await own.make(noticed, { notice: 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00; for urgent certificates write to the office.' });
+  const italianId = await own.make(italian, {}, { it: { notice: "Ufficio chiuso per manutenzione fino a lunedì." } });
+  const ids = [noticedId, italianId, await own.make(bare)];
   try {
     // The notice is the start screen's, whatever the pause shows: paused here with the chat hidden.
     for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
     await signIn(page);
     await openPage(page, "widgets");
     const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    // The question as before, alone in its paragraph; what stays, under it.
+    const question = confirm.locator(".confirm > p");
+    const stays = confirm.locator(".notice-stays");
     const ask = (name) => `Resume "${name}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`;
-    const stays = `${ask(noticed)} Its notice “The registry office is closed for maintenance until Monday at 9:00; for urgent…” stays on the start screen after resuming: remove it with Edit if it is no longer needed.`;
-    for (const [name, text] of [
-      [noticed, stays],
-      // A notice only in a language's texts: those visitors are named.
-      [italian, `${ask(italian)} The notice for visitors who use the chat in Italian stays on the start screen after resuming: remove it with Edit if it is no longer needed.`],
-      [bare, ask(bare)],
-    ]) {
-      await widgetRow(page, name).getByRole("button", { name: "Resume" }).click();
-      await expect(confirm.locator(".confirm > p")).toHaveText(text);
-      await confirm.getByRole("button", { name: "Cancel" }).click();
-    }
-    // The form's Resume says the same, and resumes.
+    const shown = 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00;…';
+    /** The notice in its box as text (no element made of its markup), with the lead above it and where to remove it. */
+    const expectNotice = async (where) => {
+      await expect(stays.locator("strong")).toHaveText("This notice stays after resuming too, on the start screen:");
+      expect(await stays.locator(".tool-text").evaluate((el) => [el.textContent, el.childElementCount])).toEqual([shown, 0]);
+      await expect(stays.locator("p")).toHaveText(where);
+      // Read with the question when the dialog opens.
+      expect((await confirm.getAttribute("aria-describedby")).split(" ")).toContain(await stays.getAttribute("id"));
+    };
+
+    // In the list: Edit is in the row.
+    await widgetRow(page, noticed).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(noticed));
+    await expectNotice("If it is no longer needed, remove it with Edit.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    // A notice only in a language's texts: those visitors are named, without a box.
+    await widgetRow(page, italian).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(italian));
+    await expect(stays.locator("strong")).toHaveText("The notice for visitors who use the chat in Italian stays after resuming too, on the start screen.");
+    await expect(stays.locator(".tool-text")).toHaveCount(0);
+    await expect(stays.locator("p")).toHaveText("If it is no longer needed, remove it with Edit.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    // No notice: the question alone, as before.
+    await widgetRow(page, bare).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(bare));
+    await expect(stays).toHaveCount(0);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+
+    // In the form: the field by the label it has there, on the main texts or in the language's tab.
+    await widgetRow(page, italian).getByRole("button", { name: "Edit" }).click();
+    let form = page.getByRole("dialog", { name: `Edit ${italian}` });
+    await form.locator(".pause-box").getByRole("button", { name: "Resume" }).click();
+    await expect(stays.locator("p")).toHaveText("If it is no longer needed, remove it from the Notice field in that language's tab of this form.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await form.getByRole("button", { name: "Close" }).click();
     await widgetRow(page, noticed).getByRole("button", { name: "Edit" }).click();
-    const box = page.getByRole("dialog", { name: `Edit ${noticed}` }).locator(".pause-box");
+    form = page.getByRole("dialog", { name: `Edit ${noticed}` });
+    await expect(form.getByRole("textbox", { name: "Notice", exact: true })).toBeVisible();
+    const box = form.locator(".pause-box");
     await box.getByRole("button", { name: "Resume" }).click();
-    await expect(confirm.locator(".confirm > p")).toHaveText(stays);
+    await expect(question).toHaveText(ask(noticed));
+    await expectNotice("If it is no longer needed, remove it from the Notice field of this form.");
     await confirm.getByRole("button", { name: "Resume" }).click();
     await expect(box.getByRole("button", { name: "Pause" })).toBeVisible();
     expect(await own.paused(noticedId)).toBeFalsy();

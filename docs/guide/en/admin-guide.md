@@ -208,7 +208,7 @@ While the widget is paused:
 - The row shows **Paused**, since when and by whom. **Overview → Needs attention** and the readiness check (an **Advice** item that nobody can confirm) keep reminding you until you resume.
 - Saving the widget's form neither resumes it nor changes how it is paused. To switch between hiding the chat and the notice, open **Edit** and press **Change what visitors see**: the chat stays paused. If someone else resumed it since you opened the form, the form says who and when, and nothing is paused again.
 
-**Resume** asks for confirmation (when the widget has a notice, it says that the notice stays on the start screen after resuming, so remove it with **Edit** if it is no longer needed). Questions, searches and the help center work again at once, on every server instance; pages loaded from then on show the chat within a minute, and a visitor who still has the paused message on screen sees the chat when they open it again, a minute or more after the message appeared. Pause and resume are recorded in the **Audit log** with who did it and what visitors saw.
+**Resume** asks for confirmation (when the widget has a notice, it shows the notice, which stays on the start screen after resuming, and where to remove it if it is no longer needed: with **Edit** in the list, from the **Notice** field in the widget's form). Questions, searches and the help center work again at once, on every server instance; pages loaded from then on show the chat within a minute, and a visitor who still has the paused message on screen sees the chat when they open it again, a minute or more after the message appeared. Pause and resume are recorded in the **Audit log** with who did it and what visitors saw.
 
 ### Readiness check
 

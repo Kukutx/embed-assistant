@@ -2246,6 +2246,10 @@
 "Sources read only in part: {0}. Knowledge says why and what to do.": "Fonti lette solo in parte: {0}. In Base di conoscenza trovi il motivo e cosa fare.",
 "Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "Elenchi molto più corti attendono di essere accettati: {0}. Accetta ciascuno in Base di conoscenza solo se la sua fonte ora elenca davvero meno.",
 "Your access has been deactivated: ask an owner or administrator.": "Il tuo accesso è stato disattivato: chiedi a un proprietario o amministratore.",
-"Its notice {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.": "L'avviso {0} resta nella schermata iniziale anche dopo la ripresa: se non serve più, toglilo con «Modifica».",
-"The notice for visitors who use the chat in {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.": "L'avviso per chi usa la chat in {0} resta nella schermata iniziale anche dopo la ripresa: se non serve più, toglilo con «Modifica»."
+"This notice stays after resuming too, on the start screen:": "Resta anche dopo la ripresa, nella schermata iniziale:",
+"The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.": "L'avviso per chi usa la chat in {0} resta anche dopo la ripresa, nella schermata iniziale.",
+"If it is no longer needed, remove it with Edit.": "Se non serve più, toglilo con «Modifica».",
+"If it is no longer needed, remove it from the Notice field of this form.": "Se non serve più, toglilo dal campo «Avviso» di questo modulo.",
+"If it is no longer needed, remove it from the Notice field in that language's tab of this form.": "Se non serve più, toglilo dal campo «Avviso» nella scheda di quella lingua, in questo modulo.",
+"If it is no longer needed, remove it from the Notice field in each of those languages' tabs of this form.": "Se non serve più, toglilo dal campo «Avviso» nella scheda di ciascuna di quelle lingue, in questo modulo."
 }

@@ -2246,6 +2246,10 @@
 "Sources read only in part: {0}. Knowledge says why and what to do.": "仅读取了一部分的来源：{0}。知识库页面会说明原因和处理方法。",
 "Much shorter lists wait to be accepted: {0}. Accept each in Knowledge only if its source really lists less now.": "多个短得多的列表等待接受：{0}。仅当相应来源现在确实列出的内容更少时，才在知识库中逐一接受。",
 "Your access has been deactivated: ask an owner or administrator.": "你的访问权限已被停用：请联系所有者或管理员。",
-"Its notice {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.": "公告{0}在恢复后仍会显示在开始界面上：如不再需要，请通过“编辑”删除。",
-"The notice for visitors who use the chat in {0} stays on the start screen after resuming: remove it with Edit if it is no longer needed.": "使用{0}聊天的访客看到的公告在恢复后仍会显示在开始界面上：如不再需要，请通过“编辑”删除。"
+"This notice stays after resuming too, on the start screen:": "恢复后，开始界面上仍会显示这条公告：",
+"The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.": "使用{0}聊天的访客看到的公告在恢复后仍会显示在开始界面上。",
+"If it is no longer needed, remove it with Edit.": "如不再需要，请通过“编辑”删除。",
+"If it is no longer needed, remove it from the Notice field of this form.": "如不再需要，请在本表单的“公告”字段中删除。",
+"If it is no longer needed, remove it from the Notice field in that language's tab of this form.": "如不再需要，请在本表单中该语言标签页的“公告”字段中删除。",
+"If it is no longer needed, remove it from the Notice field in each of those languages' tabs of this form.": "如不再需要，请在本表单中这些语言各自标签页的“公告”字段中删除。"
 }
