@@ -81,9 +81,10 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
   walk(main, out, ctx);
+  // A run of spaces is matched from its start only: tried from each of its spaces, a long run took quadratic time.
   const text = out
     .join("")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();

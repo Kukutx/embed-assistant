@@ -455,6 +455,12 @@ describe("reading time", () => {
     }
   });
 
+  it("reads a long run of spaces with no line end after it", () => {
+    let text = "";
+    expect(ms(() => (text = extractPage(page(`<pre>a${" \t".repeat(80000)}b</pre>`), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("a b");
+  });
+
   it("reads a malformed sitemap", () => {
     // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
     for (const xml of [`<urlset><loc>${" ".repeat(6000)}x</lo`, `<urlset>${"<loc>a".repeat(200000)}`, `<urlset>${"<loc><![CDATA[a]]".repeat(60000)}</loc></urlset>`]) {
