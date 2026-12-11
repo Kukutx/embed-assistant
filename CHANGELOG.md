@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.47 (Unreleased)
+
+### Fixes
+
+- **Passages that match a question equally come in one order.** Passages with the same keyword score or the same distance to the question (often the same text on several pages) were ordered by a random identifier, so the same pages read twice could rank differently and, at the 24 passages the keyword search reads, let a different one in. They now go in the order of their page's address (or the document's key in its source), then of their place in the page, and copies of one page in two sources in the order the sources were added, in the keyword and the vector search; the newest documents of one date that a question about the latest adds go by their address too. Answers and quality checks on the same pages repeat. Which of several equal passages comes first can change once after the upgrade. The vector index can still return a different one of more than 24 equally close passages. No migration.
+
 ## 1.0.46
 
 ### Before you upgrade
