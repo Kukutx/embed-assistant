@@ -1,17 +1,94 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267d577bc90 100644
+index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..4fe4ef28065986641969358a50fed03bfdd28eed 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -5039,6 +5039,7 @@ function base_parse(data, options = {}) {
+@@ -4640,6 +4640,10 @@ var HTMLElement = class HTMLElement extends Node {
+ };
+ const kMarkupPattern = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
+ const kMarkupPatternWithCDATA = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
++// The same without comments, for the rest of a page where no comment can end (each would be read to the end of the
++// page); kMarkupPatternWithCDATA without CDATA sections is kMarkupPattern.
++const kMarkupPatternNoComment = new RegExp(kMarkupPattern.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
++const kMarkupPatternWithCDATANoComment = new RegExp(kMarkupPatternWithCDATA.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
+ const kUnquotedAttributeValueAtEnd = /(?:^|\s)[^\s"'<>=\/]+\s*=\s*[^\s"'<>`]+$/;
+ const kAttributePattern = /(?:^|\s)(id|class)\s*=\s*((?:'[^']*')|(?:"[^"]*")|\S+)/gi;
+ const kElementsClosedByOpening = {
+@@ -5014,7 +5018,7 @@ function base_parse(data, options = {}) {
+ 	var _options$voidTag, _options$voidTag2;
+ 	const voidTag = new VoidTag(options === null || options === void 0 || (_options$voidTag = options.voidTag) === null || _options$voidTag === void 0 ? void 0 : _options$voidTag.closingSlash, options === null || options === void 0 || (_options$voidTag2 = options.voidTag) === null || _options$voidTag2 === void 0 ? void 0 : _options$voidTag2.tags);
+ 	const hasCDATA = data.includes("<![CDATA[");
+-	const markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
++	let markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
+ 	const elements = options.blockTextElements || {
+ 		script: true,
+ 		noscript: true,
+@@ -5039,10 +5043,43 @@ function base_parse(data, options = {}) {
  	let match;
  	data = `<${frameflag}>${data}</${frameflag}>`;
  	const { lowerCaseTagName, fixNestedATags } = options;
 +	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
++	// A comment or a CDATA section ends at the first end after it. One with none after it is text, and so is every later
++	// one: the pattern then leaves them out, instead of reading each to the end of the page.
++	const lastCommentEnd = data.lastIndexOf("-->");
++	const lastCDATAEnd = hasCDATA ? data.lastIndexOf("]]>") : -1;
++	let nextComment = -1;
++	let nextCDATA = -1;
++	let commentsLeft = true;
++	let cdataLeft = hasCDATA;
++	const nextMarkup = () => {
++		const from = markupPattern.lastIndex;
++		if (commentsLeft && nextComment < from) {
++			nextComment = data.indexOf("<!--", from);
++			commentsLeft = nextComment !== -1 && nextComment + 4 <= lastCommentEnd;
++		}
++		if (cdataLeft && nextCDATA < from) {
++			nextCDATA = data.indexOf("<![CDATA[", from);
++			cdataLeft = nextCDATA !== -1 && nextCDATA + 9 <= lastCDATAEnd;
++		}
++		markupPattern = commentsLeft ? cdataLeft ? kMarkupPatternWithCDATA : kMarkupPattern : cdataLeft ? kMarkupPatternWithCDATANoComment : kMarkupPatternNoComment;
++		markupPattern.lastIndex = from;
++		return markupPattern.exec(data);
++	};
++	// How many elements of each name are open, so that an end tag that closes none needs no search.
++	const openCount = new Map();
++	const pushOpen = (element) => {
++		stack.push(element);
++		openCount.set(element.rawTagName, (openCount.get(element.rawTagName) || 0) + 1);
++	};
++	const popOpen = () => {
++		const element = stack.pop();
++		openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
++	};
  	const dataEndPos = data.length - 28;
  	const frameFlagOffset = 27;
  	markupPattern.lastIndex = 0;
-@@ -5098,7 +5099,7 @@ function base_parse(data, options = {}) {
- 			stack.push(currentParent);
+-	while (match = markupPattern.exec(data)) {
++	while (match = nextMarkup()) {
+ 		let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
+ 		const matchLength = matchText.length;
+ 		const tagStartPos = markupPattern.lastIndex - matchLength;
+@@ -5081,13 +5118,13 @@ function base_parse(data, options = {}) {
+ 			if (!closingSlash && !options.preserveTagNesting) {
+ 				var _kElementsClosedByOpe;
+ 				while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
+-					stack.pop();
++					popOpen();
+ 					currentParent = arr_back(stack);
+ 				}
+ 			}
+ 			if (fixNestedATags && (tagName === "a" || tagName === "A")) {
+ 				if (noNestedTagIndex !== void 0) {
+-					stack.splice(noNestedTagIndex);
++					for (const element of stack.splice(noNestedTagIndex)) openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
+ 					currentParent = arr_back(stack);
+ 				}
+ 				noNestedTagIndex = stack.length;
+@@ -5095,10 +5132,10 @@ function base_parse(data, options = {}) {
+ 			const tagEndPos = markupPattern.lastIndex;
+ 			const tagStartPos = tagEndPos - matchLength;
+ 			currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
+-			stack.push(currentParent);
++			pushOpen(currentParent);
  			if (is_block_text_element(tagName)) {
  				const closeMarkup = `</${tagName}>`;
 -				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
@@ -19,8 +96,43 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
-@@ -5149,7 +5150,7 @@ function base_parse(data, options = {}) {
- 							stack.pop();
+@@ -5115,14 +5152,14 @@ function base_parse(data, options = {}) {
+ 			if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
+ 			if (currentParent.rawTagName === tagName) {
+ 				currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-				stack.pop();
++				popOpen();
+ 				currentParent = arr_back(stack);
+ 				break;
+ 			} else {
+ 				const parentTagName = currentParent.tagName;
+ 				if (kElementsClosedByClosing[parentTagName]) {
+ 					if (kElementsClosedByClosing[parentTagName][tagName]) {
+-						stack.pop();
++						popOpen();
+ 						currentParent = arr_back(stack);
+ 						continue;
+ 					}
+@@ -5134,22 +5171,22 @@ function base_parse(data, options = {}) {
+ 						const possibleContainer = stack[stack.length - 2];
+ 						if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
+ 							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-							stack.pop();
++							popOpen();
+ 							currentParent = arr_back(stack);
+ 							continue;
+ 						}
+ 					}
+ 				}
+-				if (options.closeAllByClosing === true) {
++				if (options.closeAllByClosing === true && openCount.get(tagName) > 0) {
+ 					let i;
+ 					for (i = stack.length - 2; i >= 0; i--) if (stack[i].rawTagName === tagName) break;
+ 					if (i >= 0) {
+ 						while (stack.length > i) {
+ 							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-							stack.pop();
++							popOpen();
  							currentParent = arr_back(stack);
  						}
 -						continue;
@@ -28,7 +140,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267
  					}
  				}
  				break;
-@@ -5165,21 +5166,22 @@ function base_parse(data, options = {}) {
+@@ -5165,21 +5202,22 @@ function base_parse(data, options = {}) {
  function parse$1(data, options = {}) {
  	const stack = base_parse(data, options);
  	const [root] = stack;
@@ -67,19 +179,96 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267
  	return root;
  }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c91bf6ed9 100644
+index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..8411d8c6b2d669cab3f36d1d4d2dca54c9e078de 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -5035,6 +5035,7 @@ function base_parse(data, options = {}) {
+@@ -4636,6 +4636,10 @@ var HTMLElement = class HTMLElement extends Node {
+ };
+ const kMarkupPattern = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
+ const kMarkupPatternWithCDATA = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
++// The same without comments, for the rest of a page where no comment can end (each would be read to the end of the
++// page); kMarkupPatternWithCDATA without CDATA sections is kMarkupPattern.
++const kMarkupPatternNoComment = new RegExp(kMarkupPattern.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
++const kMarkupPatternWithCDATANoComment = new RegExp(kMarkupPatternWithCDATA.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
+ const kUnquotedAttributeValueAtEnd = /(?:^|\s)[^\s"'<>=\/]+\s*=\s*[^\s"'<>`]+$/;
+ const kAttributePattern = /(?:^|\s)(id|class)\s*=\s*((?:'[^']*')|(?:"[^"]*")|\S+)/gi;
+ const kElementsClosedByOpening = {
+@@ -5010,7 +5014,7 @@ function base_parse(data, options = {}) {
+ 	var _options$voidTag, _options$voidTag2;
+ 	const voidTag = new VoidTag(options === null || options === void 0 || (_options$voidTag = options.voidTag) === null || _options$voidTag === void 0 ? void 0 : _options$voidTag.closingSlash, options === null || options === void 0 || (_options$voidTag2 = options.voidTag) === null || _options$voidTag2 === void 0 ? void 0 : _options$voidTag2.tags);
+ 	const hasCDATA = data.includes("<![CDATA[");
+-	const markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
++	let markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
+ 	const elements = options.blockTextElements || {
+ 		script: true,
+ 		noscript: true,
+@@ -5035,10 +5039,43 @@ function base_parse(data, options = {}) {
  	let match;
  	data = `<${frameflag}>${data}</${frameflag}>`;
  	const { lowerCaseTagName, fixNestedATags } = options;
 +	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
++	// A comment or a CDATA section ends at the first end after it. One with none after it is text, and so is every later
++	// one: the pattern then leaves them out, instead of reading each to the end of the page.
++	const lastCommentEnd = data.lastIndexOf("-->");
++	const lastCDATAEnd = hasCDATA ? data.lastIndexOf("]]>") : -1;
++	let nextComment = -1;
++	let nextCDATA = -1;
++	let commentsLeft = true;
++	let cdataLeft = hasCDATA;
++	const nextMarkup = () => {
++		const from = markupPattern.lastIndex;
++		if (commentsLeft && nextComment < from) {
++			nextComment = data.indexOf("<!--", from);
++			commentsLeft = nextComment !== -1 && nextComment + 4 <= lastCommentEnd;
++		}
++		if (cdataLeft && nextCDATA < from) {
++			nextCDATA = data.indexOf("<![CDATA[", from);
++			cdataLeft = nextCDATA !== -1 && nextCDATA + 9 <= lastCDATAEnd;
++		}
++		markupPattern = commentsLeft ? cdataLeft ? kMarkupPatternWithCDATA : kMarkupPattern : cdataLeft ? kMarkupPatternWithCDATANoComment : kMarkupPatternNoComment;
++		markupPattern.lastIndex = from;
++		return markupPattern.exec(data);
++	};
++	// How many elements of each name are open, so that an end tag that closes none needs no search.
++	const openCount = new Map();
++	const pushOpen = (element) => {
++		stack.push(element);
++		openCount.set(element.rawTagName, (openCount.get(element.rawTagName) || 0) + 1);
++	};
++	const popOpen = () => {
++		const element = stack.pop();
++		openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
++	};
  	const dataEndPos = data.length - 28;
  	const frameFlagOffset = 27;
  	markupPattern.lastIndex = 0;
-@@ -5094,7 +5095,7 @@ function base_parse(data, options = {}) {
- 			stack.push(currentParent);
+-	while (match = markupPattern.exec(data)) {
++	while (match = nextMarkup()) {
+ 		let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
+ 		const matchLength = matchText.length;
+ 		const tagStartPos = markupPattern.lastIndex - matchLength;
+@@ -5077,13 +5114,13 @@ function base_parse(data, options = {}) {
+ 			if (!closingSlash && !options.preserveTagNesting) {
+ 				var _kElementsClosedByOpe;
+ 				while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
+-					stack.pop();
++					popOpen();
+ 					currentParent = arr_back(stack);
+ 				}
+ 			}
+ 			if (fixNestedATags && (tagName === "a" || tagName === "A")) {
+ 				if (noNestedTagIndex !== void 0) {
+-					stack.splice(noNestedTagIndex);
++					for (const element of stack.splice(noNestedTagIndex)) openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
+ 					currentParent = arr_back(stack);
+ 				}
+ 				noNestedTagIndex = stack.length;
+@@ -5091,10 +5128,10 @@ function base_parse(data, options = {}) {
+ 			const tagEndPos = markupPattern.lastIndex;
+ 			const tagStartPos = tagEndPos - matchLength;
+ 			currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
+-			stack.push(currentParent);
++			pushOpen(currentParent);
  			if (is_block_text_element(tagName)) {
  				const closeMarkup = `</${tagName}>`;
 -				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
@@ -87,8 +276,43 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
-@@ -5145,7 +5146,7 @@ function base_parse(data, options = {}) {
- 							stack.pop();
+@@ -5111,14 +5148,14 @@ function base_parse(data, options = {}) {
+ 			if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
+ 			if (currentParent.rawTagName === tagName) {
+ 				currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-				stack.pop();
++				popOpen();
+ 				currentParent = arr_back(stack);
+ 				break;
+ 			} else {
+ 				const parentTagName = currentParent.tagName;
+ 				if (kElementsClosedByClosing[parentTagName]) {
+ 					if (kElementsClosedByClosing[parentTagName][tagName]) {
+-						stack.pop();
++						popOpen();
+ 						currentParent = arr_back(stack);
+ 						continue;
+ 					}
+@@ -5130,22 +5167,22 @@ function base_parse(data, options = {}) {
+ 						const possibleContainer = stack[stack.length - 2];
+ 						if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
+ 							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-							stack.pop();
++							popOpen();
+ 							currentParent = arr_back(stack);
+ 							continue;
+ 						}
+ 					}
+ 				}
+-				if (options.closeAllByClosing === true) {
++				if (options.closeAllByClosing === true && openCount.get(tagName) > 0) {
+ 					let i;
+ 					for (i = stack.length - 2; i >= 0; i--) if (stack[i].rawTagName === tagName) break;
+ 					if (i >= 0) {
+ 						while (stack.length > i) {
+ 							currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-							stack.pop();
++							popOpen();
  							currentParent = arr_back(stack);
  						}
 -						continue;
@@ -96,7 +320,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c
  					}
  				}
  				break;
-@@ -5161,21 +5162,22 @@ function base_parse(data, options = {}) {
+@@ -5161,21 +5198,22 @@ function base_parse(data, options = {}) {
  function parse$1(data, options = {}) {
  	const stack = base_parse(data, options);
  	const [root] = stack;
@@ -135,19 +359,96 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c
  	return root;
  }
 diff --git a/dist/index.umd.js b/dist/index.umd.js
-index 25171caa0cc1e7229942f9a7c484f2be913ad403..9037d16d1b16cf4b05b842ded36f8a0ee50e13e5 100644
+index 25171caa0cc1e7229942f9a7c484f2be913ad403..016e13e507aff4e8282018b38db750798ae8cfbc 100644
 --- a/dist/index.umd.js
 +++ b/dist/index.umd.js
-@@ -5042,6 +5042,7 @@
+@@ -4643,6 +4643,10 @@
+ 	};
+ 	const kMarkupPattern = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
+ 	const kMarkupPatternWithCDATA = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
++	// The same without comments, for the rest of a page where no comment can end (each would be read to the end of the
++	// page); kMarkupPatternWithCDATA without CDATA sections is kMarkupPattern.
++	const kMarkupPatternNoComment = new RegExp(kMarkupPattern.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
++	const kMarkupPatternWithCDATANoComment = new RegExp(kMarkupPatternWithCDATA.source.replace("<!--[\\s\\S]*?-->|", ""), "gu");
+ 	const kUnquotedAttributeValueAtEnd = /(?:^|\s)[^\s"'<>=\/]+\s*=\s*[^\s"'<>`]+$/;
+ 	const kAttributePattern = /(?:^|\s)(id|class)\s*=\s*((?:'[^']*')|(?:"[^"]*")|\S+)/gi;
+ 	const kElementsClosedByOpening = {
+@@ -5017,7 +5021,7 @@
+ 		var _options$voidTag, _options$voidTag2;
+ 		const voidTag = new VoidTag(options === null || options === void 0 || (_options$voidTag = options.voidTag) === null || _options$voidTag === void 0 ? void 0 : _options$voidTag.closingSlash, options === null || options === void 0 || (_options$voidTag2 = options.voidTag) === null || _options$voidTag2 === void 0 ? void 0 : _options$voidTag2.tags);
+ 		const hasCDATA = data.includes("<![CDATA[");
+-		const markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
++		let markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
+ 		const elements = options.blockTextElements || {
+ 			script: true,
+ 			noscript: true,
+@@ -5042,10 +5046,43 @@
  		let match;
  		data = `<${frameflag}>${data}</${frameflag}>`;
  		const { lowerCaseTagName, fixNestedATags } = options;
 +		let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
++		// A comment or a CDATA section ends at the first end after it. One with none after it is text, and so is every later
++		// one: the pattern then leaves them out, instead of reading each to the end of the page.
++		const lastCommentEnd = data.lastIndexOf("-->");
++		const lastCDATAEnd = hasCDATA ? data.lastIndexOf("]]>") : -1;
++		let nextComment = -1;
++		let nextCDATA = -1;
++		let commentsLeft = true;
++		let cdataLeft = hasCDATA;
++		const nextMarkup = () => {
++			const from = markupPattern.lastIndex;
++			if (commentsLeft && nextComment < from) {
++				nextComment = data.indexOf("<!--", from);
++				commentsLeft = nextComment !== -1 && nextComment + 4 <= lastCommentEnd;
++			}
++			if (cdataLeft && nextCDATA < from) {
++				nextCDATA = data.indexOf("<![CDATA[", from);
++				cdataLeft = nextCDATA !== -1 && nextCDATA + 9 <= lastCDATAEnd;
++			}
++			markupPattern = commentsLeft ? cdataLeft ? kMarkupPatternWithCDATA : kMarkupPattern : cdataLeft ? kMarkupPatternWithCDATANoComment : kMarkupPatternNoComment;
++			markupPattern.lastIndex = from;
++			return markupPattern.exec(data);
++		};
++		// How many elements of each name are open, so that an end tag that closes none needs no search.
++		const openCount = new Map();
++		const pushOpen = (element) => {
++			stack.push(element);
++			openCount.set(element.rawTagName, (openCount.get(element.rawTagName) || 0) + 1);
++		};
++		const popOpen = () => {
++			const element = stack.pop();
++			openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
++		};
  		const dataEndPos = data.length - 28;
  		const frameFlagOffset = 27;
  		markupPattern.lastIndex = 0;
-@@ -5101,7 +5102,7 @@
- 				stack.push(currentParent);
+-		while (match = markupPattern.exec(data)) {
++		while (match = nextMarkup()) {
+ 			let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
+ 			const matchLength = matchText.length;
+ 			const tagStartPos = markupPattern.lastIndex - matchLength;
+@@ -5084,13 +5121,13 @@
+ 				if (!closingSlash && !options.preserveTagNesting) {
+ 					var _kElementsClosedByOpe;
+ 					while ((_kElementsClosedByOpe = kElementsClosedByOpening[currentParent.rawTagName]) === null || _kElementsClosedByOpe === void 0 ? void 0 : _kElementsClosedByOpe[tagName]) {
+-						stack.pop();
++						popOpen();
+ 						currentParent = arr_back(stack);
+ 					}
+ 				}
+ 				if (fixNestedATags && (tagName === "a" || tagName === "A")) {
+ 					if (noNestedTagIndex !== void 0) {
+-						stack.splice(noNestedTagIndex);
++						for (const element of stack.splice(noNestedTagIndex)) openCount.set(element.rawTagName, openCount.get(element.rawTagName) - 1);
+ 						currentParent = arr_back(stack);
+ 					}
+ 					noNestedTagIndex = stack.length;
+@@ -5098,10 +5135,10 @@
+ 				const tagEndPos = markupPattern.lastIndex;
+ 				const tagStartPos = tagEndPos - matchLength;
+ 				currentParent = currentParent.appendChild(new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options));
+-				stack.push(currentParent);
++				pushOpen(currentParent);
  				if (is_block_text_element(tagName)) {
  					const closeMarkup = `</${tagName}>`;
 -					const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
@@ -155,8 +456,43 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..9037d16d1b16cf4b05b842ded36f8a0e
  					const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  					if (element_should_be_ignore(tagName)) {
  						const text = data.substring(tagEndPos, textEndPos);
-@@ -5152,7 +5153,7 @@
- 								stack.pop();
+@@ -5118,14 +5155,14 @@
+ 				if (noNestedTagIndex != null && (tagName === "a" || tagName === "A")) noNestedTagIndex = void 0;
+ 				if (currentParent.rawTagName === tagName) {
+ 					currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-					stack.pop();
++					popOpen();
+ 					currentParent = arr_back(stack);
+ 					break;
+ 				} else {
+ 					const parentTagName = currentParent.tagName;
+ 					if (kElementsClosedByClosing[parentTagName]) {
+ 						if (kElementsClosedByClosing[parentTagName][tagName]) {
+-							stack.pop();
++							popOpen();
+ 							currentParent = arr_back(stack);
+ 							continue;
+ 						}
+@@ -5137,22 +5174,22 @@
+ 							const possibleContainer = stack[stack.length - 2];
+ 							if (possibleContainer && possibleContainer.rawTagName && possibleContainer.rawTagName.toLowerCase() === closingTag && !kElementsClosedByClosingExcept[openTag][closingTag]) {
+ 								currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-								stack.pop();
++								popOpen();
+ 								currentParent = arr_back(stack);
+ 								continue;
+ 							}
+ 						}
+ 					}
+-					if (options.closeAllByClosing === true) {
++					if (options.closeAllByClosing === true && openCount.get(tagName) > 0) {
+ 						let i;
+ 						for (i = stack.length - 2; i >= 0; i--) if (stack[i].rawTagName === tagName) break;
+ 						if (i >= 0) {
+ 							while (stack.length > i) {
+ 								currentParent.range[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+-								stack.pop();
++								popOpen();
  								currentParent = arr_back(stack);
  							}
 -							continue;
@@ -164,7 +500,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..9037d16d1b16cf4b05b842ded36f8a0e
  						}
  					}
  					break;
-@@ -5168,21 +5169,22 @@
+@@ -5168,21 +5205,22 @@
  	function parse$1(data, options = {}) {
  		const stack = base_parse(data, options);
  		const [root] = stack;

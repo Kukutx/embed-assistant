@@ -18,6 +18,9 @@ overrides:
 # also lays out the elements left open at the end in one pass (moved one level at a time, they took time
 # proportional to their number squared: minutes for 100,000 <font> left open), and with lowerCaseTagName it
 # lowercases the page once, not again at each <script>, <style> or <pre>, and only A to Z, as HTML matches end
-# tags: a full lowercase lengthens "İ" and so moved where the element ended. Drop it once a release fixes these.
+# tags: a full lowercase lengthens "İ" and so moved where the element ended. It counts the open elements of each
+# name, so that an end tag that closes none needs no search through every open element (minutes for many end tags
+# after many open elements), and past the last "-->" or "]]>" it no longer looks for comments or CDATA sections
+# that cannot end (each was read to the end of the page). Drop it once a release fixes these.
 patchedDependencies:
   node-html-parser@9.0.7: patches/node-html-parser@9.0.7.patch

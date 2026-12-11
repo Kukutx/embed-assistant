@@ -745,6 +745,16 @@ describe("very large pages", () => {
     expect(performance.now() - t).toBeLessThan(500);
   });
 
+  it("reads in time end tags that close no open element, and comments or CDATA sections never closed", async () => {
+    const read = (body: string) => extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${body}</main></body></html>`), { contentType: "text/html", name: "p.html" });
+    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
+      const t = performance.now();
+      const doc = await read(body);
+      expect(performance.now() - t).toBeLessThan(2000);
+      expect(doc.text.startsWith("Inizio della pagina.")).toBe(true);
+    }
+  });
+
   it("reads a page of very many elements in time", async () => {
     const t = performance.now();
     const doc = await extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${"<br>".repeat(1_000_000)}</main></body></html>`), { contentType: "text/html", name: "p.html" });
