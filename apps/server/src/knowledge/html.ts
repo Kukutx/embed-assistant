@@ -722,8 +722,11 @@ function sectionHeading(tree: PageTree, target: number): number {
   return next !== -1 && HEADING.test(elements[next]!.tagName) ? next : -1;
 }
 
-/** Words of three letters or more, case and accents aside. */
-const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
+/**
+ * Words of three letters or more, case and accents aside (split between them: a pattern of a whole run could overflow
+ * the stack).
+ */
+const words = (s: string) => stripAccents(s.toLowerCase()).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
 
 /** Every word of `label` is a word of the heading (`there`). */
 function repeats(label: string, there: (word: string) => boolean): boolean {
@@ -745,6 +748,8 @@ const CUT_CHAR_NO_SIGMA = /^[^\p{L}\p{N}\p{M}\p{Cased}]$/u;
 const REFERENCE = /&(?:#[xX][0-9a-fA-F]*;?|#[0-9]*;?|[0-9A-Za-z]*;?)/y;
 /** What the ends of headings may read in all beyond twice the page's text; past it they add no word. */
 const READ_MORE = 8 * 1024 * 1024;
+/** The longest beginning of a character reference read where a heading ends inside it; a longer one is no cut. */
+const SHORT_REFERENCE = 64;
 /** Pieces of the page's text read at once for its words: about this long, ending at a cut. */
 const PIECE = 4096;
 /** A run of letters and numbers at least this long, within a heading's first or last part, is read shortened. */
@@ -816,11 +821,12 @@ class HeadingWords {
       let cuts = known.get(ref);
       if (cuts === undefined) {
         cuts = cutChar.test(String.fromCodePoint(decode(ref).codePointAt(0)!));
-        if (ref.length <= 64) known.set(ref, cuts);
+        if (ref.length <= SHORT_REFERENCE) known.set(ref, cuts);
       }
       return cuts;
     };
-    // Where headings end: one that ends inside a reference reads only its beginning.
+    // Where headings end: one that ends inside a reference reads only its beginning, which is read when short (a longer
+    // one counts as no cut, which only makes a piece longer).
     const ends = [...new Set([...this.range.values()].map(([, end]) => end))].sort((x, y) => x - y);
     // The next cut before a written character, and before a reference, found so far.
     let beforeChar = -1;
@@ -839,7 +845,10 @@ class HeadingWords {
             REFERENCE.lastIndex = at;
             const ref = REFERENCE.exec(text)![0];
             let cuts = standsForCut(ref);
-            for (let i = upperBound(ends, at); cuts && i < ends.length && ends[i]! < at + ref.length; i++) cuts = standsForCut(ref.slice(0, ends[i]! - at));
+            for (let i = upperBound(ends, at); cuts && i < ends.length && ends[i]! < at + ref.length; i++) {
+              const length = ends[i]! - at;
+              cuts = length <= SHORT_REFERENCE && standsForCut(ref.slice(0, length));
+            }
             if (cuts) {
               beforeReference = at;
               break;

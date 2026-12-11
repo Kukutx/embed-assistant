@@ -496,6 +496,10 @@ describe("page reader", () => {
     expect(named("Caffè", "caff&egrave;")).toBe(true);
     expect(named("Caffè", "caff&egrave;ria")).toBe(false);
     expect(named("Οδός", "ΟΔΟ&#x3A3</span></h2>abcdef")).toBe(true);
+    // Nor before the ";" of a numeric reference, nor before a reference with digits in its name or read only with ";".
+    expect(named("Noabc", "no&#97;bc")).toBe(true);
+    expect(named("Nošbc", "no&scaron;bc")).toBe(true);
+    expect(named("No½bc", "no&frac12;bc")).toBe(true);
   });
 
   it("reads sitemap addresses with XML's character references only", () => {
@@ -654,10 +658,28 @@ describe("reading time", () => {
     expect(text.startsWith("## RegistroRegistro")).toBe(true);
     // Words parted only by "&", "#" or ";", or one long word of letters (read shortened) or of character references.
     const spaced = (fill: string) => page(`${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${fill.repeat(2 ** 20 / fill.length)}`);
-    for (const fill of ["12;", "x&", "x#", "&#1234567890", "abcdefgh", "caff&egrave;"]) {
+    for (const fill of ["12;", "x&", "x#", "Σ#", "&#1234567890", "abcdefgh", "caff&egrave;"]) {
       expect(ms(() => (text = extractPage(spaced(fill), `${site}/p`).text))).toBeLessThan(2000);
       if (fill !== "caff&egrave;") expect(text.startsWith("## Registro")).toBe(true);
     }
+  });
+
+  it("reads links to a heading with headings that end inside a character reference", () => {
+    // What each heading end reads of a reference is bounded.
+    const links = repeat(3, () => `<p><a href="#h0">Registro</a></p>`);
+    for (const [ref, fill] of [["&", "z"], ["&#", "0"]]) {
+      let text = "";
+      const body = `${links}<h2 id="h0">Registro <span>${"word ".repeat(1000)}${ref}${repeat(2500, () => `<h3>${fill!.repeat(400)}</h3>`)}</span></h2>`;
+      expect(ms(() => (text = extractPage(page(body), `${site}/p`).text))).toBeLessThan(2000);
+      expect(text).toContain("word word");
+    }
+  });
+
+  it("reads links to a heading of one long run of letters", () => {
+    const links = repeat(3, () => `<p><a href="#h0">Registro</a></p>`);
+    let text = "";
+    expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${"中".repeat(6_000_000)}<h3>x</h3></span></h2>`), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toContain("中中中");
   });
 
   it("reads a long run of spaces with no line end after it", () => {
