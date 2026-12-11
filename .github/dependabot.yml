@@ -1,8 +1,11 @@
 version: 2
+# Every entry waits 7 days after a release before opening a PR, like pnpm's minimumReleaseAge, so a
+# compromised release is usually caught and pulled first. Security updates are not delayed.
 updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
     groups:
       # Minor and patch updates land together; each major update gets its own PR
       # so a breaking change in one dependency does not block all the others.
@@ -13,17 +16,24 @@ updates:
       # Types follow the oldest supported Node.js (engines), not the newest.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+  # The workflows pin every action to a commit SHA; this keeps the pins current in one PR.
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   # The images the compose files pin (the database, Caddy), read from the defaults of
   # ${VAR:-image}. Weekly, as the canary; a major update gets its own PR.
   - package-ecosystem: docker-compose
     directories: ["/", "/deploy/single-server"]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       compose-minor-and-patch:
         patterns: ["*"]
