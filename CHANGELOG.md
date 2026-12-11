@@ -67,6 +67,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Rolling back to 1.0.45
 
 - **Every document is split again once more:** 1.0.45 reads every page and item in full at the next sync, as it does not know the version of the passages, and embeds all their passages again (it keeps no vectors of unchanged passages). Uploaded files and pushed documents keep the passages made by 1.0.46 until they are uploaded or pushed again.
+- **Searches and new conversations no longer wait for the privacy acknowledgement, and saving a widget in the 1.0.45 console clears *Also ask before*.** 1.0.45 does not know `theme.privacyAck.alsoBefore`: while it runs, searches and new conversations go ahead without the acknowledgement, as before 1.0.46, and saving a widget's settings in its console removes the setting (its form writes the whole acknowledgement). After upgrading again, check *Widgets → Edit → Also ask before* of the widgets saved in the meantime.
 
 
 ## 1.0.45
