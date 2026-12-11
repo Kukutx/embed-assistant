@@ -447,6 +447,14 @@ describe("reading time", () => {
     expect(text).toBe("Testo.");
   });
 
+  it("reads a page with many scripts or hidden elements side by side", () => {
+    for (const item of ["<script>x</script>", "<span hidden>x</span>"]) {
+      let text = "";
+      expect(ms(() => (text = extractPage(page(`${item.repeat(50000)}<p>Testo.</p>`), `${site}/p`).text))).toBeLessThan(2000);
+      expect(text).toBe("Testo.");
+    }
+  });
+
   it("reads a malformed sitemap", () => {
     // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
     for (const xml of [`<urlset><loc>${" ".repeat(6000)}x</lo`, `<urlset>${"<loc>a".repeat(200000)}`, `<urlset>${"<loc><![CDATA[a]]".repeat(60000)}</loc></urlset>`]) {

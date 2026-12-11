@@ -77,7 +77,7 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   const dates = pageDates(html, meta);
   const ctx = linkContext(root, baseUrl);
   const main = contentRoot(root, html);
-  for (const el of main.querySelectorAll(DROP)) el.remove();
+  removeAll(main.querySelectorAll(DROP));
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
   walk(main, out, ctx);
