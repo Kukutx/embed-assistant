@@ -276,7 +276,9 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
     gpu.healthy = false;
     expect(await completed("Quali sono gli orari dello sportello?")).toEqual(["quotes_fallback", "quotes"]);
     // Handed to a person by the quoting mode: the message has no mode of its own, answers are still quotes.
-    expect(await completed("Voglio parlare con un operatore")).toEqual([null, "quotes"]);
+    expect(await completed("Voglio parlare con un operatore per il passaporto")).toEqual([null, "quotes"]);
+    // A request alone is handed over before any model is picked: like a refusal, it says nothing of how answers are written now.
+    expect(await completed("Voglio parlare con un operatore")).toEqual([null, null]);
     // Refused before any model was asked: it says nothing of how answers are written now.
     expect(await completed("Posso scrivere una parolaccia nella domanda?")).toEqual([null, null]);
     gpu.healthy = true;

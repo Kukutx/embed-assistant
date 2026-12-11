@@ -366,10 +366,10 @@ function mergeLines(a, b) {
     .join("\n");
 }
 
-/** "Correct this answer" for an assistant reply, with the visitor question before it. */
+/** "Correct this answer" for an assistant reply, with the visitor question before it; none for a reply without text (a handoff). */
 export function correctButton(msgs, i, assistantId) {
   const m = msgs[i];
-  if (m.role !== "assistant" || m.author || m.status !== "complete" || !allowed("knowledge:write")) return null;
+  if (m.role !== "assistant" || m.author || m.status !== "complete" || !m.content.trim() || !allowed("knowledge:write")) return null;
   const question = msgs.slice(0, i).reverse().find((x) => x.role === "user")?.content ?? "";
   return h("button", {
     class: "btn small",

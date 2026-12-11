@@ -21,7 +21,7 @@ import { listMemories, memorySession, touchMemories } from "../memory/memories.j
 import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
-import { asksForPerson } from "./personRequest.js";
+import { asksForPerson, onlyAsksForPerson } from "./personRequest.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
@@ -37,7 +37,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, handoffForeign, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, handoffForeign, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
@@ -533,6 +533,61 @@ export class RunExecutor {
       const g = guardrailsOf(a);
       const terms = new TermMatcher(g.blockedTerms);
       const termHit = terms.find(job.userMessage.content) !== null;
+      let handedOff = false;
+      const onHandoff = async (reason: string): Promise<string> => {
+        const r = await requestHandoff(
+          { sql, models, log: this.log },
+          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
+        );
+        if (!handedOff) {
+          handedOff = true;
+          await send("handoff.requested", { message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
+        }
+        return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
+      };
+
+      // A message that only asks for a person is handed over at once, as the handoff tool would hand it over: no
+      // safety check, search or model call (see onlyAsksForPerson). Not with a blocked term (refused below), with
+      // attachments (a model reads them), or when the handoff message is in another language than the visitor's
+      // (the model tells them in theirs that the team was notified).
+      if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !handoffForeign(a, spoken, handoffMessage(a, spoken))) {
+        await this.endIfPaused(job);
+        assistantMsg = await this.beginAnswer(job);
+        await send("message.started", { messageId: assistantMsg.id });
+        await onHandoff(visitor.question.slice(0, 500));
+        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null));
+        answered = true;
+        // No model was asked (answerMode null): the client's start screen stays as it is.
+        await send("message.completed", { message: answer, answerMode: null });
+        stopHeartbeat();
+        this.finishTimings(job, timings, builtin, firstTokenMs, started);
+        // Only the summary written for the team, if any, used tokens. A request for a person is no question without an answer.
+        const total = withHelpers(usage, timings);
+        const [done] = await sql`
+          UPDATE runs SET status = 'completed', finished_at = now(), input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens},
+            timings = ${sql.json(timings as never)}, unanswered = false
+          WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
+        if (!done) throw new RunTakenOver("finished");
+        usageCounted = true;
+        await this.endCompleted(job, send, { usage: total, answerMode: null });
+        this.logEnd(job, "completed", null, null, timings);
+        void emitWebhook(sql, job.tenantId, "message.completed", {
+          conversationId: job.conversationId,
+          widgetId: job.widgetId,
+          assistantId: a.id,
+          runId: job.runId,
+          subject: job.subject,
+          question: { id: job.userMessage.id, content: job.userMessage.content },
+          answer,
+          tools: [],
+          sourceCount: 0,
+          deploymentId: null,
+          usage: total,
+          guardrail: null,
+        }).catch((err) => this.log.warn({ err }, "webhook enqueue failed"));
+        metrics.runs.inc({ status: "completed", deployment: "none" });
+        return;
+      }
       const guard = checkQuestion(
         { models: helpers, log: this.log },
         { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken }, beforeFailover },
@@ -601,18 +656,6 @@ export class RunExecutor {
         }
         return withAnswerLanguage(found, answerIn);
       };
-      let handedOff = false;
-      const onHandoff = async (reason: string): Promise<string> => {
-        const r = await requestHandoff(
-          { sql, models, log: this.log },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
-        );
-        if (!handedOff) {
-          handedOff = true;
-          await send("handoff.requested", { message: r.message, url: r.url, ...(r.lang ? { lang: r.lang } : {}), ...(r.lead ? { lead: r.lead } : {}) });
-        }
-        return handoffResult(r.message, r.url, answerIn, handoffForeign(a, spoken, r.message));
-      };
       const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
       if (playbooks.length && !tools.has(PLAYBOOK_TOOL)) {
@@ -640,20 +683,7 @@ export class RunExecutor {
       const images = imagesLoad && !blocked ? await imagesLoad : undefined;
       // Paused while the question was prepared (its search, the guardrail check): the model is not called, no answer begun.
       await this.endIfPaused(job);
-      // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
-      assistantMsg = await sql.begin(async (tx) => {
-        const m = await insertMessage(tx, {
-          tenantId: job.tenantId,
-          conversationId: job.conversationId,
-          role: "assistant",
-          content: "",
-          status: "streaming",
-          runId: job.runId,
-        });
-        const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
-        if (!linked) throw new RunTakenOver("finished");
-        return m;
-      });
+      assistantMsg = await this.beginAnswer(job);
       await send("message.started", { messageId: assistantMsg.id });
 
       const page = pageForModel(a, job.context);
@@ -866,18 +896,7 @@ export class RunExecutor {
         WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       usageCounted = true;
-      // The run is stored as completed: its final event must follow, so a failed append is tried once more.
-      try {
-        await send("run.completed", { usage: total, answerMode });
-      } catch (err) {
-        this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
-        try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
-        } catch (again) {
-          // The run's streams still end it (they see the run ended without a final event).
-          this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
-        }
-      }
+      await this.endCompleted(job, send, { usage: total, answerMode });
       this.logEnd(job, "completed", null, deploymentId, timings);
       void emitWebhook(sql, job.tenantId, "message.completed", {
         conversationId: job.conversationId,
@@ -967,6 +986,38 @@ export class RunExecutor {
       if (flushTimer) clearTimeout(flushTimer);
       clearTimeout(timeout);
       metrics.duration.observe(Date.now() - started);
+    }
+  }
+
+  /** The answer's message, created and linked together, only while the run is not ended: the reaper then sees the message, or none exists. */
+  private beginAnswer(job: RunJob): Promise<MessageRow> {
+    return this.sql.begin(async (tx) => {
+      const m = await insertMessage(tx, {
+        tenantId: job.tenantId,
+        conversationId: job.conversationId,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        runId: job.runId,
+      });
+      const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+      if (!linked) throw new RunTakenOver("finished");
+      return m;
+    });
+  }
+
+  /** The run is stored as completed: its final event must follow, so a failed append is tried once more. */
+  private async endCompleted(job: RunJob, send: SendRunEvent, data: { usage: { inputTokens: number; outputTokens: number }; answerMode: "quotes" | "model" | null }): Promise<void> {
+    try {
+      await send("run.completed", data);
+    } catch (err) {
+      this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
+      try {
+        await this.bus.appendNext(job.runId, "run.completed", data);
+      } catch (again) {
+        // The run's streams still end it (they see the run ended without a final event).
+        this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
+      }
     }
   }
 

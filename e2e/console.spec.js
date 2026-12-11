@@ -912,6 +912,34 @@ test("offers an AI draft in the inbox, and says when no model can write one", as
   await expect(page.getByRole("textbox", { name: "Reply" })).toHaveValue("");
 });
 
+test("shows a request for a person handed over at once as such in the inbox, with no answer to correct", async ({ page }) => {
+  await signIn(page);
+  // A message that only asks for a person is handed over without a model: its answer has no text.
+  const ended = await page.evaluate(async (widgetId) => {
+    const post = (path, body, token) =>
+      fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+    const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-inbox-at-once-visitor-0001" });
+    const conv = await post("/v1/conversations", {}, token);
+    const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: "Vorrei parlare con una persona dell'ufficio" }, token);
+    for (let i = 0; i < 100; i++) {
+      const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+      if (r.status !== "queued" && r.status !== "running") return r.status;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    return "running";
+  }, seed().widgetId);
+  expect(ended).toBe("completed");
+  await openPage(page, "inbox");
+  await page.locator(".inbox-item", { hasText: "Vorrei parlare con una persona dell'ufficio" }).click();
+  const answer = page.locator(".inbox-thread .bubble.ai");
+  await expect(answer).toHaveCount(1);
+  await expect(answer.locator(".body")).toHaveText("Handed off to a person.");
+  await expect(answer.getByRole("button", { name: "Correct this answer" })).toHaveCount(0);
+  // Its details say so too.
+  await answer.getByRole("button", { name: "Details" }).click();
+  await expect(page.locator("dialog[open]")).toContainText("Handed off to a person.");
+});
+
 test("creates a knowledge source and finds it in the list", async ({ page }) => {
   await signIn(page);
   await openPage(page, "knowledge");

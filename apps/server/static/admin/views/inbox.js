@@ -5,7 +5,7 @@ import { announce, api, busy, busySubmit, confirmAction, errorText, field, fmtDa
 import { refreshLater, route } from "../lib/nav.js";
 import { alertSettings, checkWaitingNow, chime, saveAlertSettings } from "../lib/waiting.js";
 import { correctButton } from "./answers.js";
-import { attachmentThumbs, runTraces, traceButton } from "./conversations.js";
+import { attachmentThumbs, messageBody, runTraces, traceButton } from "./conversations.js";
 
 const INBOX_TABS = [
   ["waiting", tx("Waiting")],
@@ -220,7 +220,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
           "div",
           { class: `bubble ${m.role === "user" ? "visitor" : m.author ? "person" : "ai"}` },
           h("div", { class: "who" }, m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"), traceButton(traces.get(m.id)), correctButton(msgs.items, i, state?.assistantId)),
-          h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
+          messageBody(m, traces.get(m.id)),
           attachmentThumbs(id, m),
           h("div", { class: "small muted", text: fmtDate(m.createdAt) }),
         ),

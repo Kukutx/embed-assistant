@@ -3,7 +3,8 @@
  * model (which cannot call the handoff tool). Conservative: a short message with a request to
  * talk next to a word for a person ("I want to speak to an operator"), or only the word for a
  * person on a help desk ("operator please"). Word lists per language; Chinese, Japanese and Korean
- * by pattern, since they do not separate words.
+ * by pattern, since they do not separate words. A message that does nothing else (onlyAsksForPerson)
+ * is handed over before any search or model call.
  */
 
 const set = (...lists: string[]) => new Set(lists.join(" ").split(/\s+/).filter(Boolean));
@@ -86,17 +87,24 @@ const JA_NOT = /たくない|しないで|必要(?:は)?ない|不要/;
 const KO = /(?:상담원|상담사|담당자|직원)(?:과|와|이랑|랑|하고|에게|한테|을|를)?\s*(?:연결|통화|이야기|대화|얘기)/;
 const KO_NOT = /싶지 않|필요 없|안 해도/;
 
+/** Lowercase, one apostrophe, Arabic without its vowel marks. */
+const lower = (message: string) => message.toLowerCase().replace(/[’ʼ]/g, "'").replace(/[ً-ٰٟ]/g, "");
+
+/** Words and punctuation of a lowercased message, and its words split at apostrophes ("qu'un", "l'operatore"). */
+function wordsOf(clean: string) {
+  const words = clean.match(/[\p{L}']+|[,.;:!?¿¡()\n]/gu)?.map((w) => w.replace(/^'+|'+$/g, "")).filter(Boolean) ?? [];
+  // Ukrainian keeps its apostrophe inside words.
+  const parts = words.flatMap((w) => (/\p{Script=Cyrillic}/u.test(w) ? [w] : w.split("'"))).filter(Boolean);
+  return { words, parts, wordParts: parts.filter((w) => /\p{L}/u.test(w)) };
+}
+
 export function asksForPerson(text: string): boolean {
   const message = text.trim();
   if (!message || message.length > 200) return false;
   if (ZH.test(message)) return message.length <= 40 && !message.includes("人工智能");
   if (JA.test(message)) return message.length <= 60 && !JA_NOT.test(message);
   if (KO.test(message)) return message.length <= 60 && !KO_NOT.test(message);
-  const clean = message.toLowerCase().replace(/[’ʼ]/g, "'").replace(/[ً-ٰٟ]/g, "");
-  const words = clean.match(/[\p{L}']+|[,.;:!?¿¡()\n]/gu)?.map((w) => w.replace(/^'+|'+$/g, "")).filter(Boolean) ?? [];
-  // Split "qu'un", "l'operatore" into their parts; Ukrainian keeps its apostrophe inside words.
-  const parts = words.flatMap((w) => (/\p{Script=Cyrillic}/u.test(w) ? [w] : w.split("'"))).filter(Boolean);
-  const wordParts = parts.filter((w) => /\p{L}/u.test(w));
+  const { words, parts, wordParts } = wordsOf(lower(message));
   if (!wordParts.length || words.filter((w) => /\p{L}/u.test(w)).length > 20) return false;
   if (wordParts.length <= 5 && wordParts.some((w) => DESK.has(w)) && wordParts.every((w) => DESK.has(w) || FILLER.has(w) || w.length === 1)) return true;
   // Clauses end at punctuation and at words that join clauses (not right after a negation: "nu e nevoie").
@@ -119,4 +127,50 @@ function asksInClause(parts: string[]): boolean {
     if (before.some((w) => PERSON_BEFORE.has(w))) return true;
   }
   return false;
+}
+
+/**
+ * Words that may stand next to the request in a message that does nothing else ("vorrei parlare con una persona
+ * dell'ufficio", "can I speak with someone, please?"): wanting and being able to, yes, greetings and thanks, articles
+ * and prepositions, the office or team asked for. Only in languages the server has texts for; no negations and no
+ * question words ("when", "how"), which ask something else.
+ */
+const ASKING = set(
+  "vorrei voglio volevo desidero devo dovrei ho bisogno posso potrei può puo puoi potete potreste potrebbe possibile è e c ci mi si sì",
+  "con il lo la l i gli le al all alla allo ad del dell della dello dei degli delle dal dall dalla di da voi vostri vostro",
+  "ufficio sportello comune servizio essere umana reale adesso ora grazie gentilmente cortesia piacere buongiorno buonasera salve ciao scusi scusate scusa",
+  "i d m want would like need can could may let me to with from of your it is possible someone being member office team right yes ok okay",
+  "hi hello hey good morning afternoon evening thanks thank you pls plz",
+  "quiero quisiera querría querria necesito puedo podría podria me gustaría gustaria sí con del de la el oficina ser es posible ahora",
+  "hola buenos buenas días dias tardes noches gracias",
+  "je j voudrais veux souhaite souhaiterais aimerais peux pourrais puis est ce que oui avec à au de la le l du service possible bonjour bonsoir salut merci",
+  "ich möchte moechte will würde wuerde gerne gern kann könnte koennte darf ja mit ein hallo guten tag morgen abend danke",
+  "eu quero queria gostaria preciso posso poderia sim de com é possível possivel olá ola oi bom boa dia tarde noite obrigado obrigada",
+);
+
+/** Every word a message that only asks for a person may hold. */
+const REQUEST = new Set([...TALK, ...TALK_AFTER_MI, ...PERSON, ...PERSON_BEFORE, ...DESK, ...FILLER, ...ASKING]);
+
+/** What a Chinese request may hold besides the request (I want, please, help me, hello, thanks): no negation, no topic. */
+const ZH_REST = /^[我要想请帮给一下吧呢啊呀哦嗯你您好谢麻烦可以能吗的转接找人工客服务真跟和与说话聊沟通联系直马上现在立刻快点坐席\s,，.。!！?？、~～…]*$/u;
+/** What a Japanese request may hold besides the request: "excuse me" before it, "I would like to", "please" after it. */
+const JA_REST =
+  /^(?:すみません|すいません|あの|こんにちは)?[、,。.\s]*(?:が|を)?(?:し(?:たい(?:です)?|てください|て下さい|てほしい(?:です)?|てもらえますか|ていただけますか)|させて(?:ください|下さい|もらえますか|いただけますか)|せますか|せませんか|いで(?:ください|下さい|ほしい(?:です)?|もらえますか|いただけますか)|げて(?:ください|下さい)|って(?:ください|下さい|もらえますか)|します|いします|いたします)?[。.!！?？\s]*$/u;
+
+/**
+ * Whether a message does nothing but ask for a person ("vorrei parlare con un operatore", "operatore per favore",
+ * "转人工"), so that it can be handed over without asking a model: a request (asksForPerson) whose other words are only
+ * those of asking, greeting and thanking (ASKING), in a language the server has texts for. A question, a topic, a
+ * complaint, a number, a negation or any word not in these lists may need an answer too: false.
+ */
+export function onlyAsksForPerson(text: string): boolean {
+  if (!asksForPerson(text)) return false;
+  const message = text.trim();
+  if (ZH.test(message)) return ZH_REST.test(message.replace(new RegExp(ZH.source, "gu"), ""));
+  if (JA.test(message)) return JA_REST.test(message.replace(new RegExp(JA.source, "gu"), ""));
+  if (KO.test(message)) return false;
+  const clean = lower(message);
+  // Digits, symbols, brackets (a masked "[email]"), emoji: something more than the request.
+  if (/[^\p{L}\s',.;:!?¿¡()\-–—…"«»“”]/u.test(clean)) return false;
+  return wordsOf(clean).wordParts.every((w) => REQUEST.has(w));
 }

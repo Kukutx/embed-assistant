@@ -144,7 +144,7 @@ async function transcript(c) {
             traceButton(t),
             correctButton(page.items, i, c.assistantId),
           ),
-          h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
+          messageBody(m, t),
           attachmentThumbs(c.id, m),
           m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
         );
@@ -153,6 +153,17 @@ async function transcript(c) {
   } catch (err) {
     body.replaceChildren(notice(errorText(err), true));
   }
+}
+
+/**
+ * A message's text. An answer without text whose run handed the conversation to a person (the visitor saw only the
+ * handoff message) says so, instead of an empty bubble.
+ */
+export function messageBody(m, trace) {
+  if (m.role === "assistant" && !m.author && m.status === "complete" && !m.content.trim() && trace?.handoff) {
+    return h("div", { class: "body muted", text: tx("Handed off to a person.") });
+  }
+  return h("div", { class: "body", dir: "auto", text: maskedText(m.content) });
 }
 
 /** Images and files a visitor attached, fetched with the admin key (an <img src> or a plain link cannot send it). */
