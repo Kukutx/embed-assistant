@@ -670,8 +670,10 @@ function widgetLook(f, t, assistantsList) {
   const movingField = field(
     tx("Moving image (optional)"),
     f.iconUrlAnimated,
-    tx("An https:// address of the same picture in motion, played once (for example an animated WebP). The button plays it for 5 seconds when the page opens, with the hint and on hover; otherwise, and for visitors who reduce motion, it shows the still image."),
+    tx("An https:// address of the same picture in motion, played once (for example an animated WebP). The button plays it for 5 seconds when the page opens, with the hint and on hover; once a hint has shown in the visit, later pages show the still image, as for visitors who reduce motion."),
   );
+  const shapeField = field(tx("Button shape"), f.launcherShape);
+  const labelHelp = h("span");
   const stage = h("div", { class: "wl", "aria-hidden": "true" });
   const caption = h("p", { class: "small muted", text: tx("The image at the address is not shown in this preview.") });
   let look = null;
@@ -713,7 +715,12 @@ function widgetLook(f, t, assistantsList) {
     // Preview: the header avatar and the floating button, drawn as the widget draws them.
     const image = (choice === "brand" && logo) || choice === "url";
     const picture = (size) => {
-      if (choice === "brand" && logo) return h("img", { src: logo, alt: "", width: size, height: size });
+      if (choice === "brand" && logo) {
+        // A logo that is not square shows whole in a round picture, as in the widget.
+        const img = h("img", { src: logo, alt: "", width: size, height: size });
+        img.onload = () => img.classList.toggle("fit", Math.min(img.naturalWidth, img.naturalHeight) / Math.max(img.naturalWidth, img.naturalHeight) < 0.95);
+        return img;
+      }
       const span = h("span", { class: "wl-icon" });
       // Unknown names (and "brand" without a logo) are the chat bubble in the widget too.
       span.innerHTML = choice === "url" ? IMAGE_GLYPH : (look?.iconSvg(choice, size) ?? "");
@@ -723,11 +730,21 @@ function widgetLook(f, t, assistantsList) {
     const name = assistantsList.find((a) => a.id === f.assistantId.value)?.name || tx("Assistant");
     // The button's style: without one, a pill with the button text, else round. A pill or a bubble without text shows the built-in name.
     const style = f.launcherStyle.value || (label ? "pill" : "icon");
+    // What the button text does, and the shape, for the style chosen (a picture is always round).
+    const picturing = style === "avatar" || style === "avatar-capsule";
+    shapeField.hidden = picturing;
+    labelHelp.textContent =
+      style === "avatar-capsule"
+        ? tx("Shown in a bubble beside the picture, e.g. \"Ask us\"; the hint shows in its place. On a narrow screen it can take two lines.")
+        : f.launcherStyle.value === "icon" || style === "avatar"
+          ? tx("Not shown on a round button or a picture: it names the button for screen readers, e.g. \"Ask us\".")
+          : tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice.");
     const words = style === "pill" || style === "avatar-capsule" ? label || tx("Virtual assistant") : "";
     const iconSize = style === "avatar" || style === "avatar-capsule" ? (image ? 56 : 30) : words ? 22 : 30;
     const button = h(
       "div",
-      { class: `wl-launcher ${style}${f.launcherShape.value === "square" && style !== "avatar" && style !== "avatar-capsule" ? " square" : ""}${image ? " img" : ""}` },
+      // Beside the picture, the text is on the page's side: on its right in the bottom left corner.
+      { class: `wl-launcher ${style}${f.launcherShape.value === "square" && !picturing ? " square" : ""}${image ? " img" : ""}${f.position.value === "bottom-left" ? " left" : ""}` },
       style === "avatar-capsule" ? h("span", { class: "wl-disc" }, picture(iconSize)) : picture(iconSize),
       words ? h("span", { class: "wl-words", text: words }) : null,
     );
@@ -742,7 +759,7 @@ function widgetLook(f, t, assistantsList) {
       button,
     );
   }
-  for (const el of [f.icon, f.preset, f.mode, f.launcherShape, f.launcherStyle, f.launcherSize, f.assistantId]) el.addEventListener("change", update);
+  for (const el of [f.icon, f.preset, f.mode, f.launcherShape, f.launcherStyle, f.launcherSize, f.position, f.assistantId]) el.addEventListener("change", update);
   for (const el of [f.accent, f.iconUrl, f.launcherLabel]) el.addEventListener("input", update);
   update();
   loadLook().then((m) => {
@@ -762,7 +779,7 @@ function widgetLook(f, t, assistantsList) {
         h("div", { class: "wl-col" }, field(tx("Icon"), f.icon), brandNote, urlField, movingField),
         h("div", { class: "wl-col" }, h("p", { class: "small muted", text: tx("Preview") }), stage, caption),
       ),
-      h("div", { class: "two" }, field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice.")), field(tx("Button shape"), f.launcherShape)),
+      h("div", { class: "two" }, field(tx("Button text"), f.launcherLabel, labelHelp), shapeField),
       h(
         "div",
         { class: "two" },
@@ -960,6 +977,22 @@ function widgetForm(w, assistantsList, done, settings = null) {
   if (w && !assistantsList.some((a) => a.id === w.assistantId)) f.assistantId.append(h("option", { value: w.assistantId, text: w.assistantId }));
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   const look = widgetLook(f, t, assistantsList);
+  // What the hint message does, for how the hint shows.
+  const teaserHelp = h("span");
+  const helpTeaser = () => {
+    const rotate = f.teaserMode.value === "rotate";
+    const hover = f.teaserOnHover.checked;
+    teaserHelp.textContent = rotate
+      ? hover
+        ? tx("The first line of the rotating hint (on the first page of the visit only), and the message shown while the pointer is on the button or it has the keyboard focus, e.g. \"Questions about your bill? Ask me.\"")
+        : tx("The first line of the rotating hint, before the suggested questions, e.g. \"Questions about your bill? Ask me.\" It rotates on the first page of the visit only; closing it or opening the chat stops it.")
+      : hover
+        ? tx("Appears next to the button once per visit, and while the pointer is on the button or it has the keyboard focus, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.")
+        : tx("Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.");
+  };
+  f.teaserMode.addEventListener("change", helpTeaser);
+  f.teaserOnHover.addEventListener("change", helpTeaser);
+  helpTeaser();
   // The sign-in page and message matter only when the assistant is for signed-in people.
   const signIn = h(
     "div",
@@ -1131,14 +1164,14 @@ function widgetForm(w, assistantsList, done, settings = null) {
       field(tx("Start screen headings"), f.sections, tx("Headings over the suggested questions and over the links.")),
     ),
     look.box,
-    h("div", { class: "two" }, field(tx("Hint message"), f.teaser, tx("Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.")), field(tx("Show hint after (seconds)"), f.teaserDelay)),
+    h("div", { class: "two" }, field(tx("Hint message"), f.teaser, teaserHelp), field(tx("Show hint after (seconds)"), f.teaserDelay)),
     h(
       "div",
       { class: "two" },
       field(
         tx("How the hint shows"),
         f.teaserMode,
-        tx("With the suggested questions: the hint message, then the assistant's suggested questions in the visitor's language, 4 seconds each, at most three rounds per page. A click on a question asks it. Closing the hint or opening the chat stops it for the rest of the visit; for visitors who reduce motion, only the hint message shows."),
+        tx("With the suggested questions: the hint message, then the assistant's suggested questions in the visitor's language, 4 seconds each, at most three rounds, on the first page of the visit only. A click on a question asks it. Closing the hint or opening the chat stops it; for visitors who reduce motion, only the hint message shows."),
       ),
       checkWithHint(f.teaserOnHover, tx("Show the hint message on hover"), tx("When the pointer is on the button, and when it has the keyboard focus. It goes a second after the pointer leaves, or with Esc.")),
     ),
