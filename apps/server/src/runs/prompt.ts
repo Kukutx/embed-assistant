@@ -495,7 +495,8 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
   }
   if (!spans.some((s) => s.numbers)) return answer;
   const titles = new Map<number, string[]>();
-  for (const s of sources) titles.set(s.index, [s.title, citationTitle(s), s.heading?.split(" › ").at(-1) ?? ""].map(bareText).filter((t) => t.length > 1));
+  // A number can name several passages of one page (onePerPage): each of their titles names it.
+  for (const s of sources) titles.set(s.index, [...(titles.get(s.index) ?? []), ...[s.title, citationTitle(s), s.heading?.split(" › ").at(-1) ?? ""].map(bareText).filter((t) => t.length > 1)]);
   let cut = -1;
   /** What was taken above the list: a label, or a rule (a line of one or two words over it is a heading). */
   let above: "label" | "rule" | null = null;
@@ -548,13 +549,86 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
 }
 
 /**
+ * A web address as one page: scheme and host in any case, no fragment ("#orari" is a place on the page), no slash at
+ * the end of the path. The query stays ("?id=4" can be another page), and so does a fragment that is a route
+ * ("#/servizi/4", "#!servizi"). Anything else compares as written: an address that is not http(s), or not one.
+ */
+export function pageAddress(url: string): string {
+  const raw = url.trim();
+  if (!URL.canParse(raw)) return raw;
+  const u = new URL(raw);
+  if (u.protocol !== "http:" && u.protocol !== "https:") return raw;
+  const route = /^#[!/]/u.test(u.hash) ? u.hash : "";
+  return `${u.protocol}//${u.host}${u.pathname.replace(/(?<=.)\/+$/u, "")}${u.search}${route}`;
+}
+
+/** A link whose text is a source number, or a reference-style label: their number is never changed (KEEP). */
+const KEPT_NUMBERS = new RegExp(`${SKIP}|(?<pinned>${KEEP})`, "gmu");
+
+/**
+ * Citations of one page as one: the same document, or the same page address (pageAddress). A page keeps the number
+ * it has first in the answer and that passage's row (excerpt, date); its other numbers become that one in the text,
+ * and a group of markers names each number once ("[1][1]" is "[1]"). Passages with different titles (two sections)
+ * give the row the title of that passage's page, without a section. Numbers are not made 1..n again: the widget
+ * numbers them as they come, and elsewhere a number still names the passage found under it. A number written in a
+ * link's text or a reference-style label is never changed, so its passage keeps its own row.
+ */
+function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassage, "index" | "title">[]): { text: string; citations: Citation[]; to: Map<number, number> } {
+  const first = new Map<number, number>();
+  for (const m of answer.replace(SKIPPED, " ").matchAll(/\[(\d{1,2})\](?!\()/gu)) if (!first.has(Number(m[1]))) first.set(Number(m[1]), first.size);
+  const pinned = new Set<number>();
+  for (const m of answer.matchAll(KEPT_NUMBERS)) for (const n of m.groups?.pinned?.matchAll(MARK_NUMBER) ?? []) pinned.add(Number(n[1]));
+  const lead = new Map<string, Citation>();
+  const to = new Map<number, number>();
+  const rows = new Map<number, Citation[]>();
+  for (const c of [...found].sort((a, b) => first.get(a.index)! - first.get(b.index)!)) {
+    const keys = [`document ${c.documentId}`, ...(c.url ? [`address ${pageAddress(c.url)}`] : [])];
+    const page = pinned.has(c.index) ? undefined : keys.map((k) => lead.get(k)).find(Boolean);
+    if (page) {
+      to.set(c.index, page.index);
+      rows.get(page.index)!.push(c);
+      continue;
+    }
+    for (const k of keys) if (!lead.has(k)) lead.set(k, c);
+    rows.set(c.index, [c]);
+  }
+  const citations = found
+    .filter((c) => rows.has(c.index))
+    .map((c) => {
+      const title = rows.get(c.index)!.every((x) => x.title === c.title) ? c.title : (sources.find((s) => s.index === c.index)?.title ?? c.title);
+      return title === c.title ? c : { ...c, title };
+    });
+  const text = answer.replace(CITATION_MARKS, (group: string, kept?: string) => {
+    if (kept !== undefined) return kept;
+    const marks = [...group.matchAll(MARK_NUMBER)];
+    const named = new Set<number>();
+    let out = group.slice(0, marks[0]!.index);
+    marks.forEach((m, i) => {
+      const n = to.get(Number(m[1])) ?? Number(m[1]);
+      if (named.has(n)) return;
+      // The separator before this marker, unless it is the group's first.
+      if (named.size) out += group.slice(marks[i - 1]!.index + marks[i - 1]![0].length, m.index);
+      named.add(n);
+      out += to.has(Number(m[1])) ? `[${n}]` : m[0];
+    });
+    const last = marks.at(-1)!;
+    return out + group.slice(last.index + last[0].length);
+  });
+  return { text, citations, to };
+}
+
+/**
  * An answer as stored and sent, with the sources it cites: loose numbers as markers (normalizeCitationMarks), then
- * the citations, then without markers that name none of them (withKnownCitationMarks) and without a list of its
- * sources at its end (withoutSourceList). `cite` false: it cites nothing (a refusal, a guardrail's answer, a stopped
- * answer), so it keeps no marker.
+ * the citations, without markers that name none of them (withKnownCitationMarks), one citation per page (onePerPage:
+ * after the others go, so markers they kept apart are one group) and without a list of its sources at its end
+ * (withoutSourceList). `cite` false: it cites nothing (a refusal, a guardrail's answer, a stopped answer), so it
+ * keeps no marker.
  */
 export function citedAnswer(answer: string, sources: SourcePassage[], cite = true): { text: string; citations: Citation[] } {
   const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
-  const citations = cite ? extractCitations(text, sources) : [];
-  return { text: withoutSourceList(withKnownCitationMarks(text, citations), sources), citations };
+  if (!cite) return { text: withoutSourceList(withKnownCitationMarks(text, []), sources), citations: [] };
+  const found = extractCitations(text, sources);
+  const page = onePerPage(withKnownCitationMarks(text, found), found, sources);
+  const named = sources.map((s) => ({ ...s, index: page.to.get(s.index) ?? s.index }));
+  return { text: withoutSourceList(page.text, named), citations: page.citations };
 }

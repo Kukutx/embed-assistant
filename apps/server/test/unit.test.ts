@@ -388,7 +388,7 @@ describe("prompt", () => {
     expect(withKnownCitationMarks(code, cited)).toBe(code);
   });
   it("leaves links, addresses and reference-style labels as written, and reads numbers as the widget shows them", () => {
-    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}`, url: `https://e.com/${index}` }));
     const cited = (text: string) => citedAnswer(text, three);
     const same = (text: string, indexes: number[]) => {
       const r = cited(text);
@@ -410,7 +410,7 @@ describe("prompt", () => {
     );
   });
   it("reads numbers written loosely as markers", () => {
-    const two = [1, 2].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const two = [1, 2].map((index) => ({ ...sources[0]!, index, documentId: `d${index}`, url: `https://e.com/${index}` }));
     const r = citedAnswer("Valori [1.2] e [1,2] e [1, 2] e [ 1 ] e [2、1] e [1, 7] e [2024].", two);
     expect(r.text).toBe("Valori [1.2] e [1][2] e [1][2] e [1] e [2][1] e [1, 7] e [2024].");
     expect(r.citations.map((c) => c.index)).toEqual([1, 2]);
@@ -427,7 +427,7 @@ describe("prompt", () => {
     expect(citedAnswer("Sì [1, 2], vedi [ 2 ], età [18, 65].", two, false)).toEqual({ text: "Sì, vedi, età [18, 65].", citations: [] });
   });
   it("never drops a number of brackets that are not all sources", () => {
-    const of = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sources[0]!, index: i + 1, documentId: `d${i + 1}` }));
+    const of = (n: number) => Array.from({ length: n }, (_, i) => ({ ...sources[0]!, index: i + 1, documentId: `d${i + 1}`, url: `https://e.com/${i + 1}` }));
     // An amount, years of age, a source next to a number no source has: as written, and none of them a citation.
     for (const [text, n] of [
       ["Il bollo costa [1,50] euro.", 3],
@@ -446,7 +446,7 @@ describe("prompt", () => {
     // All of them sources: markers, as before.
     expect(citedAnswer("Online [1, 2], [ 3 ] e [1-3].", of(3)).text).toBe("Online [1][2], [3] e [1][2][3].");
     // Each number must look like a source number, not only the first one.
-    const some = (indexes: number[]) => indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const some = (indexes: number[]) => indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}`, url: `https://e.com/${index}` }));
     expect(citedAnswer("Codice [1, 01] e [2; 02].", some([1, 2]))).toEqual({ text: "Codice [1, 01] e [2; 02].", citations: [] });
     // Each must be one of the sources, which can skip numbers (answers that only quote cite the passages that fit).
     expect(citedAnswer("Commi [2, 3] e [1, 2].", some([1, 3]))).toEqual({ text: "Commi [2, 3] e [1, 2].", citations: [] });
@@ -459,9 +459,9 @@ describe("prompt", () => {
   });
   /** Sources of an answer about the registry office: titles as a model copies them into a list. */
   const office = [
-    { ...sources[0]!, index: 1, documentId: "d1", title: "Ufficio Anagrafe", heading: "Ufficio Anagrafe › Orari", content: "Lunedì 8:30-12:30." },
-    { ...sources[0]!, index: 2, documentId: "d2", title: "Eventi di dicembre", heading: null, content: "Lunedì concerto." },
-    { ...sources[0]!, index: 3, documentId: "d3", title: "SPID", heading: null, content: "Accesso con SPID." },
+    { ...sources[0]!, index: 1, documentId: "d1", url: "https://e.com/1", title: "Ufficio Anagrafe", heading: "Ufficio Anagrafe › Orari", content: "Lunedì 8:30-12:30." },
+    { ...sources[0]!, index: 2, documentId: "d2", url: "https://e.com/2", title: "Eventi di dicembre", heading: null, content: "Lunedì concerto." },
+    { ...sources[0]!, index: 3, documentId: "d3", url: "https://e.com/3", title: "SPID", heading: null, content: "Accesso con SPID." },
   ];
   it("removes a list of the answer's sources at its end, which the widget shows under it", () => {
     const body = "L'anagrafe apre lunedì alle 8:30 [1], il concerto è alle 21 [2].";
@@ -597,7 +597,7 @@ describe("prompt", () => {
   it("keeps the numbers of loose brackets, and the markers it keeps are the answer's citations", () => {
     // 4,000 different brackets of one to three numbers written loosely (some with a leading zero), with up to 20
     // sources that can skip numbers: the numbers stay in the text, in order, either in the brackets as written or as
-    // markers that each name a citation, as the widget reads them.
+    // markers that each name a citation (each number once), as the widget reads them.
     let seed = 7;
     const next = (n: number) => {
       // In 32-bit integers (a product past 2^53 loses its low bits), read from the high bits, which repeat least.
@@ -609,7 +609,7 @@ describe("prompt", () => {
     const seen = new Set<string>();
     for (let tries = 0; seen.size < 4000 && tries < 100_000; tries++) {
       const indexes = Array.from({ length: 20 }, (_, k) => k + 1).filter(() => next(3) > 0).slice(0, next(21));
-      const all = indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+      const all = indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}`, url: `https://e.com/${index}` }));
       const number = () => (next(8) === 0 ? `0${next(10)}` : String(next(4) ? 1 + next(23) : next(100)));
       const list = Array.from({ length: 1 + next(3) }, number);
       const inner = list.map((x, k) => (k ? seps[next(seps.length)] : "") + x).join("");
@@ -620,7 +620,9 @@ describe("prompt", () => {
       if (seen.has(key)) continue;
       seen.add(key);
       const r = citedAnswer(text, all);
-      expect(numbers(r.text), key).toEqual(numbers(text));
+      // As markers, each number once ("[3, 3]" is "[3]").
+      const once = (xs: number[]) => xs.filter((x, k) => xs.indexOf(x) === k);
+      expect(numbers(r.text), key).toEqual(r.text === text ? numbers(text) : once(numbers(text)));
       const shown = [...r.text.matchAll(/\[(\d{1,2})\](?!\()/gu)].map((m) => Number(m[1]));
       expect(new Set(shown), key).toEqual(new Set(r.citations.map((c) => c.index)));
       expect(extractCitations(r.text, all), key).toEqual(r.citations);
@@ -660,7 +662,7 @@ describe("prompt", () => {
       "a bold line left open over a list": (n) => `x [1].\n**${"a*".repeat(n / 2)}\n[1]`,
       "line breaks, then a list": (n) => `${"\n".repeat(n)}x [1].\n[1]`,
     };
-    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    const three = [1, 2, 3].map((index) => ({ ...sources[0]!, index, documentId: `d${index}`, url: `https://e.com/${index}` }));
     const time = (text: string) => {
       const t0 = performance.now();
       citedAnswer(text, three);

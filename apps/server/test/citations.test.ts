@@ -14,7 +14,7 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
-import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -67,6 +67,22 @@ class Stalling implements ChatModel {
   }
 }
 
+/** Cites every passage it gets, one sentence each, in their order. */
+class CitesAll implements ChatModel {
+  readonly id = "cites-all";
+  readonly provider = "test";
+  readonly model = "cites-all";
+  readonly seen: SourcePassage[][] = [];
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    this.seen.push(req.sources);
+    yield { type: "text", text: req.sources.map((s) => `Fatto ${s.index} [${s.index}].`).join(" ") };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+
 describe.skipIf(!DB)("citations across turns (postgres)", () => {
   let sql: Sql;
   let s: Services;
@@ -79,6 +95,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
   let stallingWidget: string;
   let inventingAssistant: string;
   const model = new Repeater();
+  const citesAll = new CitesAll();
   const EARLIER = "The office opens on Monday at 9 [2].";
 
   const req = (method: string, path: string, o: { token?: string; body?: unknown } = {}) =>
@@ -108,6 +125,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     models.register(model, ["repeater"]);
     models.register(new Inventing(), ["inventing"]);
     models.register(new Stalling(), ["stalling"]);
+    models.register(citesAll, ["cites-all"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
     app = createApp(s);
@@ -225,4 +243,44 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     // Its numbers go, loose ones included; brackets that name no source stay.
     expect(stored).toMatchObject({ content: "The registry office opens on Tuesday for ages [18, 65]", status: "cancelled", citations: [] });
   }, 150_000);
+
+  it("gives each page one citation in the chat, the stored answer and the preview, also a page of two sources", async () => {
+    const pages = await admin("POST", "/sources", { name: "Pagine", type: "manual" }, 201);
+    const api = await admin("POST", "/sources", { name: "Servizi (API)", type: "manual" }, 201);
+    const page = "https://comune.example/servizi/carta-identita";
+    const sections = ["## Come si richiede", "La carta d'identità elettronica si richiede all'anagrafe su appuntamento.", "## Costi", "La carta d'identità elettronica costa 22,21 euro."];
+    await admin("PUT", `/sources/${pages.id}/documents`, { title: "Carta d'identità elettronica", url: page, content: sections.join("\n\n") }, 200);
+    await admin("PUT", `/sources/${pages.id}/documents`, { title: "SPID", url: "https://comune.example/servizi/spid", content: "Con SPID o con la carta d'identità elettronica si accede ai servizi online." }, 200);
+    await admin("PUT", `/sources/${api.id}/documents`, { title: "Carta d'identità elettronica (scheda)", url: "https://Comune.example/servizi/carta-identita/", content: "Scheda del servizio carta d'identità elettronica." }, 200);
+    const own = { modelAlias: "cites-all", sourceIds: [pages.id, api.id], followUps: false, queryRewrite: false, agenticSearch: false };
+    const assistant = (await admin("POST", "/assistants", { name: "Pagine", ...own }, 201)).id as string;
+    const widget = (await admin("POST", "/widgets", { assistantId: assistant, name: "Pagine", allowedOrigins: [ORIGIN] }, 201)).widget.id as string;
+    const question = "Carta d'identità elettronica: come si richiede e quanto costa?";
+    /** What the answer must say for the passages the model got: each page under the number it has first. */
+    const expected = (seen: SourcePassage[]) => {
+      const key = (s: SourcePassage) => s.url!.toLowerCase().replace(/\/$/, "");
+      const lead = new Map<string, number>();
+      for (const s of seen) if (!lead.has(key(s))) lead.set(key(s), s.index);
+      // The case is real only when one page came as several passages.
+      expect(seen.length).toBeGreaterThan(lead.size);
+      return { text: seen.map((s) => `Fatto ${s.index} [${lead.get(key(s))}].`).join(" "), indexes: [...lead.values()].sort((a, b) => a - b) };
+    };
+
+    const v = await visitor(widget);
+    const from = citesAll.seen.length;
+    const run = await ask(v, question);
+    await ended(run);
+    const want = expected(citesAll.seen[from]!);
+    const [done] = await sql<{ data: { message: { content: string; citations: { index: number; url: string | null }[] } } }[]>`
+      SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.completed'`;
+    expect(done!.data.message.content).toBe(want.text);
+    expect(done!.data.message.citations.map((c) => c.index)).toEqual(want.indexes);
+    const [stored] = await sql<{ content: string; citations: { index: number }[] }[]>`SELECT content, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
+    expect(stored).toMatchObject({ content: want.text, citations: done!.data.message.citations });
+
+    const r = await admin("POST", "/assistants/preview", { assistantId: assistant, question }, 200);
+    const preview = expected(citesAll.seen.at(-1)!);
+    expect(r.answer).toBe(preview.text);
+    expect(r.citations.map((c: { index: number }) => c.index)).toEqual(preview.indexes);
+  }, 90_000);
 });
