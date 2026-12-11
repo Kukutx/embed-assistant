@@ -262,6 +262,8 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     server({ config: ACK, search: true });
     const w = mount();
     const button = await searchHeldBack(w);
+    // A pointer used first, then the keyboard: the last one counts.
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
     button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     button.click();
     await until(() => w.$(".ga-help .ga-help-row"));
@@ -365,6 +367,9 @@ describe("acknowledgement of the privacy notice before a file, a conversation or
     const sent = sentTo(s, "/v1/help/articles").filter((r) => r.query.includes("q="));
     expect(sent.map((r) => new URLSearchParams(r.query).get("privacyAckVersion"))).toEqual([null, "v1"]);
     expect(s.searches).toBe(2);
+    // No notice to confirm there: no line saying the search waits for it.
+    expect(w.$(".ga-help .ga-ack:not([hidden])")).toBeNull();
+    expect(w.$(".ga-help > .ga-status")).toBeNull();
   });
 
   it("the page's search() sends the acknowledgement kept in the browser, also before the chat was opened", async () => {
