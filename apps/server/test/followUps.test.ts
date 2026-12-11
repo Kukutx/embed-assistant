@@ -187,6 +187,16 @@ describe("short follow-ups (unit)", () => {
       expect(rw.sources.map((x) => x.chunkId), q).toEqual(["hours", "concerto", "mercatino"]);
       expect(rw.earlierOnly, q).toBe(0);
     }
+    // A word only the second search has counts: the rewrite found nothing, the Monday hours are still asked for.
+    const n = stub({ "orari lunedì": [], [`${REGISTRY} e lunedì invece?`]: [intro, hours] });
+    const nothing = await turnPassages(n.find, n.findWords, { query: "orari lunedì", question: "e lunedì invece?", history: history(REGISTRY) });
+    expect(nothing.sources.map((x) => x.chunkId)).toEqual(["hours"]);
+    // A word only the follow-up's own search has counts too: the registry's hours share one of two words, not more.
+    const libraryQ = "e gli orari della biblioteca?";
+    const library = ["b1", "b2"].map((id) => passage(id, `Orari della biblioteca, servizio ${id}.`));
+    const l = stub({ "orari della biblioteca": library, [`${REGISTRY} ${libraryQ}`]: [hours] });
+    const lr = await turnPassages(l.find, l.findWords, { query: "orari della biblioteca", question: libraryQ, history: history(REGISTRY) });
+    expect(lr.sources.map((x) => x.chunkId)).toEqual(["b1", "b2"]);
     // None of its words anywhere: they all count, nothing is asked for; as written, the earlier topic only.
     const passport = "e il passaporto?";
     const a = stub({ [passport]: [], [`${REGISTRY} ${passport}`]: [intro, hours] });
