@@ -522,10 +522,12 @@ export class ModelRegistry {
 
   /** Replace one tenant's console connections (in the order to try them). */
   setTenantDeployments(tenantId: string, list: TenantDeployment[]): void {
+    // Checked before anything changes: a model left out of tenantDeploymentIds would pass for the server's own.
+    const taken = list.find((d) => this.file.deployments.some((x) => x.id === d.model.id));
+    if (taken) throw new Error(`deployment id ${taken.model.id} is taken`);
     for (const id of this.tenantDeploymentIds.get(tenantId) ?? []) this.deployments.delete(id);
     const aliases: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
     for (const d of list) {
-      if (this.file.deployments.some((x) => x.id === d.model.id)) throw new Error(`deployment id ${d.model.id} is taken`);
       // A new address, model or key: its old failures (down, refused) no longer say anything.
       const before = this.targets.get(d.model.id);
       if (d.target !== undefined && before !== undefined && before !== d.target) this.circuits.delete(d.model.id);

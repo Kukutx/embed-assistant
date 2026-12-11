@@ -70,6 +70,19 @@ describe("model registry per tenant", () => {
   it("refuses an id the server's configuration already uses", () => {
     const r = new ModelRegistry(file());
     expect(() => r.setTenantDeployments("ten_a", [{ model: new Fixed("extractive"), aliases: ["standard"] }])).toThrow(/taken/);
+    // Refused before anything changes: the tenant keeps what it had, and the rest of the list is not taken for the server's.
+    r.setTenantDeployments("ten_a", [{ model: new Fixed("mdl_1"), aliases: ["standard"] }]);
+    expect(() =>
+      r.setTenantDeployments("ten_a", [
+        { model: new Fixed("mdl_2"), aliases: ["standard"] },
+        { model: new Fixed("extractive"), aliases: ["standard"] },
+      ]),
+    ).toThrow(/taken/);
+    expect(r.deployment("mdl_2")).toBeNull();
+    expect(r.forTenant("ten_b").serverDeployment("mdl_2")).toBeNull();
+    expect(r.deployment("mdl_1")).not.toBeNull();
+    expect(r.forTenant("ten_a").firstAvailable("standard")!.id).toBe("mdl_1");
+    expect(r.forTenant("ten_b").serverDeployment("mdl_1")).toBeNull();
   });
 
   it("treats alias names like constructor as plain names", () => {
