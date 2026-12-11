@@ -445,31 +445,45 @@ describe("prompt", () => {
     expect(r.citations.map((c) => c.index)).toEqual([1, 2, 3]);
     // All of them sources: markers, as before.
     expect(citedAnswer("Online [1, 2], [ 3 ] e [1-3].", of(3)).text).toBe("Online [1][2], [3] e [1][2][3].");
+    // Each number must look like a source number, not only the first one.
+    const some = (indexes: number[]) => indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+    expect(citedAnswer("Codice [1, 01] e [2; 02].", some([1, 2]))).toEqual({ text: "Codice [1, 01] e [2; 02].", citations: [] });
+    // Each must be one of the sources, which can skip numbers (answers that only quote cite the passages that fit).
+    expect(citedAnswer("Commi [2, 3] e [1, 2].", some([1, 3]))).toEqual({ text: "Commi [2, 3] e [1, 2].", citations: [] });
+    expect(citedAnswer("Commi [1, 3] e [ 3 ].", some([1, 3])).text).toBe("Commi [1][3] e [3].");
   });
   it("keeps the numbers of loose brackets, and the markers it keeps are the answer's citations", () => {
-    // Brackets of one to three numbers written loosely, with up to 20 sources: the numbers stay in the text, in order,
-    // either in the brackets as written or as markers that each name a citation, as the widget reads them.
+    // 4,000 different brackets of one to three numbers written loosely (some with a leading zero), with up to 20
+    // sources that can skip numbers: the numbers stay in the text, in order, either in the brackets as written or as
+    // markers that each name a citation, as the widget reads them.
     let seed = 7;
     const next = (n: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
+      // In 32-bit integers (a product past 2^53 loses its low bits), read from the high bits, which repeat least.
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
     };
     const numbers = (text: string) => [...text.matchAll(/\d+/gu)].map((m) => Number(m[0]));
     const seps = [",", ", ", " , ", ";", "、", " ; "];
-    for (let i = 0; i < 4000; i++) {
-      const count = next(21);
-      const all = Array.from({ length: count }, (_, k) => ({ ...sources[0]!, index: k + 1, documentId: `d${k + 1}` }));
-      const list = Array.from({ length: 1 + next(3) }, () => String(next(3) ? 1 + next(count + 3) : next(100)));
+    const seen = new Set<string>();
+    for (let tries = 0; seen.size < 4000 && tries < 100_000; tries++) {
+      const indexes = Array.from({ length: 20 }, (_, k) => k + 1).filter(() => next(3) > 0).slice(0, next(21));
+      const all = indexes.map((index) => ({ ...sources[0]!, index, documentId: `d${index}` }));
+      const number = () => (next(8) === 0 ? `0${next(10)}` : String(next(4) ? 1 + next(23) : next(100)));
+      const list = Array.from({ length: 1 + next(3) }, number);
       const inner = list.map((x, k) => (k ? seps[next(seps.length)] : "") + x).join("");
       // One number without spaces is a marker already, not written loosely.
       const left = next(2) || list.length === 1 ? " " : "";
       const text = `Testo [${left}${inner}${next(2) ? " " : ""}] fine.`;
+      const key = `${text}|${indexes.join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const r = citedAnswer(text, all);
-      expect(numbers(r.text), text).toEqual(numbers(text));
+      expect(numbers(r.text), key).toEqual(numbers(text));
       const shown = [...r.text.matchAll(/\[(\d{1,2})\](?!\()/gu)].map((m) => Number(m[1]));
-      expect(new Set(shown), text).toEqual(new Set(r.citations.map((c) => c.index)));
-      expect(extractCitations(r.text, all), text).toEqual(r.citations);
+      expect(new Set(shown), key).toEqual(new Set(r.citations.map((c) => c.index)));
+      expect(extractCitations(r.text, all), key).toEqual(r.citations);
     }
+    expect(seen.size).toBe(4000);
   });
   it("reads and removes source numbers in linear time, whatever the model writes", () => {
     const N = 32_000;
