@@ -15,7 +15,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { mostPrivate, PRIVACY_CLASSES, type PrivacyClass } from "../models/location.js";
 import { forModel } from "../runs/visitorText.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
-import { unansweredRun } from "./unanswered.js";
+import { countedRun, unansweredRun } from "./unanswered.js";
 
 /** Distinct questions the model groups (the most frequent); the rest count only in totals. */
 export const MAX_MODEL_QUESTIONS = 300;
@@ -343,15 +343,15 @@ async function summaryOf(sql: Sql, r: ReportRow): Promise<NonNullable<TopicRepor
   const [x] = await sql<{ conversations: number; questions: number; engaged: number; resolved: number; handoffs: number; up: number; down: number }[]>`
     WITH c AS (
       SELECT cv.id, cv.handoff_at,
-        EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
+        EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}) AS engaged,
         EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
-        coalesce((SELECT ${unansweredRun(sql)} FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'
+        coalesce((SELECT ${unansweredRun(sql)} FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}
                   ORDER BY r.created_at DESC LIMIT 1), false) AS gap
       FROM conversations cv
       WHERE cv.tenant_id = ${r.tenant_id} AND cv.created_at >= ${r.period_from} AND cv.created_at < ${r.period_to} ${scope})
     SELECT count(*)::int AS conversations,
       (SELECT count(*)::int FROM runs r JOIN conversations cv ON cv.id = r.conversation_id
-        WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to} ${scope}) AS questions,
+        WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to} AND ${countedRun(sql)} ${scope}) AS questions,
       count(*) FILTER (WHERE engaged)::int AS engaged,
       count(*) FILTER (WHERE engaged AND handoff_at IS NULL AND NOT down AND NOT gap)::int AS resolved,
       count(*) FILTER (WHERE handoff_at IS NOT NULL)::int AS handoffs,

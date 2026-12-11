@@ -69,6 +69,8 @@ export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
   let deltaCount = 0;
   let sources: RunTrace["sources"] = [];
   let handoff = false;
+  /** The run offered the visitor a person (1.0.47): the card, not an answer. */
+  let proposed = false;
   const timeline: RunTrace["timeline"] = [];
   const tools = new Map<string, RunTrace["tools"][number]>();
   for (const e of events) {
@@ -85,6 +87,9 @@ export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
         break;
       case "handoff.requested":
         handoff = true;
+        break;
+      case "handoff.proposed":
+        proposed = true;
         break;
       case "tool.started":
       case "tool.input_required":
@@ -126,6 +131,7 @@ export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
     sources,
     tools: [...tools.values()],
     handoff,
+    ...(proposed ? { handoffProposed: true } : {}),
     guardrail: r.guardrail ? { kind: r.guardrail as GuardrailKind, detail: r.guardrail_detail } : null,
     error: r.error_code ? { code: r.error_code, message: r.error_message } : null,
     timeline,

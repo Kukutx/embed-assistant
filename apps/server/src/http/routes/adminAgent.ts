@@ -50,7 +50,7 @@ import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } fr
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
 import { usageCsv, usageExport } from "../../insights/usageExport.js";
-import { unansweredRun } from "../../insights/unanswered.js";
+import { countedRun, unansweredRun } from "../../insights/unanswered.js";
 import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
@@ -638,7 +638,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         () => sql<{ conversations: string; questions: string; unanswered: string; handoffs: string; up: string; down: string }[]>`
           SELECT
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS conversations,
-            (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS questions,
+            (SELECT count(*) FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${countedRun(sql)}) AS questions,
             (SELECT count(*) FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${unansweredRun(sql)}) AS unanswered,
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at >= ${from}) AS handoffs,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'up') AS up,
@@ -672,10 +672,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             SELECT cv.handoff_at IS NOT NULL AS handed,
               EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
               coalesce((SELECT ${unansweredRun(sql)} FROM runs r
-                        WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
+                        WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)} ORDER BY r.created_at DESC LIMIT 1), false) AS gap
             FROM conversations cv
             WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from}
-              AND EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'))
+              AND EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}))
           SELECT count(*)::int AS engaged,
             count(*) FILTER (WHERE NOT handed AND NOT down AND NOT gap)::int AS resolved,
             count(*) FILTER (WHERE handed)::int AS handed_off,
