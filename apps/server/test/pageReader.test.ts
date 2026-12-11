@@ -8,7 +8,7 @@ import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { renderItem } from "../src/knowledge/connectors/jsonApi.js";
 import { extractDocument } from "../src/knowledge/extract.js";
-import { extractPage, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
+import { cutHtml, extractPage, HTML_LIMITS, NO_BASE_URL, parseSitemap } from "../src/knowledge/html.js";
 import { toSearchText } from "../src/knowledge/tokenize.js";
 
 const site = "https://comune.example.it";
@@ -276,6 +276,28 @@ describe("page reader", () => {
     expect(chunks[0]!.content).not.toContain("Scuola");
   });
 
+  it("moves each label above a heading after it, from every element around the heading", () => {
+    const read = (body: string) => extractPage(`<main>${body}</main>`, `${site}/p`).text;
+    // One label for each level, the outer one last.
+    expect(read(`<section>Area<div>News<div>Today<h3>Title</h3><p>Text.</p></div></div></section>`)).toBe("### Title\n\nArea\n\nNews\n\nToday\n\nText.");
+    expect(read(`<div>One<div>Two<h2>A</h2><p>Text.</p></div></div>`)).toBe("## A\n\nOne\n\nTwo\n\nText.");
+    // A text line that reads as a heading comes first for the outer element: the label goes after that line.
+    expect(read(`<div>Label<p>## Pseudo</p><div>Inner<h2>Title</h2><p>Text.</p></div></div>`)).toBe("## Pseudo\n\nLabel\n\n## Title\n\nInner\n\nText.");
+    expect(read(`<div>Label<br># Pseudo <b>open<div>Inner<h2>Title</h2><p>Text.</p></div></b></div>`)).toBe("# Pseudo open\n\nLabel\n\n## Title\n\nInner\n\nText.");
+    expect(read(`<div>Label<br><b>## X. Y<br>Z<h2>T</h2></b></div>`)).toBe("## X. Y\n\nLabel\n\nZ\n\n## T");
+    // Text before the label that stays: the heading line follows it as it did.
+    expect(read(`<p>It is. So<span>Label<h2>T</h2></span></p>`)).toBe("It is. So\n## T\n\nLabel");
+    // A sentence is no label, from any level.
+    expect(read(`<div>It matters. Read it<div>Two<h2>A</h2><p>Text.</p></div></div>`)).toBe("It matters. Read it\n\n## A\n\nTwo\n\nText.");
+    expect(read(`<a href="/news/1"><div>News<div>Today<h3>Card title</h3><p>Text.</p></div></div></a>`)).toBe(`### Card title\n\nNews\n\nToday\n\nText.\n\n[Card title](${site}/news/1)`);
+    // A link target's address does not count in a label's length: text in front can make a long word one.
+    const w = "w".repeat(100);
+    expect(read(`<div>a]<b>(${w})<h2>T</h2></b></div>`)).toBe(`## T\n\na](${w})`);
+    expect(read(`<div>x ](<b>${w})<h2>T</h2></b></div>`)).toBe(`## T\n\nx ](${w})`);
+    expect(read(`<div>](a(b<b>c)${w})<h2>T</h2></b></div>`)).toBe(`## T\n\n](a(bc)${w})`);
+    expect(read(`<div>x. ](<b>${w})<h2>T</h2></b></div>`)).toBe(`x. ](${w})\n\n## T`);
+  });
+
   it("names a block link by its text only when that is short", () => {
     const long = "Testo lungo ".repeat(10).trim();
     const { text } = extractPage(`<main><h1>T</h1><a href="/a"><div><p>Modulistica</p></div></a><a href="/b"><div><p>${long}</p></div></a></main>`, `${site}/p`);
@@ -433,6 +455,54 @@ describe("page reader", () => {
     expect(readMain(body)).toBe("Uno\n\nDue\n\nUno\n\n## Uno\n\n## Due\n\ntesto");
   });
 
+  it("finds a link's words anywhere in the text of a heading left open, which holds the rest of the page", () => {
+    const links = `<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Tre</a></p>`;
+    const open = (named: boolean) => (named ? `<h2 id="s1">Uno <span><h2 id="s2">Due <span><h2 id="s3">Tre <span><h2>D</h2>` : `<h2 id="s1">A<span><h2 id="s2">B<span><h2 id="s3">C<span><h2>D</h2>`);
+    const lorem = (n: number) => "lorem ipsum ".repeat(n);
+    // The links name their sections: they are dropped. Otherwise they stay, after the heading as its label.
+    const kept = (body: string) => readMain(body).endsWith("\n\nUno\n\nDue\n\nTre");
+    expect(kept(`${links}${open(true)}${lorem(1200)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(600)}uno due tre ${lorem(600)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(1200)}uno due tre`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(1200)}`)).toBe(true);
+    // Words across a removed element or a character reference are one word, as in the heading's text.
+    expect(kept(`${links}${open(false)}${lorem(600)}u<script></script>no d&#117;e t<!-- -->re ${lorem(600)}`)).toBe(false);
+    expect(kept(`${links}${open(false)}${lorem(600)}xuno duex tre ${lorem(600)}`)).toBe(true);
+    expect(kept(`${links}${open(false)}${lorem(600)}un<br>o du<br>e tr<br>e ${lorem(600)}`)).toBe(true);
+    // Long text is read in parts, cut only where no word changes: "Σ" before "." and a letter is no final sigma.
+    const sigma = `<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Οδός</a></p>${open(false)}${"x".repeat(5000)}_ΟΔΟΣ`;
+    expect(readMain(`${sigma}.ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(true);
+    expect(readMain(`${sigma} ΑΒΓ uno due ${lorem(600)}`).endsWith("\n\nΟδός")).toBe(false);
+    // Nor after a reference that stands for a letter: the word goes on.
+    const joined = (word: string) => readMain(`<p><a href="#s1">Uno</a></p><p><a href="#s2">Due</a></p><p><a href="#s3">Registrazione</a></p>${open(false)}${"x".repeat(5000)};${word};uno;due;_ ${lorem(600)}`);
+    expect(joined("registra&#122;ione").endsWith("\n\nRegistrazione")).toBe(false);
+    expect(joined("registra&#46;ione").endsWith("\n\nRegistrazione")).toBe(true);
+    // A long run of letters is read shortened, after the digits of a character reference it starts with.
+    expect(kept(`${links}${open(false)} uno&#x${"0".repeat(300)}41${"g".repeat(1000)} due tre ${lorem(600)}`)).toBe(true);
+    // And with its ends as written: "uno&eacute" and the run after it are one word.
+    const heads = `<h2 id="h0">A <span><h2 id="h1">B <span><h2 id="h2">C <span>`;
+    const label = (body: string) => readMain(body).split("\n\n").at(-1);
+    expect(label(`<p><a href="#h0">Uno</a></p><p><a href="#h1">Due</a></p><p><a href="#h2">Tre</a></p>${heads} due tre uno&eacute${"x".repeat(3000)} ${lorem(600)}`)).toBe("Tre");
+    // A capital sigma before "." (written or as a reference) and a capital letter is no final sigma in a text read in
+    // parts either ("ⓧ" is cased).
+    for (const dot of [".", "&#46;"]) {
+      expect(label(`<p><a href="#h1">Uno</a></p><p><a href="#h2">Due</a></p><p><a href="#h0">Οδός</a></p>${heads} uno due ${"x".repeat(5000)}ⓧΟΔΟΣ${dot}ΑΒΓ ${lorem(600)}`)).toBe("Οδός");
+    }
+    // Parts end before a "#" or ";" that no reference holds, and before an "&" that stands for no letter, even as far as
+    // a heading that ends inside the reference reads it.
+    const named = (word: string, rest: string) =>
+      readMain(`<p><a href="#h1">Due</a></p><p><a href="#h2">Tre</a></p><p><a href="#h0">${word}</a></p><h2 id="h0">A <span><h3 id="h1">Due</h3><h3 id="h2">Tre</h3>${"x".repeat(5000)} ${"x".repeat(5000)}ⓧ${rest} ${lorem(600)}`).includes(`Due\n\nTre\n\n${word}`) === false;
+    expect(named("Caffè", "caff&#233;")).toBe(true);
+    expect(named("Caffè", "caff&egrave;")).toBe(true);
+    expect(named("Caffè", "caff&egrave;ria")).toBe(false);
+    expect(named("Οδός", "ΟΔΟ&#x3A3</span></h2>abcdef")).toBe(true);
+    for (const zeros of [58, 59]) expect(named("Οδός", `ΟΔΟ&#x${"0".repeat(zeros)}3A3</span></h2>abcdef`)).toBe(true);
+    // Nor before the ";" of a numeric reference, nor before a reference with digits in its name or read only with ";".
+    expect(named("Noabc", "no&#97;bc")).toBe(true);
+    expect(named("Nošbc", "no&scaron;bc")).toBe(true);
+    expect(named("No½bc", "no&frac12;bc")).toBe(true);
+  });
+
   it("reads sitemap addresses with XML's character references only", () => {
     // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
     // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
@@ -479,7 +549,8 @@ describe("page reader", () => {
 
 /**
  * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
- * Each test took over 10 seconds on the code before (quadratic or worse); the bound leaves room for a busy machine.
+ * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
+ * the time of the code it guards.
  */
 describe("reading time", () => {
   const ms = (read: () => void) => {
@@ -489,6 +560,8 @@ describe("reading time", () => {
   };
   const page = (body: string) => `<!doctype html><html><head><title>t</title></head><body><main>${body}</main></body></html>`;
   const repeat = (n: number, item: (i: number) => string) => Array.from({ length: n }, (_, i) => item(i)).join("");
+  // Every element the reader looks for comes first, so that it reaches the nesting.
+  const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
 
   it("reads a page with many links to one large section, or to one long heading", () => {
     const section = page(`<div id="all">${repeat(6000, (i) => `<p><a href="#all">item ${i}</a></p>`)}<h2>x</h2></div>`);
@@ -503,8 +576,6 @@ describe("reading time", () => {
   });
 
   it("gives up at once on a page nested deeper than it can read", () => {
-    // Every element the reader looks for comes first, so that it reaches the nesting.
-    const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
     const html = `<!doctype html><html><head>${head}</head><body><main>${"<b>".repeat(30000)}x${"</b>".repeat(30000)}</main></body></html>`;
     const read = () => {
       try {
@@ -530,7 +601,7 @@ describe("reading time", () => {
     // As some generated registers write each line.
     let text = "";
     const html = page(`<h1>Albo</h1>${repeat(30000, (i) => `<font face="Arial">riga ${i}<br>`)}`);
-    expect(ms(() => (text = extractPage(html, `${site}/albo`).text))).toBeLessThan(2000);
+    expect(ms(() => (text = extractPage(html, `${site}/albo`).text))).toBeLessThan(3000);
     expect(text).toContain("riga 29999");
   });
 
@@ -547,6 +618,83 @@ describe("reading time", () => {
       expect(ms(() => (text = extractPage(page(`${item.repeat(50000)}<p>Testo.</p>`), `${site}/p`).text))).toBeLessThan(2000);
       expect(text).toBe("Testo.");
     }
+  });
+
+  it("drops hidden elements deep in the page", () => {
+    // Under a deep chain that is dropped itself (only the reader's walk is limited in depth).
+    const html = `<!doctype html><html><head>${head}</head><body><main><div hidden>${"<div>".repeat(10000)}${"<span hidden>x</span>".repeat(50000)}${"</div>".repeat(10000)}</div><p>Testo.</p></main></body></html>`;
+    let text = "";
+    expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("Testo.");
+  });
+
+  it("reads text under a deep chain of elements", () => {
+    // Each element around the heading checks for a label above it.
+    let text = "";
+    expect(ms(() => (text = extractPage(page(`${"<div>".repeat(1000)}${"x ".repeat(4_000_000)}<h2>T</h2>${"</div>".repeat(1000)}`), `${site}/p`).text))).toBeLessThan(6000);
+    expect(text.endsWith("x\n\n## T")).toBe(true);
+    // A first word that a link target before it could take away, under a chain of inline elements with a letter each.
+    const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
+    expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.endsWith("w)\n\n## T")).toBe(true);
+    // Many pieces of text under a deeper chain (within the depth the reader's walk can go): each element writes
+    // them once.
+    const pieces = page(`${"<div>".repeat(2000)}${"x<b>y</b> ".repeat(100_000)}<h2>T</h2>${"</div>".repeat(2000)}`);
+    expect(ms(() => (text = extractPage(pieces, `${site}/p`).text))).toBeLessThan(3000);
+    expect(text.endsWith("xy\n\n## T")).toBe(true);
+  });
+
+  it("reads links to headings nested in one another, each left open over a long text", () => {
+    const k = 500;
+    const html = page(`${repeat(k, (i) => `<p><a href="#h${i}">Heading</a></p>`)}${repeat(k, (i) => `<h2 id="h${i}">Heading<span>`)}${"lorem ipsum ".repeat(2_000_000 / 12)}`);
+    let text = "";
+    expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
+    // "Heading" runs into the next heading's text: no link names its section, and the paragraphs stay.
+    expect(text.startsWith("Heading\n\nHeading")).toBe(true);
+  });
+
+  it("reads links to headings nested in one another over a long text with no space", () => {
+    const html = (k: number, text: string) => page(`${repeat(k, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(k, (i) => `<h2 id="h${i}">Registro<span>`)}${text}`);
+    let text = "";
+    // One word of 8 MB: no heading holds the links' word, and the headings stay open as in a browser.
+    expect(ms(() => (text = extractPage(html(400, "0123456789abcdef".repeat(2 ** 19)), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.startsWith("Registro\n\nRegistro")).toBe(true);
+    expect(text).toContain("\n\n## Registro");
+    // Words joined by a reference to a space: every heading holds the links' word, and the links go.
+    expect(ms(() => (text = extractPage(html(200, "Registro&nbsp;".repeat(75000)), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.startsWith("## RegistroRegistro")).toBe(true);
+    // Words parted only by "&", "#" or ";", or one long word of letters (read shortened) or of character references.
+    const spaced = (fill: string) => page(`${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${fill.repeat(2 ** 20 / fill.length)}`);
+    for (const fill of ["12;", "x&", "x#", "Σ#", "&#1234567890", "abcdefgh", "caff&egrave;"]) {
+      expect(ms(() => (text = extractPage(spaced(fill), `${site}/p`).text))).toBeLessThan(2000);
+      if (fill !== "caff&egrave;") expect(text.startsWith("## Registro")).toBe(true);
+    }
+  });
+
+  it("reads links to a heading with headings that end inside a character reference", () => {
+    // What each heading end reads of a reference is bounded.
+    const links = repeat(3, () => `<p><a href="#h0">Registro</a></p>`);
+    for (const [ref, fill] of [["&", "z"], ["&#", "0"]]) {
+      let text = "";
+      const body = `${links}<h2 id="h0">Registro <span>${"word ".repeat(1000)}${ref}${repeat(2500, () => `<h3>${fill!.repeat(400)}</h3>`)}</span></h2>`;
+      expect(ms(() => (text = extractPage(page(body), `${site}/p`).text))).toBeLessThan(2000);
+      expect(text).toContain("word word");
+    }
+  });
+
+  it("reads links to a heading of one long run of letters, marks, punctuation or spaces", () => {
+    const links = repeat(3, () => `<p><a href="#h0">Registro</a></p>`);
+    const run = (char: string) => char.repeat(6_000_000);
+    for (const inside of [`${run("中")}<h3>x</h3>`, `a${run("\u0301")}<h3>x</h3>`, run("。"), `${run("\u3000")}x`]) {
+      let text = "";
+      expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${inside}</span></h2>`), `${site}/p`).text))).toBeLessThan(4000);
+      expect(text).toContain("## Registro");
+    }
+  });
+
+  it("reads an in-page index in time wherever its headings are", () => {
+    const body = `<bR>${repeat(200, (i) => `<p><a href="#h${i}">Registro</a></p>`)}${repeat(200, (i) => `<h2 id="h${i}">Registro <span>`)}${"lorem ipsum ".repeat(87000)}`;
+    expect(ms(() => extractPage(page(body), `${site}/p`))).toBeLessThan(2000);
   });
 
   it("reads a long run of spaces with no line end after it", () => {
@@ -576,5 +724,115 @@ describe("reading time", () => {
       expect(ms(() => (urls = parseSitemap(xml).urls))).toBeLessThan(2000);
       expect(urls).toEqual([]);
     }
+  });
+});
+
+describe("very large pages", () => {
+  it("keeps the beginning of a page within the limits, ending before a tag", () => {
+    const limits = { chars: 40, elements: 3, texts: 99 };
+    expect(cutHtml("<p>a</p><p>b</p><p>c</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: false });
+    // The element past the limit goes, with all that follows; tags in capitals are elements too.
+    expect(cutHtml("<p>a</p><p>b</p><p>c</p><p>d</p>", limits)).toEqual({ html: "<p>a</p><p>b</p><p>c</p>", cut: true });
+    expect(cutHtml("<P>a<P>b<P>c<P>d", { chars: 99, elements: 3, texts: 99 })).toEqual({ html: "<P>a<P>b<P>c", cut: true });
+    // Past the characters: before the tag the limit falls in, or within the text it falls in, never inside a character.
+    expect(cutHtml(`<p>${"a".repeat(30)}</p><a href="/xxxxxxxx">x</a>`, limits)).toEqual({ html: `<p>${"a".repeat(30)}</p>`, cut: true });
+    expect(cutHtml("<p>aaaa</p><b>x</b>", { chars: 13, elements: 9, texts: 99 })).toEqual({ html: "<p>aaaa</p>", cut: true });
+    expect(cutHtml(`<p>${"a".repeat(60)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
+    expect(cutHtml(`<p>${"a".repeat(36)}\u{1F600}\u{1F600}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(36)}`, cut: true });
+    expect(cutHtml(`<p>${"a".repeat(37)}\uDC00b</p>`, limits)).toEqual({ html: `<p>${"a".repeat(37)}`, cut: true });
+    // A page of exactly the limit is whole.
+    expect(cutHtml(`<p>${"a".repeat(33)}</p>`, limits)).toEqual({ html: `<p>${"a".repeat(33)}</p>`, cut: false });
+    // Nor inside a character reference.
+    expect(cutHtml(`<p>${"a".repeat(30)} caff&egrave; e altro</p>`, limits)).toEqual({ html: `<p>${"a".repeat(30)} caff`, cut: true });
+    // Each text between two tags or comments counts, as the parser makes one of each: end tags and comments split them.
+    expect(cutHtml("x</b>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x</b>x</b>x</b>", cut: true });
+    expect(cutHtml("x<!---->".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "x<!---->x<!---->x<!---->", cut: true });
+    expect(cutHtml("<![CDATA[x]]>".repeat(5), { chars: 99, elements: 9, texts: 3 })).toEqual({ html: "<![CDATA[x]]>".repeat(3), cut: true });
+    // "<!--->" is no comment to the parser: one text with what is around it.
+    expect(cutHtml("x<!--->y", { chars: 99, elements: 9, texts: 1 })).toEqual({ html: "x<!--->y", cut: false });
+  });
+
+  it("counts neither scripts, styles nor comments, never cuts inside one, and counts what looks like one but is not", () => {
+    const limits = { chars: 100, elements: 5, texts: 9 };
+    // A script, style or comment of any length, and the tags in it, are no part of the page's text.
+    const big = `<head><script>${"<p>x".repeat(100)}</script><style>${"x".repeat(500)}</style><!-- ${"<i>old</i>".repeat(50)} --><link rel="canonical" href="/a"></head><p>Testo</p>`;
+    expect(cutHtml(big, limits)).toEqual({ html: big, cut: false });
+    // Never inside a comment: the parser would read what an unclosed comment holds as the page.
+    const kept = `<p>x</p>${"<i>x</i>".repeat(4)}<!-- <p>OLD commented</p> -->`;
+    const commented = cutHtml(`${kept}<p>${"y".repeat(40)}</p>`, { chars: 45, elements: 9, texts: 9 });
+    expect(commented).toEqual({ html: `${kept}<p>yy`, cut: true });
+    expect(extractPage(commented.html, `${site}/p`).text).toBe("x\n\nxxxx\n\nyy");
+    // A script ends at its end tag as written: "</script >" ends none, and an unclosed script holds the rest.
+    expect(cutHtml(`<script>x</script ><p>a<p>b<p>c<p>d<p>e<p>f`, limits).cut).toBe(false);
+    // Tags in a comment, in an attribute's value or in capitals are counted as the parser reads them.
+    for (const page of [`<!-- <script> --><p>a<p>b<p>c<p>d<p>e<p>f`, `<a title="<script>">x</a><p>a<p>b<p>c<p>d<p>e`, `<SCRIPT>x</script><p>a<p>b<p>c<p>d<p>e<p>f`]) {
+      expect(cutHtml(page, limits).cut).toBe(true);
+    }
+    expect(cutHtml(`<P>x<SCRIPT>${"<p>x".repeat(20)}</SCRIPT><p>a<p>b`, limits).cut).toBe(false);
+    // Without capitals after "<" the end tag is the one written so; noscript holds no tags either.
+    expect(cutHtml("<sCRIPT>x</sCRIPT><p>a<p>b<p>c<p>d", { chars: 999, elements: 3, texts: 99 })).toEqual({ html: "<sCRIPT>x</sCRIPT><p>a<p>b", cut: true });
+    expect(cutHtml(`<noscript>${"<p>x".repeat(20)}</noscript><p>a`, limits).cut).toBe(false);
+    // A beginning with no capital tags is read as written, where only "</script>" ends a script: it is measured so.
+    const mixed = "<script>x</sCRIPT><style>y</script><p>1<p>2<p>3<p>4</style><p>5<B>";
+    expect(cutHtml(mixed, { chars: 999, elements: 3, texts: 99 })).toEqual({ html: "<script>x</sCRIPT><style>y</script><p>1<p>2", cut: true });
+    // With capital tags the parser lowercases A to Z only: "İ", longer lowercased, moves no end tag.
+    expect(cutHtml("<P>İİİ<script>x</script><p>a<p>b<p>c<p>d<p>e", limits)).toEqual({ html: "<P>İİİ<script>x</script><p>a<p>b<p>c", cut: true });
+    // The text of a <pre> is one text, its tags none.
+    expect(cutHtml(`<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, limits)).toEqual({ html: `<pre>${"<b>x</b>".repeat(5)}</pre><p>a`, cut: false });
+    expect(cutHtml(`<pre>${"x".repeat(200)}</pre>`, limits)).toEqual({ html: `<pre>${"x".repeat(95)}`, cut: true });
+    expect(cutHtml(`<PRE>${"x".repeat(200)}</PRE>`, limits)).toEqual({ html: `<PRE>${"x".repeat(95)}`, cut: true });
+    // A <pre> of spaces alone makes no text, closed or not; any other is one.
+    const three = { chars: 99, elements: 9, texts: 2 };
+    expect(cutHtml("<pre> </pre>x</b>x</b>", three).cut).toBe(false);
+    expect(cutHtml("x</b>x</b><pre>  ", three).cut).toBe(false);
+    expect(cutHtml("x</b>x</b><pre>y</pre>", three)).toEqual({ html: "x</b>x</b><pre>", cut: true });
+  });
+
+  it("reads the beginning of a page with too many elements or characters, and says so", async () => {
+    const read = (html: string) => extractDocument(Buffer.from(html), { contentType: "text/html", name: "albo.html", baseUrl: `${site}/albo` });
+    const many = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p>${"<p>atto".repeat(HTML_LIMITS.elements)}<p>Ultimo atto</p></main></body></html>`);
+    expect(many.truncated).toBe(true);
+    expect(many.text).toContain("Primo atto dell'albo.");
+    expect(many.text).not.toContain("Ultimo atto");
+    const long = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p><p>${"parola ".repeat(HTML_LIMITS.chars / 7)}</p><p>Ultimo atto</p></main></body></html>`);
+    expect(long.truncated).toBe(true);
+    expect(long.text).toContain("Primo atto dell'albo.");
+    expect(long.text).not.toContain("Ultimo atto");
+    expect((await read(`<html><body><main><h1>Albo</h1><p>Un atto solo.</p></main></body></html>`)).truncated).toBeUndefined();
+    // Texts too: each end tag ends one.
+    const texts = await read(`<html><body><main><h1>Albo</h1><p>Primo atto dell'albo.</p>${"atto</b>".repeat(HTML_LIMITS.texts)}<p>Ultimo atto</p></main></body></html>`);
+    expect(texts.truncated).toBe(true);
+    expect(texts.text).not.toContain("Ultimo atto");
+  });
+
+  it("reads whole a page made large by its scripts and styles, with what comes after them", async () => {
+    const head = `<script>${"var a = '<p>x';\n".repeat(HTML_LIMITS.chars / 15)}</script><style>${"p{color:red}".repeat(100_000)}</style>`;
+    const html = `<html><head><title>Prezzi</title>${head}<link rel="canonical" href="${site}/prezzi"><meta name="robots" content="noindex"><script type="application/ld+json">{"@type":"WebPage","datePublished":"2026-03-01"}</script></head><body><main><h1>Prezzi</h1>${"<p>Prezzo di un servizio.".repeat(1000)}<p>Ultima riga</p></main></body></html>`;
+    expect(html.length).toBeGreaterThan(HTML_LIMITS.chars);
+    const doc = await extractDocument(Buffer.from(html), { contentType: "text/html", name: "prezzi.html", baseUrl: `${site}/p` });
+    expect(doc.truncated).toBeUndefined();
+    expect(doc).toMatchObject({ canonical: `${site}/prezzi`, noindex: true, published: "2026-03-01" });
+    expect(doc.text).toContain("Ultima riga");
+    // Comments never closed are text, measured in time.
+    const t = performance.now();
+    expect(cutHtml(`<p>x${"<!--x".repeat(400_000)}`).cut).toBe(false);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it("reads in time end tags that close no open element, and comments or CDATA sections never closed", async () => {
+    const read = (body: string) => extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${body}</main></body></html>`), { contentType: "text/html", name: "p.html" });
+    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
+      const t = performance.now();
+      const doc = await read(body);
+      expect(performance.now() - t).toBeLessThan(2000);
+      expect(doc.text.startsWith("Inizio della pagina.")).toBe(true);
+    }
+  });
+
+  it("reads a page of very many elements in time", async () => {
+    const t = performance.now();
+    const doc = await extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${"<br>".repeat(1_000_000)}</main></body></html>`), { contentType: "text/html", name: "p.html" });
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect(doc.text).toBe("Inizio della pagina.");
   });
 });

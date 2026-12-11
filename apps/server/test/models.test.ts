@@ -70,6 +70,19 @@ describe("model registry per tenant", () => {
   it("refuses an id the server's configuration already uses", () => {
     const r = new ModelRegistry(file());
     expect(() => r.setTenantDeployments("ten_a", [{ model: new Fixed("extractive"), aliases: ["standard"] }])).toThrow(/taken/);
+    // Refused before anything changes: the tenant keeps what it had, and the rest of the list is not taken for the server's.
+    r.setTenantDeployments("ten_a", [{ model: new Fixed("mdl_1"), aliases: ["standard"] }]);
+    expect(() =>
+      r.setTenantDeployments("ten_a", [
+        { model: new Fixed("mdl_2"), aliases: ["standard"] },
+        { model: new Fixed("extractive"), aliases: ["standard"] },
+      ]),
+    ).toThrow(/taken/);
+    expect(r.deployment("mdl_2")).toBeNull();
+    expect(r.forTenant("ten_b").serverDeployment("mdl_2")).toBeNull();
+    expect(r.deployment("mdl_1")).not.toBeNull();
+    expect(r.forTenant("ten_a").firstAvailable("standard")!.id).toBe("mdl_1");
+    expect(r.forTenant("ten_b").serverDeployment("mdl_1")).toBeNull();
   });
 
   it("treats alias names like constructor as plain names", () => {
@@ -337,8 +350,10 @@ describe.skipIf(!DB)("model connections (postgres)", () => {
     expect(info).toMatchObject({ dropped: [{ id: trusted.id }], problems: [{ code: "private_model_dropped", deployment: trusted.id }] });
     await admin(keyB, "POST", "/assistants", { name: "In-house", modelAlias: "private" }, 201);
     const cap = await admin(keyB, "GET", "/capacity?days=7", undefined, 200);
-    // A console connection: the admin can fix it here.
-    expect(cap.alerts).toContainEqual(expect.objectContaining({ code: "private_model_dropped", params: { alias: "private", deployment: trusted.id, source: "console" } }));
+    // A console connection: the admin can fix it here. Named as in AI models, not by its id.
+    expect(cap.alerts).toContainEqual(
+      expect.objectContaining({ code: "private_model_dropped", params: { alias: "private", deployment: trusted.name, source: "console" }, target: { type: "deployment", id: trusted.id, name: trusted.name } }),
+    );
     // It can still be renamed or turned off; touching what it serves needs the fix.
     await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { name: "Cloud (old)" }, 200);
     await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { aliases: ["standard", "private"] }, 400);

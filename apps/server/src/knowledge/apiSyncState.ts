@@ -27,7 +27,10 @@ export interface ApiSyncState {
   scope?: string;
   /** The list the last sync refused. */
   refused?: RefusedList;
-  /** Why the last sync read the source only in part (it removed nothing), under the settings it read with (apiScopeKey). */
+  /**
+   * Why the last sync read the source only in part (it removed nothing, but for pages read in part from a list), under
+   * the settings it read with (apiScopeKey).
+   */
   partial?: { scope: string; notes: SourceSyncNote[] };
 }
 
@@ -96,15 +99,15 @@ export function shorterListId(sourceId: string, refused: RefusedList): string {
 }
 
 /**
- * Why the last sync read the source only in part, while the source is read with the settings that read it and no
- * other sync is queued or under way (those decide again); none otherwise.
+ * Why the last sync read the source only in part (pages left unread, or read only in part), while the source is read
+ * with the settings that read it and no other sync is queued or under way (those decide again); none otherwise.
  */
 export function syncNotes(source: Pick<SourceRow, "status" | "url" | "config" | "max_pages" | "sync_state">): SourceSyncNote[] {
   const partial = (source.sync_state as ApiSyncState | null | undefined)?.partial;
   if (source.status !== "succeeded" || !partial || partial.scope !== apiScopeKey(source) || !Array.isArray(partial.notes)) return [];
   return partial.notes.filter((n) => {
     if (n.code === "sitemap_unread" || n.code === "start_unread") return typeof n.params?.url === "string";
-    if (n.code === "pages_unread" || n.code === "gone_removed") return isCount(n.params?.count);
+    if (n.code === "pages_unread" || n.code === "pages_cut" || n.code === "gone_removed") return isCount(n.params?.count);
     return (n.code === "page_limit" || n.code === "sitemap_files") && isCount(n.params?.limit);
   });
 }

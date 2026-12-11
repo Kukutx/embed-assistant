@@ -1281,9 +1281,11 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     if (req.url === "/site/") return html("Comune", `<p>La pagina iniziale del sito, con i suoi uffici.</p>${[1, 2, 3, 4].map((n) => `<a href="/site/ufficio-${n}">Ufficio ${n}</a>`).join(" ")}`);
     const office = /^\/site\/ufficio-(\d)$/.exec(req.url);
     if (office) return html(`Ufficio ${office[1]}`, `<p>Orari e contatti dell'ufficio numero ${office[1]} del Comune.</p>`);
-    // Services: one of the two pages the start page links answers an error.
-    if (req.url === "/servizi/") return html("Servizi", `<p>I servizi del Comune per i cittadini.</p><a href="/servizi/anagrafe">Anagrafe</a> <a href="/servizi/tributi">Tributi</a>`);
+    // Services: one of the pages the start page links answers an error, and two are too large to read whole.
+    if (req.url === "/servizi/") return html("Servizi", `<p>I servizi del Comune per i cittadini.</p><a href="/servizi/anagrafe">Anagrafe</a> <a href="/servizi/tributi">Tributi</a> <a href="/servizi/albo">Albo</a> <a href="/servizi/bandi">Bandi</a>`);
     if (req.url === "/servizi/tributi") return res.writeHead(500).end("error");
+    const register = /^\/servizi\/(albo|bandi)$/.exec(req.url);
+    if (register) return html(register[1], `<p>Tutti gli atti pubblicati dal Comune, in una sola pagina.</p>${"<i></i>".repeat(100_001)}<a href="/servizi/atto-1">Atto 1</a>`);
     if (req.url === "/servizi/anagrafe") return html("Anagrafe", "<p>Carta d'identità, residenza e certificati: orari e documenti.</p>");
     res.writeHead(404).end();
   });
@@ -1328,7 +1330,10 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     });
     const services = `Servizi ${stamp}`;
     const servicesId = await create({ name: services, type: "website", url: `${base}/servizi/` });
-    expect(await synced(servicesId)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "sitemap_unread" }, { code: "pages_unread", params: { count: 1 } }] });
+    expect(await synced(servicesId)).toMatchObject({
+      status: "succeeded",
+      syncNotes: [{ code: "sitemap_unread" }, { code: "pages_unread", params: { count: 1 } }, { code: "pages_cut", params: { count: 2, linked: 2, url: expect.stringMatching(/\/servizi\/(albo|bandi)$/) } }],
+    });
 
     const expectations = {
       en: {
@@ -1337,6 +1342,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         note: "The last sync stopped at the page limit (3) with more pages found: nothing was removed. Raise Max pages or narrow the start address.",
         unread: "A sitemap the site lists could not be read: nothing was removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.",
         pages: "A page could not be read, so the pages linked only from it were not reached: nothing was removed. Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.",
+        cut: "2 pages are too large to read whole: only their beginning is in the knowledge. The pages linked only from the rest of them were not reached, so nothing was removed. If the rest is needed, ask whoever runs the site to split the pages.",
+        one: "One of them: ",
         health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
         refused: (name) => `The knowledge source "${name}" lists much less than before`,
         badges: ["list to accept", "updated in part"],
@@ -1347,6 +1354,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         note: "L'ultimo aggiornamento si è fermato al numero massimo di pagine (3) e ne ha trovate altre: non è stato eliminato nulla. Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico.",
         unread: "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.",
         pages: "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.",
+        cut: "2 pagine sono troppo grandi per essere lette per intero: nella base di conoscenza c'è solo la loro parte iniziale. Le pagine collegate solo dal resto di queste pagine non sono state raggiunte, quindi non è stato eliminato nulla. Se serve anche il resto, chiedi a chi gestisce il sito di dividere le pagine.",
+        one: "Una di queste: ",
         health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
         refused: (name) => `La fonte «${name}» elenca molto meno di prima`,
         badges: ["elenco da accettare", "aggiornata in parte"],
@@ -1358,6 +1367,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         unread: "无法读取网站列出的一个站点地图：未删除任何内容。请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
         // Chinese has no singular: one page takes the sentence with the number.
         pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
+        cut: "有 2 个页面过大，无法完整读取：知识库中只有其开头部分。仅从其余部分链接的页面未被访问，因此未删除任何内容。如需其余内容，请联系网站管理员拆分相关页面。",
+        one: "其中之一：",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
         refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
         badges: ["列表待接受", "部分更新"],
@@ -1376,6 +1387,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       // The server's own words stay folded under the technical details.
       await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
       await expect(p.getByRole("row").filter({ hasText: services })).toContainText(t.pages);
+      // The pages read in part, with the address of one of them, so that the site can be asked about that page.
+      await expect(p.getByRole("row").filter({ hasText: services })).toContainText(`${t.cut}${t.one}${base}/servizi/`);
       // Synced, but not all of it: amber, as Overview says, not the green of a complete sync.
       await expect(p.getByRole("row").filter({ hasText: news }).locator(".badge.warn")).toHaveText(t.badges[0]);
       await expect(p.getByRole("row").filter({ hasText: held }).locator(".badge.warn")).toHaveText(t.badges[0]);
@@ -1459,6 +1472,13 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     await openPage(page, "knowledge");
     await expect(page.getByRole("row").filter({ hasText: news }).locator(".badge.ok")).toHaveText("up to date");
     await expect(page.getByRole("row").filter({ hasText: news }).locator(".badge.warn")).toHaveCount(0);
+    // One page read in part: its address alone, without "One of them".
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET sync_state = jsonb_set(sync_state, '{partial,notes}', ${sql.json([{ code: "pages_cut", params: { count: 1, linked: 1, url: `${base}/servizi/albo` } }])}) WHERE id = ${servicesId}`);
+    await page.reload();
+    await openPage(page, "knowledge");
+    await expect(page.getByRole("row").filter({ hasText: services })).toContainText(
+      `The pages linked only from the rest of it were not reached, so nothing was removed. If the rest is needed, ask whoever runs the site to split the page.${base}/servizi/albo`,
+    );
     // Pages found gone that a read removed are not a part left unread (as Overview counts): green.
     await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET sync_state = jsonb_set(sync_state, '{partial,notes}', '[{"code":"gone_removed","params":{"count":1}}]') WHERE id = ${servicesId}`);
     expect(await read(servicesId)).toMatchObject({ syncNotes: [{ code: "gone_removed" }] });
@@ -1538,6 +1558,103 @@ test("keeps lists readable when the window is not wide (Italian)", async ({ page
   } finally {
     await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });
   }
+});
+
+test("names the model of an answer in words, keeps long values inside their cards, and a long e-mail on one line in the menu (Italian)", async ({ page, request }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // A model of its own alias, which no assistant uses: never called. Its name is shown as text, never as markup.
+  const connName = "Server <b>del</b> Comune & Co";
+  const created = await request.post("/v1/admin/model-connections", {
+    headers,
+    data: { name: connName, provider: "anthropic", model: "claude-haiku-5-5", apiKey: "sk-ant-e2e-not-a-real-key-0123456789", aliases: ["details"] },
+  });
+  expect(created.status()).toBe(201);
+  const conn = await created.json();
+  const question = "A che ora apre l'ufficio tributi?";
+  // A user whose e-mail is longer than the menu is wide.
+  await signInAs(page, "admin", { lang: "it" });
+  await page.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
+  const runId = await page.evaluate(
+    async ([widgetId, question]) => {
+      const post = (path, body, token) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-answer-details-visitor-0001" });
+      const conv = await post("/v1/conversations", {}, token);
+      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      for (let i = 0; i < 100; i++) {
+        const { status } = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+        if (status === "completed") return run.id;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      throw new Error(`run ${run.id} did not complete`);
+    },
+    [seed().widgetId, question],
+  );
+  // As if that model had written a long answer.
+  await withTestDatabase(
+    (sql) => sql`UPDATE runs SET deployment_id = ${conn.id}, input_tokens = 12345678, output_tokens = 987654, first_token_ms = 123456,
+      finished_at = coalesce(started_at, created_at) + interval '754 seconds' WHERE id = ${runId}`,
+  );
+
+  // The menu's footer: one line, cut with an ellipsis, the whole e-mail in the title and in the text read out.
+  const name = page.locator(".side .who .name");
+  const email = (await name.textContent()) ?? "";
+  expect(email).toMatch(/@example\.com$/);
+  const footer = await name.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), ellipsis: getComputedStyle(el).textOverflow }));
+  expect(footer).toEqual({ cut: true, lines: 1, ellipsis: "ellipsis" });
+  await expect(page.locator(".side summary.who")).toHaveAttribute("title", email);
+
+  const details = page.getByRole("dialog", { name: "Dettagli della risposta" });
+  const open = async () => {
+    await openPage(page, "conversations");
+    await page.getByRole("button", { name: question }).first().click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Dettagli" }).click();
+    await expect(details).toBeVisible();
+    // Each card: its label, then the lines of its value; whether it scrolls sideways; its row, and how far below its
+    // label its value starts.
+    return details.locator(".stat").evaluateAll((els) =>
+      els.map((el) => {
+        const [label, value] = [el.querySelector(".k"), el.firstElementChild];
+        return {
+          text: [label, ...value.children].map((x) => x.textContent).join(" | "),
+          sideways: el.scrollWidth > el.clientWidth,
+          row: Math.round(el.getBoundingClientRect().top),
+          under: Math.round(value.getBoundingClientRect().top - label.getBoundingClientRect().bottom),
+        };
+      }),
+    );
+  };
+  const modelCard = details.locator(".stat", { hasText: "Modello" });
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  };
+  try {
+    // The model by its name, then its service and the connection's name; the alias and the deployment's id only in the tooltip.
+    const cards = await open();
+    expect(cards.filter((c) => c.sideways)).toEqual([]);
+    const model = cards.find((c) => c.text.startsWith("Modello"));
+    expect(model?.text).toBe(`Modello | claude-haiku-5-5 | Anthropic · ${connName}`);
+    await expect(modelCard.locator("b")).toHaveCount(0);
+    // The tooltip is the whole card's, label and padding included.
+    await expect(modelCard).toHaveAttribute("title", `standard → ${conn.id}`);
+    expect(cards.map((c) => c.text)).toContain("Token in entrata / in uscita | 12.345.678 / 987.654");
+    // Each value starts right under its label, also beside the model's card, which holds a second line.
+    expect(cards.filter((c) => c.row === model.row).length).toBeGreaterThan(1);
+    expect([...new Set(cards.map((c) => c.under))]).toEqual([model.under]);
+    await close();
+  } finally {
+    await request.delete(`/v1/admin/model-connections/${conn.id}`, { headers });
+  }
+  // Disconnected since: no longer configured, with its id, wrapped inside the card.
+  const cards = await open();
+  expect(cards.filter((c) => c.sideways)).toEqual([]);
+  expect(cards.find((c) => c.text.startsWith("Modello"))?.text).toBe(`Modello | Non più configurato | ${conn.id}`);
+  await close();
+  // No model answered (a request for a person handed over at once): none named, the alias asked for in the tooltip.
+  await withTestDatabase((sql) => sql`UPDATE runs SET deployment_id = NULL WHERE id = ${runId}`);
+  expect((await open()).find((c) => c.text.startsWith("Modello"))?.text).toBe("Modello | —");
+  await expect(modelCard).toHaveAttribute("title", "standard");
 });
 
 test("switches the console language and keeps it after a reload", async ({ page }) => {

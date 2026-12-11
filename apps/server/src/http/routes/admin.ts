@@ -101,7 +101,7 @@ import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } f
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
-import { normalizeDate } from "../../knowledge/html.js";
+import { HTML_LIMITS, HTML_LIMITS_TEXT, normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, TEST_MAX_REQUESTS, testLimits } from "../../knowledge/connectors/jsonApi.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
@@ -704,8 +704,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!files.length) throw badRequest("no files: send them as multipart/form-data fields named \"file\"");
       if (files.length > 25) throw badRequest("at most 25 files per request");
       const results: FileUploadResult["results"] = [];
-      const failed = (name: string, code: FileUploadCode, error: string, limit?: number) =>
-        results.push({ name, documentId: null, title: null, changed: false, error, code, ...(limit ? { limit } : {}) });
+      const failed = (name: string, code: FileUploadCode, error: string, limit?: number, pageLimits?: typeof HTML_LIMITS) =>
+        results.push({ name, documentId: null, title: null, changed: false, error, code, ...(limit ? { limit } : {}), ...(pageLimits ? { pageLimits } : {}) });
       for (const f of files) {
         const name = (f.name || "upload").replace(/[\\/]+/g, "_").slice(0, 200);
         if (!f.size) {
@@ -718,6 +718,11 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         }
         try {
           const doc = await extractDocument(Buffer.from(await f.arrayBuffer()), { contentType: f.type, name });
+          // Knowledge stored in part would look complete (as a PDF with too many pages): the file is split instead.
+          if (doc.truncated) {
+            failed(name, "file_too_large", `the file is too large to read whole (${HTML_LIMITS_TEXT}): split it into smaller files`, undefined, HTML_LIMITS);
+            continue;
+          }
           if (!doc.text.trim()) throw new DocumentWithoutTextError("no text found");
           const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text, published: doc.published, modified: doc.modified });
           results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null, code: null });
@@ -887,13 +892,16 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, {
       method: "get", path: "/v1/admin/conversations/{id}/runs", tag: A, summary: "Inspect how each answer was produced",
-      description: "One trace per answer (the latest 100): passages given to the model, tools called and how long they took, tokens, model deployment, assistant version, guardrail and errors, and a timeline of events.",
+      description:
+        "One trace per answer (the latest 100): passages given to the model, tools called and how long they took, tokens, model deployment and, since 1.0.47, " +
+        "that model in words as read now (`model`), assistant version, guardrail and errors, and a timeline of events.",
       auth: "admin", response: { status: 200, schema: RunTraceList },
     },
     async (c) => {
       const conv = await adminGetConversation(sql, tid(c), param(c, "id"));
       if (!conv) throw notFound("conversation");
-      return c.json({ items: await conversationTraces(sql, tid(c), conv.id) });
+      const names = { models: s.models.forTenant(tid(c)), allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS };
+      return c.json({ items: await conversationTraces(sql, tid(c), conv.id, names) });
     });
 
   route(app, {
