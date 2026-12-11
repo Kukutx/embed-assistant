@@ -167,6 +167,11 @@ describe("console: an offer of a person and the wait (1.0.47)", () => {
     const waiting = waitState({ mode: "assistant", waitingSince: at(-125_000), handoffExpiresAt: at(55_000) });
     expect(waiting).toMatch(/^waiting for 2 min · ends at .+ if nobody joins$/);
     expect(waitState({ mode: "assistant", waitingSince: at(-125_000), handoffExpiresAt: null })).toBe("waiting for 2 min");
+    // Asked again a minute ago, ten after a hand-back: the visitor's wait, not the queue's; handed back and not asked again,
+    // the queue's.
+    const again = { mode: "assistant", waitingSince: at(-600_000), handoffAskedAt: at(-65_000) };
+    expect(waitState({ ...again, handoffExpiresAt: at(115_000) })).toMatch(/^waiting for 1 min · ends at /);
+    expect(waitState({ ...again, handoffExpiresAt: null })).toBe("waiting for 10 min");
     expect(waitState({ mode: "assistant", handoffEnded: "expired", handoffWaitedSeconds: 180 })).toBe("Nobody joined in time · waited 3 min");
     expect(waitState({ mode: "assistant", handoffEnded: "cancelled", handoffWaitedSeconds: 20 })).toBe("Cancelled by the visitor · waited less than a minute");
     // A person joined: how long the visitor waited for them; a wait that ended before 1.0.47 is not known.

@@ -5,7 +5,7 @@ import { announce, api, busy, busySubmit, confirmAction, errorText, field, fmtDa
 import { refreshLater, route } from "../lib/nav.js";
 import { alertSettings, checkWaitingNow, chime, saveAlertSettings } from "../lib/waiting.js";
 import { correctButton } from "./answers.js";
-import { attachmentThumbs, endedBadge, endedText, messageBody, runTraces, traceButton, waitedText, waitState } from "./conversations.js";
+import { attachmentThumbs, endedBadge, endedText, messageBody, runTraces, traceButton, waitedSince, waitedText, waitState } from "./conversations.js";
 
 const INBOX_TABS = [
   ["waiting", tx("Waiting")],
@@ -104,9 +104,9 @@ export async function inbox(main) {
     el.classList.toggle("current", c.id === openId);
     if (c.id === openId) el.setAttribute("aria-current", "true");
     else el.removeAttribute("aria-current");
-    // In Waiting, how long the visitor has been waiting (since the request, or the last hand-back); elsewhere, the last activity.
+    // In Waiting, how long the request has waited (see waitedSince); elsewhere, the last activity.
     // Elsewhere also how long the visitor waited, and a request that ended without a person (1.0.47).
-    const since = tab === "waiting" ? c.waitingSince : null;
+    const since = tab === "waiting" && c.waitingSince ? waitedSince(c) : null;
     const when = since ? [tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(since)))] : [waitedText(c), fmtDate(c.updatedAt)].filter(Boolean);
     const ended = since ? null : endedText(c);
     const key = JSON.stringify([c.title, c.handoffReason, c.subjectId, c.mode, c.assignee?.name, when, ended]);

@@ -20,11 +20,17 @@ export const endedBadge = (c) => (c.handoffEnded === "cancelled" ? "badge" : "ba
 export const waitedText = (c) =>
   typeof c.handoffWaitedSeconds === "number" ? tx("waited {0}", c.handoffWaitedSeconds < 60 ? tx("less than a minute") : fmtElapsed(c.handoffWaitedSeconds * 1000)) : null;
 
+/**
+ * Since when a request has waited: while the visitor waits with a limit, since they asked (1.0.47, also when they asked
+ * again after a hand-back); else since it is in the queue (the request, or the last hand-back).
+ */
+export const waitedSince = (c) => (c.handoffExpiresAt && c.handoffAskedAt) || c.waitingSince;
+
 /** The wait of the latest request in words (1.0.47): how long so far and when it ends, else how it ended and how long it took. */
 export function waitState(c) {
   if (c.waitingSince && c.mode !== "human") {
     const ends = c.handoffExpiresAt ? tx("ends at {0} if nobody joins", new Date(c.handoffExpiresAt).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" })) : null;
-    return [tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(c.waitingSince))), ends].filter(Boolean).join(" · ");
+    return [tx("waiting for {0}", fmtElapsed(Date.now() - Date.parse(waitedSince(c)))), ends].filter(Boolean).join(" · ");
   }
   return [endedText(c), waitedText(c)].filter(Boolean).join(" · ");
 }

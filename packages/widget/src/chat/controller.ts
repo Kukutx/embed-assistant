@@ -893,8 +893,10 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
-        // An offer of a person whose event this page did not see (1.0.47): open while it is the conversation's latest.
-        if (m.handoffProposed && !vm.proposal) vm.proposal = { open: this.human.offered(vm) };
+        // An offer of a person (1.0.47), also one whose event this page did not see: open while it is the conversation's
+        // latest and nobody was asked for since it began (by the server's times, known now; not while the visitor waits).
+        if (m.handoffProposed) vm.proposal ??= { open: true };
+        if (vm.proposal?.open) vm.proposal.open = this.human.offered(vm);
         // How answers are written now, as the server says; older servers say it only through the message (the default).
         if (vm.status === "complete") this.answered(vm, replay, e.data.answerMode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });

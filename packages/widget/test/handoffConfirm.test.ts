@@ -721,6 +721,89 @@ describe("the server's state and clock, the focus, the lines of an answered card
     await until(() => w.button(HO.yes));
   });
 
+  // An answer that began with nobody waiting, whose offer comes after the visitor asked for a person meanwhile (in this
+  // tab or another): its events after message.started wait for `later`. Its message began 30 s ago (server time).
+  const asked = { handoffRequestedAt: iso(-10_000), handoffAskedAt: iso(-10_000) };
+  const slowOffer = (later: Promise<void>): Route => (path) => {
+    if (path !== "/v1/runs/run_1/events") return undefined;
+    const frame = ([type, data]: [string, Json], i: number) => `id: ${i + 1}\nevent: ${type}\ndata: ${JSON.stringify({ seq: i + 1, runId: "run_1", ts: OLD, type, data })}\n\n`;
+    const events = offerRun(iso(-30_000));
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(events.slice(0, 2).map(frame).join("")));
+        void later.then(() => {
+          c.enqueue(enc.encode(events.slice(2).map((e, i) => frame(e, i + 2)).join("")));
+          c.close();
+        });
+      },
+    });
+    return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+  };
+
+  for (const where of ["this tab", "another tab"])
+    it(`an offer that comes while the visitor waits (asked in ${where} as the answer was written): no card, also once the wait ends and after a reload`, async () => {
+      let go!: () => void;
+      const later = new Promise<void>((r) => (go = r));
+      const messages = [question];
+      const s = server({ config: config({ confirm: false }), conversation: conv(), messages, route: slowOffer(later) });
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      const w = tab();
+      await until(() => w.$(".ga-msg-user") && s.follows.length === 1);
+      w.type("Mi serve un certificato");
+      await until(() => w.$(".ga-msg-assistant"));
+      if (where === "this tab") {
+        w.person()!.click();
+        await until(() => s.handoffs().length === 1);
+      }
+      s.update({ ...asked, handoffWaitingSince: asked.handoffAskedAt, handoffExpiresAt: iso(170_000) });
+      await until(() => !w.waitBar().hidden);
+      go();
+      await until(() => w.$$(".ga-msg-assistant .ga-system").length === 1);
+      expect(w.button(HO.yes)).toBeUndefined();
+      // The wait ends at its limit: the offer came after the request, so it stays closed.
+      s.update({ ...asked, handoffEnded: "expired", handoffEndedAt: iso(0), handoffWaitingSince: null, handoffExpiresAt: null });
+      await until(() => w.busy().length === 1);
+      await tick(50);
+      expect(w.button(HO.yes)).toBeUndefined();
+      messages.push(message("msg_a", "assistant", iso(-30_000), { handoffProposed: true }));
+      const again = reload();
+      await until(() => again.$(".ga-msg-assistant .ga-system"));
+      await tick(50);
+      expect(again.button(HO.yes)).toBeUndefined();
+    });
+
+  it("an open offer closes without an answer when the visitor starts waiting in another tab", async () => {
+    const s = server({ conversation: conv(), messages: [question, message("msg_a", "assistant", iso(-MIN), { handoffProposed: true })] });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.button(HO.yes) && s.follows.length === 1);
+    s.update({ ...asked, handoffWaitingSince: asked.handoffAskedAt, handoffExpiresAt: iso(170_000) });
+    await until(() => !w.waitBar().hidden);
+    expect(w.button(HO.yes)).toBeUndefined();
+    // Not answered: its question stays as a line, no answer of the visitor's.
+    expect(w.notices()).toEqual([HO.question]);
+  });
+
+  it("asked and cancelled in another tab as the answer was written: its offer, which came after, is not shown", async () => {
+    let go!: () => void;
+    const later = new Promise<void>((r) => (go = r));
+    const s = server({ conversation: conv(), messages: [question], route: slowOffer(later) });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => w.$(".ga-msg-user") && s.follows.length === 1);
+    w.type("Mi serve un certificato");
+    await until(() => w.$(".ga-msg-assistant"));
+    s.update({ ...asked, handoffWaitingSince: asked.handoffAskedAt, handoffExpiresAt: iso(170_000) });
+    await until(() => !w.waitBar().hidden);
+    s.update({ ...asked, handoffEnded: "cancelled", handoffEndedAt: iso(-5000), handoffWaitingSince: null, handoffExpiresAt: null });
+    await until(() => w.waitBar().hidden);
+    go();
+    await until(() => w.$$(".ga-msg-assistant .ga-system").length === 1);
+    await tick(50);
+    expect(w.button(HO.yes)).toBeUndefined();
+  });
+
   it("the person button while waiting: the focus goes to the cancel button", async () => {
     server({ conversation: conv({ handoffRequestedAt: iso(-MIN), handoffWaitingSince: iso(-MIN), handoffExpiresAt: iso(2 * MIN) }), messages: [question] });
     vi.stubGlobal("localStorage", memoryStorage(STORED));
