@@ -2702,6 +2702,17 @@ describe("the limit on a wait for a person (1.0.47)", () => {
     return () => vi.useRealTimers();
   });
 
+  it("a wait the server gives no limit (a request a 1.0.46 server recorded, asked again): nothing is checked, it goes on", async () => {
+    const s = setup({ cfg: cfg() });
+    s.client.handoff.mockResolvedValueOnce({ message: "A person will answer here.", url: null, requestedAt: NOW, expiresAt: null } as never);
+    await s.chat.human.request();
+    expect(s.chat.human.pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(s.client.getConversation).not.toHaveBeenCalled();
+    expect(s.chat.human.pending).toBe(true);
+    expect(busy(s)).toEqual([]);
+  });
+
   it("no event at the limit: the server is asked a little after it, and its end shows once with the contacts", async () => {
     const s = await asked();
     expect(s.chat.human.pending).toBe(true);
