@@ -27,6 +27,9 @@ describe("the name of a model's cloud service", () => {
     expect(serviceName({ provider: "anthropic" })).toBe("Anthropic");
     expect(serviceName({ provider: "openai-compatible", baseUrl: "https://api.openai.com/v1" })).toBe("OpenAI");
     expect(serviceName({ provider: "openai-compatible", baseUrl: "https://bedrock-runtime.eu-central-1.amazonaws.com/v1" })).toBe("AWS Bedrock");
+    // Which endpoint of a service is not part of its name.
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "https://eu.api.openai.com/v1" })).toBe("OpenAI");
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi" })).toBe("Google Vertex AI");
     // A server on the operator's network, an unknown host, the quotes-only mode, an address that does not parse.
     expect(serviceName({ provider: "openai-compatible", baseUrl: "http://127.0.0.1:11434/v1" })).toBeNull();
     expect(serviceName({ provider: "openai-compatible", baseUrl: "https://llm.example.com/v1" })).toBeNull();
