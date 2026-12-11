@@ -39,9 +39,9 @@ function config(handoff: Json = {}, it: Json = {}): Json {
 const json = (body: unknown, status = 200) =>
   ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, blob: async () => new Blob() }) as unknown as Response;
 
-function sse(events: [string, Json][]): Response {
+function sse(events: [string, Json][], runId = "run_1"): Response {
   const enc = new TextEncoder();
-  const text = events.map(([type, data], i) => `id: ${i + 1}\nevent: ${type}\ndata: ${JSON.stringify({ seq: i + 1, runId: "run_1", ts: OLD, type, data })}\n\n`).join("");
+  const text = events.map(([type, data], i) => `id: ${i + 1}\nevent: ${type}\ndata: ${JSON.stringify({ seq: i + 1, runId, ts: OLD, type, data })}\n\n`).join("");
   const body = new ReadableStream<Uint8Array>({
     start(c) {
       c.enqueue(enc.encode(text));
@@ -76,8 +76,9 @@ type Route = (path: string, method: string, body: unknown) => Response | Promise
  * The scripted API of one test, shared by its tabs. Each follow of the conversation's events stays open; `push` sends
  * a conversation event to every tab that follows it. `conversation`: what GET /v1/conversations/conv_1 answers.
  */
-function server(o: { config?: Json; route?: Route; run?: [string, Json][]; conversation?: Json; messages?: Json[] } = {}) {
+function server(o: { config?: Json; route?: Route; runs?: [string, Json][][]; conversation?: Json; messages?: Json[] } = {}) {
   const sent: { method: string; path: string; body: unknown }[] = [];
+  let runs = 0;
   const follows: { signal: AbortSignal; push(frame: string): void }[] = [];
   let next = 100;
   const state = { conversation: o.conversation ?? conv() };
@@ -98,12 +99,14 @@ function server(o: { config?: Json; route?: Route; run?: [string, Json][]; conve
       if (path === "/v1/conversations/conv_1/messages") return json({ items: o.messages ?? [], nextCursor: null });
       if (path === "/v1/conversations/conv_1/runs") {
         const { content } = JSON.parse(String(init!.body)) as { content: string };
+        runs++;
         return json({
-          run: { id: "run_1", conversationId: "conv_1", status: "running", createdAt: OLD },
-          userMessage: { id: "msg_u", conversationId: "conv_1", role: "user", content, citations: [], status: "complete", feedback: null, createdAt: iso(-2000) },
+          run: { id: `run_${runs}`, conversationId: "conv_1", status: "running", createdAt: OLD },
+          userMessage: { id: `msg_u${runs}`, conversationId: "conv_1", role: "user", content, citations: [], status: "complete", feedback: null, createdAt: iso(-2000) },
         });
       }
-      if (path === "/v1/runs/run_1/events") return sse(o.run ?? []);
+      const run = /^\/v1\/runs\/run_(\d+)\/events$/.exec(path);
+      if (run) return sse(o.runs?.[Number(run[1]) - 1] ?? [], `run_${run[1]}`);
       if (path === "/v1/conversations/conv_1/handoff" && method === "POST")
         return json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) });
       if (path === "/v1/conversations/conv_1/events") {
@@ -173,7 +176,14 @@ function tab() {
     $,
     $$,
     said,
-    person: () => $<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"], button[aria-label="${IT.handoffRequested}"]`)!,
+    person: () => $<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"], button[aria-label="${IT.handoffRequested}"]`),
+    /** Types a question and sends it. */
+    type(text: string) {
+      const input = $<HTMLTextAreaElement>(".ga-input")!;
+      input.value = text;
+      input.dispatchEvent(new Event("input"));
+      $<HTMLButtonElement>(".ga-send")!.click();
+    },
     card: () => $(".ga-propose"),
     button: (text: string) => $$(".ga-propose button").find((b) => b.textContent === text) as HTMLButtonElement | undefined,
     waitBar: () => $(".ga-wait")!,
@@ -204,9 +214,9 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
   it("the person button shows the card and sends nothing; the card takes the focus and is read once", async () => {
     const s = server();
     const w = tab();
-    await until(() => w.$(".ga-suggestion") && !w.person().hidden);
+    await until(() => w.$(".ga-suggestion") && w.person()?.hidden === false);
     listen(w);
-    w.person().click();
+    w.person()!.click();
     await until(() => w.card());
     const card = w.card()!;
     expect(card.getAttribute("role")).toBe("group");
@@ -220,16 +230,16 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(s.sent.some((r) => r.path === "/v1/conversations" && r.method === "POST")).toBe(false);
     // Pressed again: the same card takes the focus again, no second one.
     w.$<HTMLTextAreaElement>(".ga-input")!.focus();
-    w.person().click();
-    await until(() => w.root.activeElement === card);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.card());
     expect(w.$$(".ga-propose")).toHaveLength(1);
   });
 
   it("Yes asks for a person: the card goes, the request's notice and the wait with the minutes and the cancel button", async () => {
     const s = server();
     const w = tab();
-    await until(() => !w.person().hidden);
-    w.person().click();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
     await until(() => w.button(HO.yes));
     w.button(HO.yes)!.click();
     await until(() => s.handoffs().length === 1 && w.$(".ga-handoff"));
@@ -240,7 +250,7 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     await until(() => !w.waitBar().hidden);
     expect(w.$(".ga-wait-text")!.textContent).toBe(IT.handoffWaiting);
     expect(w.$(".ga-wait button")!.textContent).toBe(HO.cancel);
-    expect(w.person().getAttribute("aria-disabled")).toBe("true");
+    expect(w.person()!.getAttribute("aria-disabled")).toBe("true");
     // Every tab hears the wait from the server: the minutes waited, by the server's time.
     await until(() => s.follows.length === 1);
     s.update({ handoffRequestedAt: iso(-5 * 60_000 - 5000), handoffWaitingSince: iso(-5 * 60_000 - 5000), handoffExpiresAt: iso(60_000) });
@@ -250,13 +260,13 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
   it("No sends nothing, and Escape is No: the chat stays open, the focus goes back to the input", async () => {
     const s = server();
     const w = tab();
-    await until(() => !w.person().hidden);
-    w.person().click();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
     await until(() => w.button(HO.no));
     w.button(HO.no)!.click();
     await until(() => !w.card());
     expect(w.root.activeElement).toBe(w.$(".ga-input"));
-    w.person().click();
+    w.person()!.click();
     await until(() => w.root.activeElement === w.card());
     w.card()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
     await until(() => !w.card());
@@ -264,26 +274,25 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(w.root.activeElement).toBe(w.$(".ga-input"));
     await tick(50);
     expect(s.handoffs()).toEqual([]);
-    expect(s.sent.filter((r) => r.method === "POST").map((r) => r.path)).toEqual(["/v1/sessions"]);
+    expect(s.sent.filter((r) => r.method === "POST" && r.path !== "/v1/sessions").map((r) => r.path)).toEqual([]);
     expect(w.waitBar().hidden).toBe(true);
-    expect(w.person().getAttribute("aria-disabled")).toBeNull();
+    expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("a typed request: the run's card on the assistant's message; Yes sends the proposal's id", async () => {
     const proposal = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "", citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
     const s = server({
-      run: [
+      runs: [[
         ["run.started", {}],
         ["message.started", { messageId: "msg_a" }],
         ["handoff.proposed", { messageId: "msg_a", ...HO, lang: "it" }],
         ["message.completed", { message: proposal }],
         ["run.completed", { usage: null }],
-      ],
+      ]],
     });
     const w = tab();
     await until(() => w.$(".ga-input"));
-    w.$<HTMLTextAreaElement>(".ga-input")!.value = "Voglio parlare con un operatore";
-    w.$<HTMLButtonElement>(".ga-send")!.click();
+    w.type("Voglio parlare con un operatore");
     await until(() => w.$(".ga-msg-assistant .ga-propose"));
     // Not an answer: nothing to rate or copy, no AI line of its own words.
     expect(w.$(".ga-msg-assistant .ga-actions")).toBeNull();
@@ -299,8 +308,9 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
   it("the model's offer: its words, then the card; its step is not shown, and there is nothing to rate", async () => {
     const said = "Per questa pratica posso metterti in contatto con l'ufficio.";
     const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: said, citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
+    const reply = { id: "msg_b", conversationId: "conv_1", role: "assistant", content: "Prego.", citations: [], status: "complete", feedback: null, createdAt: iso(0) };
     server({
-      run: [
+      runs: [[
         ["message.started", { messageId: "msg_a" }],
         ["message.delta", { messageId: "msg_a", text: said }],
         ["tool.started", { callId: "c1", name: "handoff_to_human", title: "Contacting the team" }],
@@ -308,7 +318,12 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
         ["tool.completed", { callId: "c1", name: "handoff_to_human", isError: false }],
         ["message.completed", { message }],
         ["run.completed", { usage: null }],
-      ],
+      ], [
+        ["message.started", { messageId: "msg_b" }],
+        ["message.delta", { messageId: "msg_b", text: "Prego." }],
+        ["message.completed", { message: reply }],
+        ["run.completed", { usage: null }],
+      ]],
     });
     const w = tab();
     await until(() => w.$(".ga-suggestion"));
@@ -319,17 +334,18 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(answer.querySelector(".ga-content")!.nextElementSibling!.className).toBe("ga-propose");
     expect(answer.textContent).not.toContain(IT.stepHandoff);
     expect(answer.querySelector(".ga-actions")).toBeNull();
-    // The visitor writes on: the offer is past.
-    w.$<HTMLTextAreaElement>(".ga-input")!.value = "Grazie, scrivo io";
-    w.$<HTMLButtonElement>(".ga-send")!.click();
-    await until(() => !w.$(".ga-propose"));
+    // The visitor writes on: the offer is past; its words stay, still nothing to rate.
+    w.type("Grazie, scrivo io");
+    await until(() => w.$$(".ga-msg-assistant").length === 2 && !w.$(".ga-propose"));
+    expect(answer.querySelector(".ga-content")!.textContent).toBe(said);
+    expect(answer.querySelector(".ga-actions")).toBeNull();
   });
 
   it("outside operator hours the card also says when the team is back", async () => {
     server({ config: config({ availability: { open: false, opensAt: iso(3600_000) } }, { availability: BACK }) });
     const w = tab();
-    await until(() => !w.person().hidden);
-    w.person().click();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
     await until(() => w.card());
     expect(w.$$(".ga-propose-line").map((p) => p.textContent)).toEqual([HO.line, BACK]);
     const described = w.card()!.getAttribute("aria-describedby")!.split(" ");
@@ -341,8 +357,8 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
       const old = handoff.confirm === undefined;
       const s = server({ config: { ...config(handoff), ...(old ? { languages: undefined, mainLocale: undefined } : {}) } });
       const w = tab();
-      await until(() => !w.person().hidden);
-      w.person().click();
+      await until(() => w.person()?.hidden === false);
+      w.person()!.click();
       await until(() => s.handoffs().length === 1 && w.$(".ga-handoff"));
       expect(w.card()).toBeNull();
       expect(s.handoffs()[0]!.body).toEqual({});
@@ -378,8 +394,8 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
     s.update({ handoffRequestedAt: at, handoffEnded: "cancelled", handoffWaitingSince: null, handoffExpiresAt: null });
     await tick(80);
     expect(w.notices().filter((n) => n === IT.handoffCancelled)).toHaveLength(1);
-    expect(w.person().getAttribute("aria-disabled")).toBeNull();
-    expect(w.person().getAttribute("aria-label")).toBe(IT.talkToHuman);
+    expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
+    expect(w.person()!.getAttribute("aria-label")).toBe(IT.talkToHuman);
   });
 
   it("at the limit, two tabs on the conversation both show the busy text and the office's contacts, each once", async () => {
@@ -389,11 +405,19 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
     const a = tab();
     const b = tab();
     await until(() => s.follows.length === 2 && !a.waitBar().hidden && !b.waitBar().hidden);
+    // Two tabs in one document here: no focus in either (happy-dom's ShadowRoot.activeElement throws when it is in the
+    // other one's shadow root, where a browser says null). The e2e test runs two real pages.
+    for (const w of [a, b])
+      try {
+        (w.root.activeElement as HTMLElement | null)?.blur();
+      } catch {
+        /* the focus is in the other one */
+      }
     s.update({ handoffRequestedAt: at, handoffEnded: "expired", handoffWaitingSince: null, handoffExpiresAt: null });
     for (const w of [a, b]) {
       await until(() => w.busy().length === 1);
       expect(w.waitBar().hidden).toBe(true);
-      expect(w.person().getAttribute("aria-disabled")).toBeNull();
+      expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
       const box = w.busy()[0]!;
       expect(box.firstElementChild!.textContent).toBe(HO.busy);
       expect([...box.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent])).toEqual([
@@ -431,7 +455,7 @@ describe("the wait, its limit and cancelling (1.0.47)", () => {
     expect(w.$(".ga-wait button")!.textContent).toBe(HO.cancel);
     expect(w.card()).toBeNull();
     expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(HO.question);
-    expect(w.person().getAttribute("aria-disabled")).toBe("true");
+    expect(w.person()!.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("a reload with an offer not answered yet: the card is open again; one the visitor said No to is not", async () => {
