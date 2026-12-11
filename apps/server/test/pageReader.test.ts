@@ -125,6 +125,8 @@ describe("page reader", () => {
       ["<div>x<font>1<font>2</p><span>3<font>4<font>5<span>6", "<div>x<font>1</font>23<font>4</font>56</div>"],
       ["<ul><li>a<li>b<font>c<font>d<i>e<i>f</ul>z", "<ul><li>a</li>b<font>c</font>d<i>e</i>fz</ul>"],
       ["<FONT>a<font>b<Font>c<font>d", "<FONT>a</FONT>b<Font>c</Font>d"],
+      // The end of the body still closes it in this layout.
+      ["<html><body><p>a</p></body></html>", "<html><body><p>a</p></body></html>"],
     ]) {
       const root = parse(html!, flat);
       expect(root.toString()).toBe(laidOut);
@@ -548,6 +550,85 @@ describe("page reader", () => {
 });
 
 /**
+ * A `</body>` or `</html>` before the end of the page (an embedded fragment's) closes nothing in a browser: what follows
+ * goes back into the element that was open (HTML's "after body" modes), and the reader keeps it there too. And an
+ * element still open at the end of the page holds the rest of it, so a `<main>` the page leaves open is its main area.
+ */
+describe("stray end tags", () => {
+  const page = (body: string, head = "") => `<!doctype html><html lang="it"><head><title>Art. 2 | Legge</title>${head}</head><body>${body}</body></html>`;
+  const read = (body: string, head = "") => extractPage(page(body, head), `${site}/legge`).text;
+  // Outside the main landmark: in the text only when the whole body is read.
+  const side = `<div class="side">Barra laterale.</div>`;
+  const content = "<p>Art. 2. Il sindaco rappresenta il comune.</p>";
+  const article = "# Art. 2\n\nArt. 2. Il sindaco rappresenta il comune.";
+  // A main landmark the page leaves open, its end tag only in a comment.
+  const leftOpen = `<main><h1>Art. 2</h1>${content}<!-- </main> --><p>Comma 2.</p>`;
+  const whole = `${article}\n\nComma 2.`;
+
+  it("keeps what follows a stray </html> or </body>, or several, in the element it was in", () => {
+    for (const stray of ["</html>", "</body>", "</body></html>", "</html></body>", "</BODY>", "</html >", "</body></html></body></html>"]) {
+      // Inside its main landmark, as in a browser: the side bar and the header stay out.
+      const text = read(`${side}<header><a href="/">Legge</a></header><main><h1>Art. 2</h1><nav><p>Indice degli articoli.</p></nav>${stray}${content}</main>`);
+      expect(text, stray).toBe(article);
+    }
+  });
+
+  it("reads the main landmark a page leaves open after a stray tag, as a browser shows it", () => {
+    const cases: [string, string, string][] = [
+      [`${side}</html>${leftOpen}`, "", whole],
+      [`${side}</body>${leftOpen}`, "", whole],
+      [side + leftOpen, "</html>", whole],
+      // In the head, before any body is open.
+      [side + leftOpen, "</body>", whole],
+      [`${side}<main><h1>Art. 2</h1>${content}</body><!-- </main> --><p>Comma 2.</p>`, "", whole],
+      // An embedded fragment with its own page tags.
+      [`${side}<main><h1>Art. 2</h1><div class="embed"><html><body><p>Allegato.</p></body></html></div>${content}<!-- </main> --><p>Comma 2.</p>`, "", `# Art. 2\n\nAllegato.\n\nArt. 2. Il sindaco rappresenta il comune.\n\nComma 2.`],
+    ];
+    for (const [body, head, text] of cases) expect(read(body, head), head + body).toBe(text);
+  });
+
+  it("reads the main landmark a page never closes, as a browser does, though a comment or a script holds its end tag", () => {
+    // As before: its end tag in a comment before the body's end.
+    expect(read(`<div class="intro">Fuori dal contenuto.</div>${leftOpen}`)).toBe(whole);
+    // In a script after the page's end, and in a page cut before its end.
+    const late = `<!doctype html><html><head><title>T</title></head><body>${side}<main><h1>Art. 2</h1>${content}</body></html><script>var t = "</main>";</script>`;
+    expect(extractPage(late, `${site}/legge`).text).toBe(article);
+    expect(extractPage(`<!doctype html><html><head><title>T</title></head><body>${side}${leftOpen}`, `${site}/legge`).text).toBe(whole);
+  });
+
+  it("reads what follows the page's own end, as a browser puts it in the body", () => {
+    const text = extractPage(`<!doctype html><html><head><title>T</title></head><body><p>Prima parte del testo.</p></body></html><p>Seconda parte del testo.</p>`, `${site}/p`).text;
+    expect(text).toBe("Prima parte del testo.\n\nSeconda parte del testo.");
+  });
+
+  it("is not misled by those end tags in comments, scripts, templates and text areas", () => {
+    for (const inside of [`<!-- </html> -->`, `<script>var s = "</body></html>";</script>`, `<template><p>x</p></html></template>`, `<textarea></html></textarea>`]) {
+      expect(read(`${side}<main><h1>Art. 2</h1>${inside}${content}</main>`), inside).toBe(article);
+    }
+    const beforeMain: [string, string][] = [
+      [`<div class="side">Barra laterale.<textarea></body></textarea></div>${leftOpen}`, ""],
+      [`${side}<form><textarea></body></textarea></form><main><h1>Art. 2</h1>${content}<script>var t = "</main>";</script><p>Comma 2.</p>`, ""],
+      [side + leftOpen, "<template><body></body></template>"],
+    ];
+    for (const [body, head] of beforeMain) expect(read(body, head), head + body).toBe(whole);
+  });
+
+  it("builds the tree a browser builds: every other end tag closes its element as before", () => {
+    // The reader's options (BROWSER_LIKE in html.ts).
+    const browserLike = { blockTextElements: { script: false, style: false, noscript: false, pre: true }, closeAllByClosing: true, parseNoneClosedTags: true };
+    for (const html of [
+      `<html><head><title>T</title></head><body><main><table><tbody><tr><td>a</td></tr></tbody><tfoot><tr><td>b</td></tr></tfoot></table></main></body></html>`,
+      `<html><head><meta charset="utf-8"></head><body><card-body hidden><p>a</p></card-body><p>b</p></body></html>`,
+    ])
+      expect(parse(html, browserLike).toString()).toBe(html);
+    const stray = `<html><head></head><body><main><p>a</p></body></html><p>b</p></main><p>c</p></body></html>`;
+    expect(parse(stray, browserLike).toString()).toBe(`<html><head></head><body><main><p>a</p><p>b</p></main><p>c</p></body></html>`);
+    // Elements whose names start with those of the page or the body.
+    for (const name of ["html-include", "body-x"]) expect(read(`${side}<main><h1>Art. 2</h1><${name} hidden>Nascosto.</${name}>${content}</main>`), name).toBe(article);
+  });
+});
+
+/**
  * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
  * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
  * the time of the code it guards.
@@ -821,7 +902,7 @@ describe("very large pages", () => {
 
   it("reads in time end tags that close no open element, and comments or CDATA sections never closed", async () => {
     const read = (body: string) => extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${body}</main></body></html>`), { contentType: "text/html", name: "p.html" });
-    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
+    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `${"<b>".repeat(50_000)}${"</body>".repeat(20_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
       const t = performance.now();
       const doc = await read(body);
       expect(performance.now() - t).toBeLessThan(2000);
