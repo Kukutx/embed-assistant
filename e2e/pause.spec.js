@@ -352,6 +352,229 @@ test("the pause dialog promises what every visitor reads, names the languages th
   }
 });
 
+test("the Resume confirmation shows a notice that stays on the start screen, and where to remove it in the list and in the form; nothing for a widget without one", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // Named for this run: widgets an earlier run could not remove do not get in the way.
+  const stamp = Date.now() % 100000;
+  const noticed = `Resume notice widget ${stamp}`;
+  const italian = `Resume Italian notice widget ${stamp}`;
+  const bare = `Resume bare widget ${stamp}`;
+  // Quotes and markup in a notice are text: shown as written, never as HTML.
+  const noticedId = await own.make(noticed, { notice: 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00; for urgent certificates write to the office.' });
+  const italianId = await own.make(italian, {}, { it: { notice: "Ufficio chiuso per manutenzione fino a lunedì." } });
+  const ids = [noticedId, italianId, await own.make(bare)];
+  try {
+    // The notice is the start screen's, whatever the pause shows: paused here with the chat hidden.
+    for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
+    await signIn(page);
+    await openPage(page, "widgets");
+    const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    // The question as before, alone in its paragraph; what stays, under it.
+    const question = confirm.locator(".confirm > p");
+    const stays = confirm.locator(".notice-stays");
+    const ask = (name) => `Resume "${name}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`;
+    // Cut at its last whole word within 80 characters, without the semicolon it ends on.
+    const shown = 'The «Registry» office is <b>closed</b> for "maintenance" until Monday at 9:00…';
+    /** The notice in its box as text (no element made of its markup), with the lead above it and where to remove it. */
+    const expectNotice = async (where) => {
+      await expect(stays.locator("strong")).toHaveText("This notice stays after resuming too, on the start screen:");
+      expect(await stays.locator(".tool-text").evaluate((el) => [el.textContent, el.childElementCount])).toEqual([shown, 0]);
+      await expect(stays.locator("p")).toHaveText(where);
+      // Read with the question when the dialog opens.
+      expect((await confirm.getAttribute("aria-describedby")).split(" ")).toContain(await stays.getAttribute("id"));
+    };
+
+    // In the list: Edit is in the row.
+    await widgetRow(page, noticed).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(noticed));
+    await expectNotice("If it is no longer needed, remove it with Edit.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    // A notice only in a language's texts: those visitors are named, without a box.
+    await widgetRow(page, italian).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(italian));
+    await expect(stays.locator("strong")).toHaveText("The notice for visitors who use the chat in Italian stays after resuming too, on the start screen.");
+    await expect(stays.locator(".tool-text")).toHaveCount(0);
+    await expect(stays.locator("p")).toHaveText("If it is no longer needed, remove it with Edit.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    // No notice: the question alone, as before.
+    await widgetRow(page, bare).getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(bare));
+    await expect(stays).toHaveCount(0);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+
+    // In the form: the field by the label it has there, on the main texts or in the language's tab.
+    await widgetRow(page, italian).getByRole("button", { name: "Edit" }).click();
+    let form = page.getByRole("dialog", { name: `Edit ${italian}` });
+    await form.locator(".pause-box").getByRole("button", { name: "Resume" }).click();
+    await expect(stays.locator("p")).toHaveText("If it is no longer needed, remove it from the Notice field in that language's tab of this form.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await form.getByRole("button", { name: "Close" }).click();
+    await widgetRow(page, noticed).getByRole("button", { name: "Edit" }).click();
+    form = page.getByRole("dialog", { name: `Edit ${noticed}` });
+    // The field the sentence names, by the label the form gives it.
+    await expect(form.locator('[data-label="Notice"]').first()).toBeAttached();
+    const box = form.locator(".pause-box");
+    await box.getByRole("button", { name: "Resume" }).click();
+    await expect(question).toHaveText(ask(noticed));
+    await expectNotice("If it is no longer needed, remove it from the Notice field of this form.");
+    await confirm.getByRole("button", { name: "Resume" }).click();
+    await expect(box.getByRole("button", { name: "Pause" })).toBeVisible();
+    expect(await own.paused(noticedId)).toBeFalsy();
+  } finally {
+    await own.remove();
+  }
+});
+
+test("the Resume confirmation cuts a long notice at a whole word only when that keeps half of it, never inside an emoji or after punctuation, and names the languages whose own notice stays too", async ({ page, request, baseURL, browser }) => {
+  const own = await ownWidgets(request, baseURL);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const stamp = Date.now() % 100000;
+  const early = `Resume early space widget ${stamp}`;
+  const emoji = `Resume emoji widget ${stamp}`;
+  const both = `Resume main and Italian notice widget ${stamp}`;
+  const two = `Resume two languages notice widget ${stamp}`;
+  const stop = `Resume full stop widget ${stamp}`;
+  const single = `Resume one language notice widget ${stamp}`;
+  const ids = [
+    // The only space within 80 characters is the sixth: cut there, the box would say "Info:…".
+    await own.make(early, { notice: "Info: https://www.example.com/services/registry/certificates/online-certificates-issued-today and more" }),
+    // No space at all, and the 80th character is the first half of an emoji.
+    await own.make(emoji, { notice: `${"办".repeat(79)}😀${"办".repeat(20)}` }),
+    // Italian visitors read their own notice, not the main one: both stay.
+    await own.make(both, { notice: "Office closed for the strike." }, { it: { notice: "Ufficio chiuso per lo sciopero." } }),
+    await own.make(two, {}, { it: { notice: "Ufficio chiuso." }, zh: { notice: "办公室关闭。" } }),
+    // The last whole word within 80 characters ends a sentence: "Monday…", not "Monday.…".
+    await own.make(stop, { notice: "The registry office is closed today for the strike and reopens on Monday. Certificates can be requested online." }),
+    await own.make(single, {}, { it: { notice: "Ufficio chiuso." } }),
+  ];
+  try {
+    for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
+    await signIn(page);
+    await openPage(page, "widgets");
+    const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    const stays = confirm.locator(".notice-stays");
+    const box = stays.locator(".tool-text");
+    const resume = async (name) => {
+      await widgetRow(page, name).getByRole("button", { name: "Resume" }).click();
+      await expect(stays).toBeVisible();
+    };
+
+    await resume(early);
+    await expect(box).toHaveText("Info: https://www.example.com/services/registry/certificates/online-certificates…");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await resume(emoji);
+    expect(await box.textContent()).toBe(`${"办".repeat(79)}…`);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await resume(stop);
+    await expect(box).toHaveText("The registry office is closed today for the strike and reopens on Monday…");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+
+    await resume(both);
+    await expect(box).toHaveText("Office closed for the strike.");
+    await expect(stays.locator("p")).toHaveText(["The notice for visitors who use the chat in Italian stays too.", "If they are no longer needed, remove them with Edit."]);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await resume(two);
+    await expect(box).toHaveCount(0);
+    await expect(stays.locator("strong")).toHaveText(/^The notices for visitors who use the chat in (Italian and Chinese|Chinese and Italian) stay after resuming too, on the start screen\.$/);
+    await expect(stays.locator("p")).toHaveText("If they are no longer needed, remove them with Edit.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+
+    // In the form: every field that has one.
+    for (const [name, where] of [
+      [both, "If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab."],
+      [two, "If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form."],
+    ]) {
+      await widgetRow(page, name).getByRole("button", { name: "Edit" }).click();
+      const form = page.getByRole("dialog", { name: `Edit ${name}` });
+      await form.locator(".pause-box").getByRole("button", { name: "Resume" }).click();
+      await expect(stays.locator("p").last()).toHaveText(where);
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+      await form.getByRole("button", { name: "Close" }).click();
+    }
+
+    // In Chinese, whose plural rules always pick the plural text: one wording that fits one language's tab or several.
+    const context = await browser.newContext();
+    try {
+      const zh = await context.newPage();
+      await signIn(zh, { lang: "zh" });
+      await openPage(zh, "widgets");
+      for (const [name, where] of [
+        [both, "如不再需要，请在本表单的“公告”字段和相应语言标签页的“公告”字段中删除。"],
+        [single, "如不再需要，请在本表单中相应语言标签页的“公告”字段中删除。"],
+      ]) {
+        await widgetRow(zh, name).getByRole("button", { name: "编辑" }).click();
+        await zh.locator("dialog[open] .pause-box").getByRole("button", { name: "恢复" }).click();
+        const zhConfirm = zh.getByRole("dialog", { name: "请确认" });
+        await expect(zhConfirm.locator(".notice-stays p").last()).toHaveText(where);
+        await zhConfirm.getByRole("button", { name: "取消" }).click();
+        await zh.locator("dialog[open]").getByRole("button", { name: "关闭" }).first().click();
+        await expect(zh.locator("dialog[open]")).toHaveCount(0);
+      }
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await own.remove();
+  }
+});
+
+test("the Resume confirmation counts only notices, cuts a notice only past 80 characters and at a space only from the 40th, and wraps a long address inside its box on a narrow screen", async ({ page, request, baseURL }) => {
+  const own = await ownWidgets(request, baseURL);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const stamp = Date.now() % 100000;
+  const W = {
+    // Italian texts without a notice: nothing stays.
+    other: [`Resume other texts widget ${stamp}`, {}, { it: { subtitle: "Ciao", intro: "Benvenuti." } }],
+    // The last space within 80 characters is the 41st character (index 40): cut there; one earlier: cut at 80.
+    at40: [`Resume space at 40 widget ${stamp}`, { notice: `${"a".repeat(40)} ${"b".repeat(60)}` }],
+    at39: [`Resume space at 39 widget ${stamp}`, { notice: `${"a".repeat(39)} ${"b".repeat(61)}` }],
+    // 80 characters are shown whole; 81 are cut.
+    len80: [`Resume 80 characters widget ${stamp}`, { notice: "y".repeat(80) }],
+    len81: [`Resume 81 characters widget ${stamp}`, { notice: "y".repeat(81) }],
+    // A web address no browser breaks by itself (letters and dots only).
+    address: [`Resume address widget ${stamp}`, { notice: "Write to www.registryofficecertificates.example.com.onlinerequests.todayandtomorrow.info" }],
+  };
+  const ids = [];
+  for (const [name, theme, texts] of Object.values(W)) ids.push(await own.make(name, theme, texts));
+  try {
+    for (const id of ids) expect((await request.post(`/v1/admin/widgets/${id}/pause`, { headers, data: { mode: "hide" } })).status()).toBe(200);
+    await signIn(page);
+    await openPage(page, "widgets");
+    const confirm = page.getByRole("dialog", { name: "Please confirm" });
+    const box = confirm.locator(".notice-stays .tool-text");
+    const resume = async (key) => {
+      await widgetRow(page, W[key][0]).getByRole("button", { name: "Resume" }).click();
+      await expect(confirm.locator(".confirm > p")).toHaveText(`Resume "${W[key][0]}"? Visitors can ask the assistant again at once; pages show the chat again within a minute.`);
+    };
+    const cancel = () => confirm.getByRole("button", { name: "Cancel" }).click();
+
+    await resume("other");
+    await expect(confirm.locator(".notice-stays")).toHaveCount(0);
+    await cancel();
+    for (const [key, shown] of [
+      ["at40", `${"a".repeat(40)}…`],
+      ["at39", `${"a".repeat(39)} ${"b".repeat(40)}…`],
+      ["len80", "y".repeat(80)],
+      ["len81", `${"y".repeat(80)}…`],
+    ]) {
+      await resume(key);
+      expect(await box.textContent()).toBe(shown);
+      await cancel();
+    }
+
+    // A phone held upright: the address wraps inside the box, and nothing runs past the dialog's edge.
+    await page.setViewportSize({ width: 360, height: 740 });
+    await resume("address");
+    await expect(box).toBeVisible();
+    expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await confirm.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+    await cancel();
+  } finally {
+    await own.remove();
+  }
+});
+
 test("paused during a conversation: the conversation stays readable, the paused text, notice and link in the input's place (1.0.46)", async ({ browser, request, baseURL }) => {
   const widgetId = await pausableWidget(request, baseURL, "Pause mid-conversation widget");
   const headers = { authorization: `Bearer ${seed().adminKey}` };

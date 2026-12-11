@@ -655,8 +655,9 @@ export function confirmAction(message, actionLabel, { danger = true, details = n
     const act = h("button", { class: `btn ${danger ? "danger-solid" : "primary"}`, type: "button", text: actionLabel, onclick: () => { ok = true; dlg.close(); } });
     const id = `dlg-msg-${++dialogMessages}`;
     const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), details, h("div", { class: "row end" }, cancel, act)));
-    // Screen readers read the message with the dialog's name when focus lands on Cancel.
-    dlg.setAttribute("aria-describedby", id);
+    // Screen readers read the message (and its details) with the dialog's name when focus lands on Cancel.
+    if (details) details.id ||= `${id}-details`;
+    dlg.setAttribute("aria-describedby", details ? `${id} ${details.id}` : id);
     dlg.classList.add("narrow");
     // Leaving the page closes the dialog (see modal), which cancels.
     dlg.addEventListener("close", () => resolve(ok));

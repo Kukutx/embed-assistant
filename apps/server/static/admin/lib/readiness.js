@@ -44,13 +44,64 @@ const inSentence = (code) => {
   }
 };
 
+/** Languages named inside a sentence, as a list ("in italiano e inglese"). */
+const languagesInSentence = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
+
 /** The languages whose visitors alone see a notice or links (see pausedExtras), one sentence each. */
-export const onlyIn = (s) => {
-  const list = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format(codes.map(inSentence));
-  return [
-    s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", list(s.noticeIn)) : "",
-    s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", list(s.linksIn)) : "",
-  ];
+export const onlyIn = (s) => [
+  s?.noticeIn?.length ? tx("Only visitors who use the chat in {0} see a notice.", languagesInSentence(s.noticeIn)) : "",
+  s?.linksIn?.length ? tx("Only visitors who use the chat in {0} see links.", languagesInSentence(s.linksIn)) : "",
+];
+
+/**
+ * A long notice up to its last whole word within 80 characters when that keeps at least half of them, else its first
+ * 80 characters, never half of an emoji (see cut() in src/mcp/approval.ts); without the punctuation the cut ends on,
+ * so it reads "lunedì…", not "lunedì.…".
+ */
+const shortNotice = (s) => {
+  if (s.length <= 80) return s;
+  const space = s.lastIndexOf(" ", 80);
+  const out = s.slice(0, space >= 40 ? space : 80);
+  return `${(/[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out).replace(/[\s.,;:!?。，；：！？、]+$/u, "")}…`;
+};
+
+/**
+ * Under the Resume question: a notice is part of the widget's texts, not of the pause, so it stays on the start screen
+ * once the chat answers again (a notice written for the pause would go on saying it is closed). The main texts' notice
+ * as visitors read it, and the languages whose texts have their own (those visitors read that one instead); then where
+ * to remove them: Edit in the Widgets list, the fields themselves in the widget's form (`inForm`). null without a notice.
+ */
+export const noticeAfterResume = (w, inForm = false) => {
+  const main = (w.theme?.notice ?? "").trim().replace(/\s+/g, " ");
+  const codes = Object.entries(w.texts ?? {})
+    .filter(([, t]) => Boolean(t?.notice?.trim()))
+    .map(([code]) => code);
+  if (!main && !codes.length) return null;
+  const n = codes.length;
+  const languages = n ? languagesInSentence(codes) : "";
+  const where = h("p", {
+    class: "muted",
+    text: !inForm
+      ? plural(n + (main ? 1 : 0), tx("If it is no longer needed, remove it with Edit."), tx("If they are no longer needed, remove them with Edit."))
+      : !n
+        ? tx("If it is no longer needed, remove it from the Notice field of this form.")
+        : !main
+          ? plural(n, tx("If it is no longer needed, remove it from the Notice field in that language's tab of this form."), tx("If they are no longer needed, remove them from the Notice field in each of those languages' tabs of this form."))
+          : plural(n, tx("If they are no longer needed, remove them from the Notice field of this form and from the one in that language's tab."), tx("If they are no longer needed, remove them from the Notice field of this form and from the one in each of those languages' tabs.")),
+  });
+  if (!main) {
+    const lead = plural(n, tx("The notice for visitors who use the chat in {0} stays after resuming too, on the start screen.", languages), tx("The notices for visitors who use the chat in {0} stay after resuming too, on the start screen.", languages));
+    return h("div", { class: "notice-stays" }, h("strong", { text: lead }), where);
+  }
+  return h(
+    "div",
+    { class: "notice-stays" },
+    h("strong", { text: tx("This notice stays after resuming too, on the start screen:") }),
+    // As text, whatever quotes or markup it has.
+    h("div", { class: "tool-text", dir: "auto", text: shortNotice(main) }),
+    n ? h("p", { text: plural(n, tx("The notice for visitors who use the chat in {0} stays too.", languages), tx("The notices for visitors who use the chat in {0} stay too.", languages)) }) : null,
+    where,
+  );
 };
 
 /** What every visitor of the paused chat sees besides it saying so, by what the widget has: never a notice it does not have. */
