@@ -121,6 +121,22 @@ test("the greeting shows on keyboard focus, and Esc closes it", async ({ page, r
   await expect(hint(page)).toHaveCount(0);
 });
 
+test("the chat closed from the keyboard gives the focus back to the button without the greeting", async ({ page, request }) => {
+  const w = await town.widget(request, { teaserOnHover: true, teaser: "Questions about the registry office?", teaserDelay: 120 });
+  await page.goto(`/demo?widget=${w.id}`);
+  await expect(launcher(page)).toBeVisible();
+  await tabToButton(page);
+  await expect(hintText(page)).toHaveText("Questions about the registry office?");
+  await page.keyboard.press("Enter");
+  await expect(launcher(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(hint(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(launcher(page)).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => page.evaluate(() => document.querySelector("[data-m-ai-a]")?.shadowRoot?.activeElement?.classList.contains("ga-launcher"))).toBe(true);
+  await page.waitForTimeout(500);
+  await expect(hint(page)).toHaveCount(0);
+});
+
 test("the hint rotates with the suggested questions: 4 s each, a pause, three rounds, never announced", async ({ page, request }) => {
   const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions about the registry office?", teaserDelay: 1 });
   await openPaused(page, w.id);
@@ -217,22 +233,51 @@ test("a question clicked where the privacy notice must be acknowledged first wai
   await expect(page.locator(".ga-msg-user").last()).toContainText(Q1);
 });
 
-test("a question clicked on a widget for signed-in people only asks nothing", async ({ page, request }) => {
+test("a widget for signed-in people only shows the greeting alone, which opens the sign-in", async ({ page, request }) => {
   const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 0 }, { access: "signed-in" });
   await openPaused(page, w.id);
-  await clickQuestion(page, Q1);
+  await page.clock.runFor(100);
+  await expect(hintText(page)).toHaveText("Questions?");
+  await expect(hint(page)).toHaveAttribute("role", "status");
+  await page.clock.runFor(12_000);
+  await expect(hintText(page)).toHaveText("Questions?");
+  await page.clock.resume();
+  await hintText(page).click();
   await expect(page.locator(".ga-signin")).toBeVisible();
   await expect(page.locator(".ga-msg-user")).toHaveCount(0);
 });
 
-test("a question clicked on a paused widget asks nothing", async ({ page, request }) => {
+for (const [name, theme] of [
+  ["with the new settings", { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 0 }],
+  ["without them", { teaser: "Questions?", teaserDelay: 0 }],
+]) {
+  test(`a paused widget shows no hint, ${name}; its button opens the paused chat`, async ({ page, request }) => {
+    const w = await town.widget(request, theme);
+    const pause = await request.post(`/v1/admin/widgets/${w.id}/pause`, { headers: { authorization: `Bearer ${seed().adminKey}` }, data: { mode: "notice" } });
+    expect(pause.ok(), await pause.text()).toBe(true);
+    await openPaused(page, w.id);
+    await page.clock.runFor(30_000);
+    await expect(hint(page)).toHaveCount(0);
+    await page.clock.resume();
+    await launcher(page).click();
+    await expect(page.getByText("The assistant is paused for now. Please try again later.")).toBeVisible();
+    await expect(page.locator(".ga-msg-user")).toHaveCount(0);
+  });
+}
+
+test("a line stays while the pointer is on the hint, then gets its full time", async ({ page, request }) => {
   const w = await town.widget(request, { teaserMode: "rotate", teaser: "Questions?", teaserDelay: 0 });
-  const pause = await request.post(`/v1/admin/widgets/${w.id}/pause`, { headers: { authorization: `Bearer ${seed().adminKey}` }, data: { mode: "notice" } });
-  expect(pause.ok(), await pause.text()).toBe(true);
   await openPaused(page, w.id);
-  await clickQuestion(page, Q1);
-  await expect(page.getByText("The assistant is paused for now. Please try again later.")).toBeVisible();
-  await expect(page.locator(".ga-msg-user")).toHaveCount(0);
+  await page.clock.runFor(4100);
+  await expect(hintText(page)).toHaveText(Q1);
+  await hintText(page).hover();
+  await page.clock.runFor(20_000);
+  await expect(hintText(page)).toHaveText(Q1);
+  await page.mouse.move(5, 5);
+  await page.clock.runFor(3900);
+  await expect(hintText(page)).toHaveText(Q1);
+  await page.clock.runFor(200);
+  await expect(hintText(page)).toHaveText(Q2);
 });
 
 test("the moving image plays at most 5 s without a hint, again on hover, and stops once the chat was opened", async ({ page, request }) => {
