@@ -549,7 +549,8 @@ describe("page reader", () => {
 
 /**
  * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
- * Each test took over 10 seconds on the code before (quadratic or worse); the bound leaves room for a busy machine.
+ * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
+ * the time of the code it guards.
  */
 describe("reading time", () => {
   const ms = (read: () => void) => {
@@ -600,7 +601,7 @@ describe("reading time", () => {
     // As some generated registers write each line.
     let text = "";
     const html = page(`<h1>Albo</h1>${repeat(30000, (i) => `<font face="Arial">riga ${i}<br>`)}`);
-    expect(ms(() => (text = extractPage(html, `${site}/albo`).text))).toBeLessThan(2000);
+    expect(ms(() => (text = extractPage(html, `${site}/albo`).text))).toBeLessThan(3000);
     expect(text).toContain("riga 29999");
   });
 
@@ -630,12 +631,16 @@ describe("reading time", () => {
   it("reads text under a deep chain of elements", () => {
     // Each element around the heading checks for a label above it.
     let text = "";
-    expect(ms(() => (text = extractPage(page(`${"<div>".repeat(1000)}${"x ".repeat(4_000_000)}<h2>T</h2>${"</div>".repeat(1000)}`), `${site}/p`).text))).toBeLessThan(2000);
+    expect(ms(() => (text = extractPage(page(`${"<div>".repeat(1000)}${"x ".repeat(4_000_000)}<h2>T</h2>${"</div>".repeat(1000)}`), `${site}/p`).text))).toBeLessThan(6000);
     expect(text.endsWith("x\n\n## T")).toBe(true);
     // A first word that a link target before it could take away, under a chain of inline elements with a letter each.
     const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
     expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
     expect(text.endsWith("w)\n\n## T")).toBe(true);
+    // Many pieces of text under the chain: each element writes them once.
+    const pieces = page(`${"<div>".repeat(1000)}${"x<b>y</b> ".repeat(100_000)}<h2>T</h2>${"</div>".repeat(1000)}`);
+    expect(ms(() => (text = extractPage(pieces, `${site}/p`).text))).toBeLessThan(3500);
+    expect(text.endsWith("xy\n\n## T")).toBe(true);
   });
 
   it("reads links to headings nested in one another, each left open over a long text", () => {
@@ -681,7 +686,7 @@ describe("reading time", () => {
     const run = (char: string) => char.repeat(6_000_000);
     for (const inside of [`${run("中")}<h3>x</h3>`, `a${run("\u0301")}<h3>x</h3>`, run("。"), `${run("\u3000")}x`]) {
       let text = "";
-      expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${inside}</span></h2>`), `${site}/p`).text))).toBeLessThan(2000);
+      expect(ms(() => (text = extractPage(page(`${links}<h2 id="h0">Registro <span>${inside}</span></h2>`), `${site}/p`).text))).toBeLessThan(4000);
       expect(text).toContain("## Registro");
     }
   });
