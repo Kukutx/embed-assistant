@@ -1132,6 +1132,7 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   handoffEnded: handoffEnded(r),
   handoffExpiresAt: visitorWaitingSince(r) ? isoOrNull(r.handoff_expires_at ?? null) : null,
   handoffWaitedSeconds: waitedSeconds(r),
+  handoffAskedAt: isoOrNull(askedAt(r)),
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),

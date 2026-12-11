@@ -712,10 +712,13 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(Date.parse(first.expiresAt) - Date.parse(c.handoffAskedAt)).toBe(3 * 60_000);
 
       // A person joins, then hands it back: ended at the hand-back; when the visitor asked stays.
-      await admin("POST", `/conversations/${conv}/assign`, { displayName: "Giulia" }, 200);
+      const joined = await admin("POST", `/conversations/${conv}/assign`, { displayName: "Giulia" }, 200);
       const back = await admin("POST", `/conversations/${conv}/release`, { resolve: false }, 200);
       c = await visitorConv(token, conv);
       expect(c).toMatchObject({ handoffEnded: "released", handoffEndedAt: back.handoffReleasedAt, handoffAskedAt: first.requestedAt, handoffWaitingSince: null });
+      // The console's answers carry it too; the hand-back puts it back in the queue, where the visitor does not wait.
+      expect(joined).toMatchObject({ handoffAskedAt: first.requestedAt, waitingSince: null });
+      expect(back).toMatchObject({ handoffAskedAt: first.requestedAt, waitingSince: back.handoffReleasedAt, handoffEnded: "released" });
 
       // Asked again ten minutes after the hand-back: the inbox keeps the hand-back time, the visitor waits from now.
       await sql`UPDATE conversations SET handoff_at = handoff_at - interval '20 minutes', handoff_asked_at = handoff_asked_at - interval '20 minutes',
@@ -727,7 +730,13 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(c.handoffWaitingSince).toBe(c.handoffAskedAt);
       expect(Date.parse(again.expiresAt) - Date.parse(c.handoffAskedAt)).toBe(3 * 60_000);
       expect(Date.parse(c.handoffAskedAt) - Date.parse(c.handoffRequestedAt)).toBeGreaterThan(9 * 60_000);
-      expect((await admin("GET", `/conversations/${conv}`, undefined, 200)).waitingSince).toBe(c.handoffRequestedAt);
+      // The console (detail and the Inbox's list): the queue keeps the hand-back time, the visitor's wait and its limit
+      // count from asking again.
+      expect(Date.parse(c.handoffRequestedAt)).toBe(Date.parse(back.handoffReleasedAt) - 10 * 60_000);
+      const queued = { waitingSince: c.handoffRequestedAt, handoffAskedAt: c.handoffAskedAt, handoffExpiresAt: again.expiresAt };
+      expect(await admin("GET", `/conversations/${conv}`, undefined, 200)).toMatchObject(queued);
+      const waiting = await admin("GET", "/conversations?handoff=waiting&sort=waiting_oldest&limit=100", undefined, 200);
+      expect(waiting.items.find((i: { id: string }) => i.id === conv)).toMatchObject(queued);
 
       // It ends at the limit: ended at the close; waited from asking again, not from the hand-back.
       await dueNow(conv);
@@ -737,7 +746,11 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       const sent = (await hooks("handoff.expired")).find((h) => h.data.conversation.id === conv)!;
       expect(sent.data).toMatchObject({ requestedAt: c.handoffRequestedAt, endedAt: c.handoffEndedAt });
       expect(sent.data.waitedSeconds).toBeLessThan(60);
-      expect((await admin("GET", `/conversations/${conv}`, undefined, 200)).handoffWaitedSeconds).toBe(sent.data.waitedSeconds);
+      expect(await admin("GET", `/conversations/${conv}`, undefined, 200)).toMatchObject({
+        handoffWaitedSeconds: sent.data.waitedSeconds,
+        handoffAskedAt: c.handoffAskedAt,
+        waitingSince: null,
+      });
       const updated = (await convEvents(conv)).filter((e) => e.type === "conversation.updated").at(-1)!;
       expect(updated.data.conversation).toMatchObject({ handoffEnded: "expired", handoffEndedAt: c.handoffEndedAt, handoffAskedAt: c.handoffAskedAt });
 
@@ -918,6 +931,12 @@ describe.skipIf(!DB)("upgrading with requests already waiting (postgres)", () =>
     const [c] = await sql<ConversationRow[]>`SELECT *, ${waitExpiry(sql)} FROM conversations WHERE id = 'cnv_old'`;
     expect(c).toMatchObject({ handoff_resolved_at: null, handoff_expired_at: null });
     expect(toConversation(c!)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null, handoffWaitingSince: c!.handoff_at!.toISOString() });
-    expect(toAdminConversation(c!)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null, handoffWaitedSeconds: null, waitingSince: c!.handoff_at!.toISOString() });
+    expect(toAdminConversation(c!)).toMatchObject({
+      handoffEnded: null,
+      handoffExpiresAt: null,
+      handoffWaitedSeconds: null,
+      waitingSince: c!.handoff_at!.toISOString(),
+      handoffAskedAt: c!.handoff_at!.toISOString(),
+    });
   });
 });
