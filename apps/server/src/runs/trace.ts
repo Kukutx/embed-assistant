@@ -52,6 +52,13 @@ interface EventRow {
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
+const words = (s: string | null): string[] => s?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** A name made only of words of the others ("Anthropic (Claude)" for claude-haiku-5-5 on Anthropic) says nothing more. */
+const repeats = (name: string, ...others: (string | null)[]): boolean => {
+  const said = new Set(others.flatMap(words));
+  return words(name).every((w) => said.has(w));
+};
+
 /**
  * Deployments in words, by id, as they are now: the tenant's console connections (disabled ones too), then the server's
  * own deployments (never another tenant's connection); one neither knows is `other`, named by its id.
@@ -66,11 +73,14 @@ export async function modelsInWords(sql: Sql, tenantId: string, ids: string[], d
     const c = connections.get(id);
     const target = c ? { provider: c.provider, baseUrl: c.base_url, model: c.model } : d.models.serverDeployment(id);
     const kind = target ? deploymentKind(id, c, d.models, d.allowPrivate) : id === "extractive" ? "extractive" : "other";
-    if (kind === "extractive") out.set(id, { name: "extractive", provider: null, kind });
-    else if (!target) out.set(id, { name: id, provider: null, kind: "other" });
+    if (kind === "extractive") out.set(id, { name: "extractive", provider: null, connection: null, kind });
+    else if (!target) out.set(id, { name: id, provider: null, connection: null, kind: "other" });
     else {
-      const provider = serviceName(target) ?? c?.name ?? null;
-      out.set(id, { name: target.model, provider: provider && provider !== target.model ? provider : null, kind });
+      const service = serviceName(target);
+      const provider = service && service !== target.model ? service : null;
+      // Two connections to one service and model (two keys, one the other's failover) differ by their names.
+      const connection = c && !repeats(c.name, service, target.model) ? c.name : null;
+      out.set(id, { name: target.model, provider, connection, kind });
     }
   }
   return out;

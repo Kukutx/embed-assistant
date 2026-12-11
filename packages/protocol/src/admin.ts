@@ -3231,11 +3231,13 @@ export const RunTrace = z.object({
   deploymentId: z.string().nullable(),
   /**
    * The model of `deploymentId` in words, as read now (1.0.47): `name` as its provider calls it (`claude-haiku-5-5`;
-   * `extractive` for the quotes-only mode), `provider` the known cloud service it runs on (Anthropic, OpenAI…), else
-   * the name of its console connection, else null; `kind` as in the usage report. One no longer known (a connection
-   * deleted since) is `kind: "other"` with its id as `name`. null without a deployment.
+   * `extractive` for the quotes-only mode); `provider` the known cloud service it runs on (Anthropic, OpenAI…), null
+   * for any other or where it would only repeat `name`; `connection` the name of the organization's console connection,
+   * null for the server's own deployments or where it only repeats words of `name` and `provider`; `kind` as in the
+   * usage report. One no longer known (a connection deleted since) is `kind: "other"` with its id as `name`. null
+   * without a deployment.
    */
-  model: z.object({ name: z.string(), provider: z.string().nullable(), kind: ModelKind }).nullable().optional(),
+  model: z.object({ name: z.string(), provider: z.string().nullable(), connection: z.string().nullable(), kind: ModelKind }).nullable().optional(),
   assistantVersion: z.number().int(),
   createdAt: Timestamp,
   durationMs: z.number().int().nullable(),
