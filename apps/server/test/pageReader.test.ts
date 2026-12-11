@@ -354,6 +354,43 @@ describe("page reader", () => {
     expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
   });
 
+  // Three sections of a page, an index of them as a list and as paragraphs, and the text the sections make.
+  const threeSections = `<h2 id="uno">Uno</h2><p>Testo uno.</p><h2 id="due">Due</h2><p>Testo due.</p><h2 id="tre">Tre</h2><p>Testo tre.</p>`;
+  const indexList = `<ul><li><a href="#uno">Uno</a></li><li><a href="#due">Due</a></li><li><a href="#tre">Tre</a></li></ul>`;
+  const indexParagraphs = `<p><a href="#uno">Uno</a></p><p><a href="#due">Due</a></p><p><a href="#tre">Tre</a></p>`;
+  const threeSectionsText = "## Uno\n\nTesto uno.\n\n## Due\n\nTesto due.\n\n## Tre\n\nTesto tre.";
+  const readMain = (body: string) => extractPage(`<main>${body}</main>`, `${site}/p`).text;
+
+  it("drops two indexes in a row with the two headings before them", () => {
+    expect(readMain(`<div><h3>Indice</h3></div><div><h4>In breve</h4></div>${indexList}${indexList}${threeSections}`)).toBe(threeSectionsText);
+  });
+
+  it("keeps an index's heading when the element that holds it has other text", () => {
+    expect(readMain(`<div><h3>Indice</h3><p>Le sezioni della pagina:</p>${indexList}</div>${threeSections}`)).toBe(`### Indice\n\nLe sezioni della pagina:\n\n${threeSectionsText}`);
+    expect(readMain(`<div><h3>Indice</h3><span>della pagina</span></div>${indexList}${threeSections}`)).toBe(`### Indice\n\ndella pagina\n\n${threeSectionsText}`);
+  });
+
+  it("matches each link of a run with the heading of its own section", () => {
+    const boxes = `<section id="uno"><h2>Uno</h2><p>Orari.</p></section><section id="due"><h2>Due</h2><p>Costi.</p></section><section id="tre"><h2>Tre</h2><p>Contatti.</p></section>`;
+    const boxesText = "## Uno\n\nOrari.\n\n## Due\n\nCosti.\n\n## Tre\n\nContatti.";
+    expect(readMain(`${indexParagraphs}${boxes}`)).toBe(boxesText);
+    // Words of the section's text or of the link itself, not of the section's heading: not an index.
+    expect(readMain(`<p><a href="#uno">Orari</a></p><p><a href="#due">Costi</a></p><p><a href="#tre">Contatti</a></p>${boxes}`)).toBe(`Orari\n\nCosti\n\nContatti\n\n${boxesText}`);
+  });
+
+  it("drops an index of paragraphs that follows an index list", () => {
+    expect(readMain(`<div>${indexList}${indexParagraphs}</div>${threeSections}`)).toBe(threeSectionsText);
+  });
+
+  it("keeps the heading before an index when the element that holds it has a second heading, even an empty one", () => {
+    expect(readMain(`<div><h3>Indice</h3><h4></h4></div>${indexList}${threeSections}`)).toBe(`### Indice\n\n${threeSectionsText}`);
+  });
+
+  it("does not count a link whose section has no heading as naming it", () => {
+    const body = `<p><a href="#a">Uno</a></p><p><a href="#b">Due</a></p><p><a href="#c">Uno</a></p><h2 id="a">Uno</h2><h2 id="b">Due</h2><span id="c">testo</span>`;
+    expect(readMain(body)).toBe("Uno\n\nDue\n\nUno\n\n## Uno\n\n## Due\n\ntesto");
+  });
+
   it("reads sitemap addresses with XML's character references only", () => {
     // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
     // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
@@ -371,6 +408,19 @@ describe("page reader", () => {
     ]);
   });
 
+  it("reads <loc> in any case, CDATA with spaces around it, and character references, after an unclosed <loc>", () => {
+    const xml = `<?xml version="1.0"?><URLSET>
+      <URL><LOC> https://example.com/a?x=1&amp;y=2 </LOC></URL>
+      <url><Loc>
+        <![CDATA[ https://example.com/b?x=1&amp;y=2 ]]>
+      </lOC></url>
+      <url><loc><![cdata[https://example.com/c]]></loc></url>
+      <url><loc>broken <loc>https://example.com/d&#x2F;e</loc></url>
+    </URLSET>`;
+    expect(parseSitemap(xml)).toEqual({ urls: ["https://example.com/a?x=1&y=2", "https://example.com/b?x=1&y=2", "https://example.com/c", "https://example.com/d/e"], sitemaps: [] });
+    expect(parseSitemap(`<SITEMAPINDEX><sitemap><LOC>https://example.com/s1.xml</LOC></sitemap></SITEMAPINDEX>`)).toEqual({ urls: [], sitemaps: ["https://example.com/s1.xml"] });
+  });
+
   it("decodes every named character reference of HTML5, once", () => {
     const page = extractPage(
       `<html><head><title>Attivit&agrave; &amp;amp; Co &ndash; Comune</title><meta property="og:site_name" content="Comune"></head><body><main>
@@ -383,5 +433,91 @@ describe("page reader", () => {
     // A meta tag's content too.
     expect(extractPage(`<html><head><meta property="og:title" content="Tari &amp;amp; Tasi"></head><body><main><p>x</p></main></body></html>`, `${site}/t`).title).toBe("Tari &amp; Tasi");
   });
+});
 
+/**
+ * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
+ * Each test took over 10 seconds on the code before (quadratic or worse); the bound leaves room for a busy machine.
+ */
+describe("reading time", () => {
+  const ms = (read: () => void) => {
+    const t = performance.now();
+    read();
+    return performance.now() - t;
+  };
+  const page = (body: string) => `<!doctype html><html><head><title>t</title></head><body><main>${body}</main></body></html>`;
+  const repeat = (n: number, item: (i: number) => string) => Array.from({ length: n }, (_, i) => item(i)).join("");
+
+  it("reads a page with many links to one large section, or to one long heading", () => {
+    const section = page(`<div id="all">${repeat(6000, (i) => `<p><a href="#all">item ${i}</a></p>`)}<h2>x</h2></div>`);
+    let text = "";
+    expect(ms(() => (text = extractPage(section, `${site}/p`).text))).toBeLessThan(2000);
+    // Their words are not the section's heading: they stay.
+    expect(text).toContain("item 5999");
+    // A heading left open holds the rest of the page.
+    const heading = page(`${repeat(6000, (i) => `<p><a href="#long">item ${i}</a></p>`)}<h2 id="long">Heading ${"lorem ipsum dolor ".repeat(6000)}</h2>`);
+    expect(ms(() => (text = extractPage(heading, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toContain("item 5999");
+  });
+
+  it("gives up at once on a page nested deeper than it can read", () => {
+    // Every element the reader looks for comes first, so that it reaches the nesting.
+    const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
+    const html = `<!doctype html><html><head>${head}</head><body><main>${"<b>".repeat(30000)}x${"</b>".repeat(30000)}</main></body></html>`;
+    const read = () => {
+      try {
+        extractPage(html, `${site}/p`);
+      } catch (err) {
+        if (!(err instanceof RangeError)) throw err;
+      }
+    };
+    expect(ms(read)).toBeLessThan(2000);
+  });
+
+  it("reads nested lists, and many in-page indexes side by side", () => {
+    const nested = page(`${repeat(1200, (i) => `<ul><li><a href="#s${i % 3}">item ${i}</a>`)}${"</li></ul>".repeat(1200)}<h2 id="s0">Uno</h2><h2 id="s1">Due</h2><h2 id="s2">Tre</h2>`);
+    let text = "";
+    expect(ms(() => (text = extractPage(nested, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("## Uno\n\n## Due\n\n## Tre");
+    const sideBySide = page(`<div>${repeat(4000, (i) => `<ul><li><a href="#a${i}">a</a></li><li><a href="#b${i}">b</a></li><li><a href="#c${i}">c</a></li></ul>`)}<p>Testo.</p></div>`);
+    expect(ms(() => (text = extractPage(sideBySide, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("Testo.");
+  });
+
+  it("reads a page with many scripts or hidden elements side by side", () => {
+    for (const item of ["<script>x</script>", "<span hidden>x</span>"]) {
+      let text = "";
+      expect(ms(() => (text = extractPage(page(`${item.repeat(50000)}<p>Testo.</p>`), `${site}/p`).text))).toBeLessThan(2000);
+      expect(text).toBe("Testo.");
+    }
+  });
+
+  it("reads a long run of spaces with no line end after it", () => {
+    let text = "";
+    expect(ms(() => (text = extractPage(page(`<pre>a${" \t".repeat(80000)}b</pre>`), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("a b");
+  });
+
+  it("reads JSON-LD scripts left unclosed, and script tags without an end", () => {
+    const tags = [
+      page('<script type="application/ld+json">{}'.repeat(40000)),
+      page("<script ".repeat(60000)),
+      page(`${"<script ".repeat(300000)}>`),
+      page(`${"<script>".repeat(200000)}type=application/ld+json`),
+    ];
+    for (const html of tags) {
+      let published: string | null = "";
+      expect(ms(() => ({ published } = extractPage(html, `${site}/p`)))).toBeLessThan(2000);
+      expect(published).toBeNull();
+    }
+  });
+
+  it("reads a malformed sitemap", () => {
+    // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
+    for (const xml of [`<urlset><loc>${" ".repeat(6000)}x</lo`, `<urlset>${"<loc>a".repeat(200000)}`, `<urlset>${"<loc><![CDATA[a]]".repeat(60000)}</loc></urlset>`]) {
+      let urls: string[] = [];
+      expect(ms(() => (urls = parseSitemap(xml).urls))).toBeLessThan(2000);
+      expect(urls).toEqual([]);
+    }
+  });
 });

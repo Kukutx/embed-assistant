@@ -77,13 +77,14 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   const dates = pageDates(html, meta);
   const ctx = linkContext(root, baseUrl);
   const main = contentRoot(root, html);
-  for (const el of main.querySelectorAll(DROP)) el.remove();
+  removeAll(main.querySelectorAll(DROP));
   dropPageIndexes(main, baseUrl);
   const out: string[] = [];
   walk(main, out, ctx);
+  // A run of spaces is matched from its start only: tried from each of its spaces, a long run took quadratic time.
   const text = out
     .join("")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
@@ -128,8 +129,8 @@ function pageDates(html: string, meta: (sel: string) => string): { published: st
   let modified = firstDate(MODIFIED_META.map(meta));
   if (!published || !modified) {
     // Script bodies are not kept by the parser, so JSON-LD is read from the raw HTML.
-    for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
-      const found = jsonLdDates(m[1]!);
+    for (const body of jsonLdBlocks(html)) {
+      const found = jsonLdDates(body);
       if (!found.published && !found.modified) continue;
       // The first block that describes the page wins; later blocks are other entities.
       published ??= found.published;
@@ -138,6 +139,37 @@ function pageDates(html: string, meta: (sel: string) => string): { published: st
     }
   }
   return { published, modified: modified && modified !== published ? modified : null };
+}
+
+/**
+ * The bodies of `<script … type="application/ld+json" …>` blocks in order, tags in any case: what the tag holds up
+ * to its first `>`, then up to the first `</script>`. A scan, linear in the page: a pattern that backtracks took
+ * quadratic time on scripts left unclosed or tags without an end.
+ */
+function* jsonLdBlocks(html: string): Generator<string> {
+  const open = /<script\b/gi;
+  const type = /type\s*=\s*["']?application\/ld\+json/gi;
+  const close = /<\/script>/gi;
+  // The end of the tag and the next `type=` from it on, kept while the next tags start before them.
+  let end = -1;
+  let typeAt = -1;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const from = open.lastIndex;
+    if (end < from) end = html.indexOf(">", from);
+    // Without an end here, no later tag has one either.
+    if (end === -1) return;
+    if (typeAt < from) {
+      type.lastIndex = from;
+      typeAt = type.exec(html)?.index ?? Infinity;
+    }
+    if (typeAt >= end) continue;
+    close.lastIndex = end + 1;
+    const found = close.exec(html);
+    // Nor has a later block a `</script>`.
+    if (!found) return;
+    yield html.slice(end + 1, found.index);
+    open.lastIndex = close.lastIndex;
+  }
 }
 
 /** schema.org types that describe a page's own content (not the site, publisher or author). */
@@ -461,51 +493,77 @@ const PAGE_INDEX_MIN = 3;
  * paragraphs after it that link elsewhere (booking, a report form) stay.
  */
 function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
-  const drop = (items: HTMLElement[]) => {
-    const before = items[0]!.previousElementSibling;
-    const holder = items[0]!.parentNode;
-    for (const el of items) el.remove();
-    if (before && onlyHeading(before)) before.remove();
-    else if (holder && onlyHeading(holder)) holder.remove();
-  };
-  for (const list of main.querySelectorAll("ul,ol")) if (isPageIndex(list, baseUrl)) drop([list]);
-  for (const run of sectionLinkRuns(main, baseUrl)) drop(run);
+  // Either rule needs PAGE_INDEX_MIN links to sections of the page or more: a page with fewer (a link to its top) is
+  // left as it is, with no tree built.
+  let found = 0;
+  if (!someElement(main, (el) => el.tagName === "A" && samePageSection(el.getAttribute("href"), baseUrl) && ++found === PAGE_INDEX_MIN)) return;
+  const paragraphs = dropIndexLists(main, baseUrl) ?? new PageTree(main, baseUrl);
+  for (const run of sectionLinkRuns(paragraphs, baseUrl)) paragraphs.drop(run);
+  paragraphs.apply();
+}
+
+/** Drops the lists that are in-page indexes; returns the tree when there were none, so it still is the page's. */
+function dropIndexLists(main: HTMLElement, baseUrl: string): PageTree | null {
+  const tree = new PageTree(main, baseUrl);
+  const { elements } = tree;
+  for (let at = 1; at < elements.length; at++) if (/^[UO]L$/.test(elements[at]!.tagName) && isPageIndex(tree, at)) tree.drop([at]);
+  return tree.apply() ? null : tree;
 }
 
 /**
  * Runs of sibling paragraphs that each hold one link to a section of this page and nothing else, where most links,
  * at least PAGE_INDEX_MIN, lead to a section whose heading repeats their words (as the list rule goes by most
  * links). A list of questions linked to their answers, footnotes, or anchors with no section hold words found
- * nowhere else: none of their links has such a section, and they stay.
+ * nowhere else: none of their links has such a section, and they stay. Runs are given by position in the tree.
  */
-function sectionLinkRuns(main: HTMLElement, baseUrl: string): HTMLElement[][] {
-  const targets = new Map<string, HTMLElement>();
-  for (const el of main.querySelectorAll("[id],a[name]")) {
-    const key = el.getAttribute("id") ?? el.getAttribute("name")!;
-    if (!targets.has(key)) targets.set(key, el);
+function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
+  const { elements, last } = tree;
+  const targets = new Map<string, number>();
+  for (let at = 1; at < elements.length; at++) {
+    const el = elements[at]!;
+    const key = el.getAttribute("id") ?? (el.tagName === "A" ? el.getAttribute("name") : undefined);
+    if (key !== undefined && !targets.has(key)) targets.set(key, at);
   }
-  const isItem = (el: HTMLElement) => {
-    if (el.tagName !== "P") return false;
-    const links = el.querySelectorAll("a");
-    return links.length === 1 && !togglesPane(links[0]!) && samePageSection(links[0]!.getAttribute("href"), baseUrl) && !textOutsideLinks(el).trim();
+  const isItem = (at: number) => {
+    if (elements[at]!.tagName !== "P") return false;
+    // Its one link leads to a section of this page and opens no pane.
+    const { links, sections, toggles, textOutsideLinks } = tree.facts(at);
+    return links === 1 && sections === 1 && !toggles && !textOutsideLinks;
   };
-  const namesItsSection = (el: HTMLElement) => {
-    const a = el.querySelector("a")!;
+  // The words of each heading, read once however many links lead to it.
+  const headingWords = new Map<number, Set<string>>();
+  const namesItsSection = (at: number) => {
+    const a = tree.firstLink(at)!;
     const target = targets.get(safeDecode(new URL(a.getAttribute("href")!, baseUrl).hash.slice(1)) ?? "");
-    return !!target && repeats(a.text, sectionHeading(target));
+    if (target === undefined) return false;
+    const heading = sectionHeading(tree, target);
+    let there = headingWords.get(heading);
+    if (!there) headingWords.set(heading, (there = new Set(heading === -1 ? [] : words(elements[heading]!.text))));
+    return repeats(a.text, there);
   };
-  const runs: HTMLElement[][] = [];
-  for (const parent of [main, ...main.querySelectorAll("*")]) {
-    let run: HTMLElement[] = [];
-    for (const child of [...parent.childNodes, null]) {
+  const runs: number[][] = [];
+  for (let parent = 0; parent < elements.length; parent++) {
+    let run: number[] = [];
+    const children = elements[parent]!.childNodes;
+    // The position of the next element child.
+    let next = parent + 1;
+    for (let i = 0; i <= children.length; i++) {
+      const child = children[i];
       if (child && child.nodeType !== NodeType.ELEMENT_NODE) {
         if (!child.rawText.trim()) continue;
-      } else if (child && isItem(child as HTMLElement)) {
-        run.push(child as HTMLElement);
-        continue;
+      } else if (child) {
+        const at = next;
+        next = last[at]! + 1;
+        if (isItem(at)) {
+          run.push(at);
+          continue;
+        }
       }
-      const named = run.filter(namesItsSection).length;
-      if (named >= PAGE_INDEX_MIN && named * 2 > run.length) runs.push(run);
+      // A shorter run cannot hold enough links that name their section.
+      if (run.length >= PAGE_INDEX_MIN) {
+        const named = run.filter(namesItsSection).length;
+        if (named >= PAGE_INDEX_MIN && named * 2 > run.length) runs.push(run);
+      }
       run = [];
     }
   }
@@ -514,33 +572,36 @@ function sectionLinkRuns(main: HTMLElement, baseUrl: string): HTMLElement[][] {
 
 const HEADING = /^H[1-6]$/;
 
-/** The heading of the section an anchor points to: the anchor itself, a heading in it, or the heading right after it. */
-function sectionHeading(target: HTMLElement): string {
-  if (HEADING.test(target.tagName)) return target.text;
-  const inside = target.querySelector("h1,h2,h3,h4,h5,h6");
-  if (inside) return inside.text;
+/**
+ * The heading of the section an anchor points to (by position, -1 for none): the anchor itself, a heading in it, or
+ * the heading right after it.
+ */
+function sectionHeading(tree: PageTree, target: number): number {
+  const { elements } = tree;
+  if (HEADING.test(elements[target]!.tagName)) return target;
+  const inside = tree.firstHeading(target);
+  if (inside !== -1) return inside;
   // An empty anchor element placed just before its heading.
-  if (plain(target.text)) return "";
-  const next = target.nextElementSibling;
-  return next && HEADING.test(next.tagName) ? next.text : "";
+  if (tree.hasText(target)) return -1;
+  const next = tree.nextElement(target);
+  return next !== -1 && HEADING.test(elements[next]!.tagName) ? next : -1;
 }
 
-/** Every word of three letters or more of `label` is a word of `heading` (case and accents aside). */
-function repeats(label: string, heading: string): boolean {
-  const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
+/** Words of three letters or more, case and accents aside. */
+const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
+
+/** Every word of `label` is a word of the heading (`there`). */
+function repeats(label: string, there: Set<string>): boolean {
   const own = words(label);
-  const there = new Set(words(heading));
   return own.length > 0 && own.every((w) => there.has(w));
 }
 
 const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
 
-function isPageIndex(list: HTMLElement, baseUrl: string): boolean {
-  if (list.getAttribute("role") === "tablist") return false;
-  const links = list.querySelectorAll("a");
-  if (links.some(togglesPane)) return false;
-  const sections = links.filter((a) => samePageSection(a.getAttribute("href"), baseUrl)).length;
-  return sections >= PAGE_INDEX_MIN && sections * 2 > links.length && !textOutsideLinks(list).trim();
+function isPageIndex(tree: PageTree, at: number): boolean {
+  if (tree.elements[at]!.getAttribute("role") === "tablist") return false;
+  const { links, sections, toggles, textOutsideLinks } = tree.facts(at);
+  return !toggles && sections >= PAGE_INDEX_MIN && sections * 2 > links && !textOutsideLinks;
 }
 
 /** A tab or a collapsible's button (Bootstrap and the like), not a link to a section. */
@@ -548,7 +609,7 @@ const togglesPane = (a: HTMLElement) => a.getAttribute("role") === "tab" || a.ha
 
 /** `#id`, or this page's own address with `#id`; not a route of a single-page app (`#/…`, `#!…`). */
 function samePageSection(href: string | undefined, baseUrl: string): boolean {
-  if (!href) return false;
+  if (!href?.includes("#")) return false;
   try {
     const u = new URL(href, baseUrl);
     const page = new URL(baseUrl);
@@ -558,19 +619,331 @@ function samePageSection(href: string | undefined, baseUrl: string): boolean {
   }
 }
 
-function textOutsideLinks(node: Node): string {
-  if (node.nodeType === NodeType.TEXT_NODE) return node.text;
-  if (node.nodeType !== NodeType.ELEMENT_NODE || (node as HTMLElement).tagName?.toLowerCase() === "a") return "";
-  return node.childNodes.map(textOutsideLinks).join("");
-}
-
 /** An element's text (`.text`, already decoded) on one line. */
 const plain = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** The element's whole text is one heading inside it, below the page's title (h2 to h6). */
-function onlyHeading(el: HTMLElement): boolean {
-  const headings = el.querySelectorAll("h2,h3,h4,h5,h6");
-  return headings.length === 1 && plain(el.text) === plain(headings[0]!.text);
+/** Calls `found` on the elements under `root` in document order until it returns true; whether it did. */
+function someElement(root: HTMLElement, found: (el: HTMLElement) => boolean): boolean {
+  // The open elements, and the next child to read in each.
+  const path = [root];
+  const next = [0];
+  while (path.length) {
+    const top = path.length - 1;
+    const k = next[top]!;
+    const child = path[top]!.childNodes[k];
+    if (!child) {
+      path.pop();
+      next.pop();
+      continue;
+    }
+    next[top] = k + 1;
+    if (child.nodeType !== NodeType.ELEMENT_NODE) continue;
+    if (found(child as HTMLElement)) return true;
+    path.push(child as HTMLElement);
+    next.push(0);
+  }
+  return false;
+}
+
+// What a PageTree knows of each element besides its counts, one bit each.
+const TOGGLES = 1; // a link in it opens a pane
+const OUTSIDE = 2; // text outside its links
+const TEXT = 4; // text anywhere in it
+const OWN_TEXT = 8; // text of its own, outside its child elements
+const SUBHEADING = 16; // a heading h2 to h6
+
+/**
+ * The content root and the elements under it in document order, with what the index rules ask of each one's subtree
+ * (its links, its text outside them, its first heading), counted in one pass: asking each list, paragraph or anchor
+ * again (`querySelectorAll`, `.text`) took quadratic time on a page with many of them, or nested ones. Positions index
+ * typed arrays, with no map from element to position, to keep a large page's memory low. Removals are kept aside,
+ * each in logarithmic time, and made at the end.
+ * Text counts node by node (a text node with more than spaces), not as `.text` joins and decodes it: a character
+ * reference split by a tag or a comment (`<div><h2>Indice&amp</h2>;</div>`) is text here, so a heading line or an
+ * index can stay that joined text would drop. No text is lost.
+ * The facts and lookups describe the tree as built, while `drop` sees the removals so far: right for the lists, taken
+ * in document order, as an earlier drop never changes the subtree of a later list.
+ */
+class PageTree {
+  readonly elements: HTMLElement[];
+  /** Parent, last element of the subtree, previous element sibling, by position. */
+  readonly up: Int32Array;
+  readonly last: Int32Array;
+  private readonly prevElement: Int32Array;
+  private readonly links: Int32Array;
+  private readonly sections: Int32Array;
+  private readonly flags: Uint8Array;
+  /** Positions of the headings h1 to h6, in order. */
+  private readonly headings: number[] = [];
+  private removals: Removals | null = null;
+
+  constructor(main: HTMLElement, baseUrl: string) {
+    let n = 1;
+    someElement(main, () => {
+      n++;
+      return false;
+    });
+    this.elements = new Array<HTMLElement>(n);
+    this.up = new Int32Array(n);
+    this.last = new Int32Array(n);
+    this.prevElement = new Int32Array(n);
+    this.links = new Int32Array(n);
+    this.sections = new Int32Array(n);
+    this.flags = new Uint8Array(n);
+    this.elements[0] = main;
+    this.up[0] = -1;
+    this.prevElement[0] = -1;
+    let count = 1;
+    // The open elements' positions, the next child to read in each, and the last element child read there.
+    const path = [0];
+    const next = [0];
+    const lastChild = [-1];
+    while (path.length) {
+      const top = path.length - 1;
+      const at = path[top]!;
+      const k = next[top]!;
+      const child = this.elements[at]!.childNodes[k];
+      if (!child) {
+        // Its subtree ends here, and its counts go to its parent.
+        this.last[at] = count - 1;
+        path.pop();
+        next.pop();
+        lastChild.pop();
+        if (top > 0) this.addTo(path[top - 1]!, at, baseUrl);
+        continue;
+      }
+      next[top] = k + 1;
+      if (child.nodeType === NodeType.TEXT_NODE) {
+        if (/\S/.test(child.text)) this.flags[at] = this.flags[at]! | OWN_TEXT | TEXT | OUTSIDE;
+        continue;
+      }
+      if (child.nodeType !== NodeType.ELEMENT_NODE) continue;
+      const el = child as HTMLElement;
+      const c = count++;
+      this.elements[c] = el;
+      this.up[c] = at;
+      this.prevElement[c] = lastChild[top]!;
+      lastChild[top] = c;
+      if (HEADING.test(el.tagName)) {
+        this.headings.push(c);
+        if (el.tagName !== "H1") this.flags[c] = SUBHEADING;
+      }
+      path.push(c);
+      next.push(0);
+      lastChild.push(-1);
+    }
+  }
+
+  /** Adds what the element at `at` holds to its parent's counts. */
+  private addTo(parent: number, at: number, baseUrl: string): void {
+    const el = this.elements[at]!;
+    const isLink = el.tagName === "A";
+    const own = this.flags[at]!;
+    let flags = this.flags[parent]! | (own & TEXT);
+    if (own & TOGGLES || (isLink && togglesPane(el))) flags |= TOGGLES;
+    if (!isLink && own & OUTSIDE) flags |= OUTSIDE;
+    this.flags[parent] = flags;
+    this.links[parent] = this.links[parent]! + this.links[at]! + (isLink ? 1 : 0);
+    this.sections[parent] = this.sections[parent]! + this.sections[at]! + (isLink && samePageSection(el.getAttribute("href"), baseUrl) ? 1 : 0);
+  }
+
+  /** Links in the element (`querySelectorAll("a")`), those to a section of this page, any that opens a pane, and text outside links. */
+  facts(at: number): { links: number; sections: number; toggles: boolean; textOutsideLinks: boolean } {
+    const flags = this.flags[at]!;
+    return { links: this.links[at]!, sections: this.sections[at]!, toggles: !!(flags & TOGGLES), textOutsideLinks: !!(flags & OUTSIDE) };
+  }
+
+  /**
+   * The first link in the element (`querySelector("a")`), found by reading its subtree: asked of the paragraphs of
+   * runs, which never hold one another (each holds one link, a run three).
+   */
+  firstLink(at: number): HTMLElement | null {
+    for (let i = at + 1; i <= this.last[at]!; i++) if (this.elements[i]!.tagName === "A") return this.elements[i]!;
+    return null;
+  }
+
+  /** The first heading in the element (`querySelector("h1,…,h6")`), or -1. */
+  firstHeading(at: number): number {
+    const { headings } = this;
+    let lo = 0;
+    let hi = headings.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (headings[mid]! <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < headings.length && headings[lo]! <= this.last[at]! ? headings[lo]! : -1;
+  }
+
+  /** The element holds more than spaces. */
+  hasText(at: number): boolean {
+    return !!(this.flags[at]! & TEXT);
+  }
+
+  /** The next element sibling (`nextElementSibling`), or -1. */
+  nextElement(at: number): number {
+    const next = this.last[at]! + 1;
+    return next < this.elements.length && this.up[next] === this.up[at] ? next : -1;
+  }
+
+  /**
+   * Drops the items (one list, or a run of paragraphs, all siblings) and their heading, as `remove()` would one by one:
+   * the element just before them when it holds only a heading, else their parent when only a heading is left in it.
+   */
+  drop(items: number[]): void {
+    const r = (this.removals ??= new Removals(this.flags));
+    const first = items[0]!;
+    // Inside what an earlier drop took out: whatever happens there is never read.
+    if (r.gone(first)) return;
+    const before = r.previousElement(first, this.prevElement);
+    const holder = this.up[first]!;
+    for (const at of items) this.remove(at);
+    if (before !== -1 && this.onlyHeading(before)) this.remove(before);
+    else if (this.onlyHeading(holder)) this.remove(holder);
+  }
+
+  private remove(at: number): void {
+    const r = this.removals!;
+    if (r.removed[at]) return;
+    r.removed[at] = 1;
+    r.order.push(this.elements[at]!);
+    // The content root is still what is read when it leaves its parent.
+    if (at !== 0) r.clear(at, this.last[at]!);
+  }
+
+  /** The element's whole text is one heading inside it, below the page's title (h2 to h6). */
+  private onlyHeading(at: number): boolean {
+    const r = this.removals!;
+    const end = this.last[at]!;
+    if (r.subheadings.sum(at + 1, end) !== 1) return false;
+    const heading = r.subheadings.find(r.subheadings.prefix(at) + 1);
+    return r.text.sum(at, end) === r.text.sum(heading, this.last[heading]!);
+  }
+
+  /** Makes the drops; whether there were any. */
+  apply(): boolean {
+    const order = this.removals?.order ?? [];
+    removeAll(order);
+    return order.length > 0;
+  }
+}
+
+/** Removals from a PageTree: what is left of each subtree, counted by position. */
+class Removals {
+  readonly removed: Uint8Array;
+  readonly order: HTMLElement[] = [];
+  /** Elements with text of their own; headings h2 to h6. */
+  readonly text: Fenwick;
+  readonly subheadings: Fenwick;
+  /** The next position still in the tree, at or after each one (a removed subtree points past itself). */
+  private readonly live: Int32Array;
+  /** For a removed element, an earlier sibling to look at instead (-2: its previous sibling). */
+  private readonly skip: Int32Array;
+
+  constructor(flags: Uint8Array) {
+    const n = flags.length;
+    this.removed = new Uint8Array(n);
+    this.text = new Fenwick(flags, OWN_TEXT);
+    this.subheadings = new Fenwick(flags, SUBHEADING);
+    this.live = new Int32Array(n + 1);
+    for (let i = 0; i <= n; i++) this.live[i] = i;
+    this.skip = new Int32Array(n).fill(-2);
+  }
+
+  private nextLive(i: number): number {
+    let j = i;
+    while (this.live[j] !== j) j = this.live[j]!;
+    for (let k = i; this.live[k] !== k; ) {
+      const next = this.live[k]!;
+      this.live[k] = j;
+      k = next;
+    }
+    return j;
+  }
+
+  gone(at: number): boolean {
+    return this.nextLive(at) !== at;
+  }
+
+  /** Takes positions `from`..`to` out of the counts, each position once. */
+  clear(from: number, to: number): void {
+    for (let i = this.nextLive(from); i <= to; i = this.nextLive(i + 1)) {
+      this.text.zero(i);
+      this.subheadings.zero(i);
+      this.live[i] = i + 1;
+    }
+  }
+
+  /** `previousElementSibling` after the removals so far. */
+  previousElement(at: number, prevElement: Int32Array): number {
+    let j = prevElement[at]!;
+    const path: number[] = [];
+    while (j !== -1 && this.removed[j]) {
+      path.push(j);
+      j = this.skip[j] === -2 ? prevElement[j]! : this.skip[j]!;
+    }
+    for (const k of path) this.skip[k] = j;
+    return j;
+  }
+}
+
+/** Counts by position (0 or 1 each: the positions whose flags have `bit`) with prefix sums, updates and search in logarithmic time. */
+class Fenwick {
+  private readonly tree: Int32Array;
+  private readonly values: Uint8Array;
+
+  constructor(flags: Uint8Array, bit: number) {
+    const n = flags.length;
+    this.values = new Uint8Array(n);
+    this.tree = new Int32Array(n + 1);
+    for (let i = 1; i <= n; i++) {
+      const v = flags[i - 1]! & bit ? 1 : 0;
+      this.values[i - 1] = v;
+      this.tree[i] = this.tree[i]! + v;
+      const j = i + (i & -i);
+      if (j <= n) this.tree[j] = this.tree[j]! + this.tree[i]!;
+    }
+  }
+
+  zero(i: number): void {
+    if (!this.values[i]) return;
+    this.values[i] = 0;
+    for (let j = i + 1; j < this.tree.length; j += j & -j) this.tree[j] = this.tree[j]! - 1;
+  }
+
+  /** Sum of positions 0..i. */
+  prefix(i: number): number {
+    let s = 0;
+    for (let j = i + 1; j > 0; j -= j & -j) s += this.tree[j]!;
+    return s;
+  }
+
+  sum(from: number, to: number): number {
+    return this.prefix(to) - this.prefix(from - 1);
+  }
+
+  /** The position where the prefix sum reaches k. */
+  find(k: number): number {
+    let pos = 0;
+    let left = k;
+    for (let step = 1 << Math.floor(Math.log2(this.tree.length)); step > 0; step >>= 1) {
+      if (pos + step < this.tree.length && this.tree[pos + step]! < left) {
+        pos += step;
+        left -= this.tree[pos]!;
+      }
+    }
+    return pos;
+  }
+}
+
+/** Removes the elements, each parent's children filtered once (`remove()` filters them for every element). */
+function removeAll(elements: HTMLElement[]): void {
+  if (!elements.length) return;
+  const gone = new Set<Node>(elements);
+  const parents = new Set<HTMLElement>();
+  for (const el of elements) if (el.parentNode) parents.add(el.parentNode);
+  for (const p of parents) p.childNodes = p.childNodes.filter((c) => !gone.has(c));
+  for (const el of elements) el.parentNode = null;
 }
 
 /** A label above a card's heading ("Release notes 20/11/2026") is a few words, not a sentence. */
@@ -618,6 +991,51 @@ function decodeXml(s: string): string {
 export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] } {
   const isIndex = /<sitemapindex[\s>]/i.test(xml);
   // A CDATA section is read the same way: generators escape "&" in it too, as 1.0.45 read them.
-  const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*?))\s*<\/loc>/gi)].map((m) => decodeXml(m[1] ?? m[2]!).trim());
+  const locs = sitemapLocs(xml).map((raw) => decodeXml(raw).trim());
   return isIndex ? { urls: [], sitemaps: locs } : { urls: locs, sitemaps: [] };
+}
+
+/**
+ * What each `<loc>` holds, tags in any case: text up to the `</loc>` with no tag in between, or a CDATA section
+ * that ends where only spaces are left before `</loc>`. A scan, linear in the file: a pattern that backtracks
+ * would take minutes on a malformed file.
+ */
+function sitemapLocs(xml: string): string[] {
+  const open = /<loc>/gi;
+  const space = /\s*/y;
+  const cdata = /<!\[CDATA\[/iy;
+  const close = /\s*<\/loc>/iy;
+  const closesAt = (i: number) => {
+    close.lastIndex = i;
+    return close.test(xml) ? close.lastIndex : -1;
+  };
+  const locs: string[] = [];
+  // From here on no CDATA section has an end before </loc>: found once, not searched again.
+  let noCdataEnd = Infinity;
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const start = open.lastIndex;
+    space.lastIndex = start;
+    space.test(xml);
+    cdata.lastIndex = space.lastIndex;
+    if (cdata.test(xml)) {
+      const from = cdata.lastIndex;
+      if (from >= noCdataEnd) continue;
+      let e = xml.indexOf("]]>", from);
+      let after = -1;
+      while (e !== -1 && (after = closesAt(e + 3)) === -1) e = xml.indexOf("]]>", e + 1);
+      if (e === -1) {
+        noCdataEnd = from;
+        continue;
+      }
+      locs.push(xml.slice(from, e));
+      open.lastIndex = after;
+      continue;
+    }
+    const tag = xml.indexOf("<", start);
+    const after = tag === -1 ? -1 : closesAt(tag);
+    if (after === -1) continue;
+    locs.push(xml.slice(start, tag));
+    open.lastIndex = after;
+  }
+  return locs;
 }
