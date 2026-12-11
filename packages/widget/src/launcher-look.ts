@@ -35,6 +35,9 @@ const ACCENT_FG = "var(--ga-launcher-fg,var(--ga-accent-text))";
 // the page's offsets, and the focus ring outside it stays distinct from it. The halo is the loader's focus ring.
 const RING = "inset 0 0 0 2px var(--ga-accent),inset 0 0 0 4px var(--ga-bg,#fff)";
 const HALO = "0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)";
+// The capsule's hint, beside the button: centred on it while it is shorter, its bottom on the button's when taller, so
+// a long line grows upwards and stays on the screen.
+const SHIFT = "min(50%,var(--ga-launcher-size,56px)/2)";
 
 /** The rules of the styles (`size`: the rule of a size besides 56 px); the button keeps the loader's rules, these win by specificity (`:host` first). */
 function lookCss(side: string, size: string): string {
@@ -66,10 +69,10 @@ background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:${CARD_SHADOW
 :host .ga-l-avatar:focus-visible{box-shadow:${RING},${HALO}}
 :host .ga-l-capsule[aria-expanded=true]{width:var(--ga-launcher-size,56px);display:grid;place-items:center;border-radius:50%;background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${SHADOW}}
 :host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + var(--ga-launcher-size,56px) + 12px);bottom:calc(var(--ga-offset-y,20px) + var(--ga-launcher-size,56px)/2);
-transform:translateY(50%);align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
+transform:translateY(${SHIFT});align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
 max-width:min(300px,calc(100vw - 52px - var(--ga-offset-x,20px) - var(--ga-launcher-size,56px)));animation:ga-capsule-in .2s ease-out}
 .ga-line{display:block;animation:ga-line-in .25s ease-out}
-@keyframes ga-capsule-in{from{opacity:0;transform:translate(${from},50%)}to{opacity:1;transform:translateY(50%)}}
+@keyframes ga-capsule-in{from{opacity:0;transform:translate(${from},${SHIFT})}to{opacity:1;transform:translateY(${SHIFT})}}
 @keyframes ga-line-in{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){:host .ga-l-capsule~.ga-teaser,.ga-line{animation:none}}
 @media (forced-colors:active){:host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule::after{border:1px solid CanvasText}}`;

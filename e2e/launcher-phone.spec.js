@@ -58,3 +58,19 @@ test("the picture with text and its rotating hint fit the screen; a tap on a que
   await page.locator(".ga-teaser-text").tap();
   await expect(page.locator(".ga-msg-user").last()).toContainText(Q1);
 });
+
+test("a long hint beside the picture with text grows upwards and stays on the screen", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  const long = "Questions about the registry office, identity cards, certificates, residence or opening hours? Ask me: I answer from the town's pages.";
+  const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherSize: 64, launcherLabel: "Ask the town", iconUrl: pictures.still, teaser: long, teaserDelay: 0 });
+  await page.goto(`/demo?widget=${w.id}`);
+  await expect(hint(page)).toBeVisible();
+  // The hint comes in with a short animation (real time).
+  await page.waitForTimeout(400);
+  const { height } = page.viewportSize();
+  const box = await hint(page).boundingBox();
+  const button = await page.getByRole("button", { name: "Ask the town" }).boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(Math.round(box.y + box.height)).toBeLessThanOrEqual(Math.round(button.y + button.height));
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+});
