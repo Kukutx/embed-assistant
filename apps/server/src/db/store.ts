@@ -497,9 +497,15 @@ export function waitedSeconds(r: Pick<ConversationRow, EndedFields | AskedFields
 export const proposalMark = (sql: Tx, table = "messages") =>
   sql.unsafe(`EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = ${table}.id) AS handoff_proposed`);
 
-/** SQL: the wait limit of the conversation `table` names (an alias or the table), as handoff_expires_at. */
+/**
+ * SQL: the wait limit of the conversation `table` names (an alias or the table), as handoff_expires_at. Only the wait
+ * of its current request counts: a row left for an earlier one (closed by a 1.0.46 server during a rolling update,
+ * which knows nothing of handoff_waits) is no limit of a later request, as the expiry round sees it.
+ */
 export const waitExpiry = (sql: Tx, table = "conversations") =>
-  sql.unsafe(`(SELECT w.expires_at FROM handoff_waits w WHERE w.conversation_id = ${table}.id) AS handoff_expires_at`);
+  sql.unsafe(
+    `(SELECT w.expires_at FROM handoff_waits w WHERE w.conversation_id = ${table}.id AND w.requested_at = ${table}.handoff_at) AS handoff_expires_at`,
+  );
 
 export const toConversation = (r: ConversationRow): Conversation => ({
   id: r.id,

@@ -534,13 +534,20 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       for (const c of convs) expect((await convEvents(c)).filter((e) => e.data.conversation?.handoffEnded === "expired")).toHaveLength(1);
     });
 
-    it("never ends a later request with a wait an older server left during a rolling update", async () => {
+    it("never ends or shows the limit of a wait an older server left during a rolling update for a later request", async () => {
       const token = await session("main");
       const conv = await conversation(token);
       await handoff(token, conv);
       // An older server closes the request and takes a new one: neither knows of handoff_waits.
       await sql`UPDATE conversations SET handoff_resolved_at = now() WHERE id = ${conv}`;
       await sql`UPDATE conversations SET handoff_at = now() + interval '1 millisecond', handoff_resolved_at = NULL WHERE id = ${conv}`;
+      // Before the earlier limit: the new request has none (as one from before the upgrade), wherever it is read.
+      expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null, handoffWaitingSince: expect.any(String) });
+      expect(await admin("GET", `/conversations/${conv}`, undefined, 200)).toMatchObject({ handoffExpiresAt: null, waitingSince: expect.any(String) });
+      const listed = await admin("GET", "/conversations?handoff=waiting&limit=200", undefined, 200);
+      expect(listed.items.find((i: { id: string }) => i.id === conv)).toMatchObject({ handoffExpiresAt: null });
+      // Asking again on this server keeps that request, without a limit.
+      expect(await handoff(token, conv)).toMatchObject({ expiresAt: null });
       await dueNow(conv);
       expect(await round()).toBe(0);
       expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(0);
@@ -832,6 +839,36 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: "expired", handoffWaitingSince: null });
       expect(await requestedOf(conv)).toHaveLength(1);
     });
+
+    for (const path of ["model", "typed"] as const) {
+      it(`hands over a visitor who asked for a person while the answer started (${path}): their request is reminded, no card`, async () => {
+        const token = await session("main");
+        const conv = await conversation(token);
+        // The run reads that the visitor does not wait (it would ask first); they press the person button before it
+        // hands over: through the model's tool, or a typed request.
+        let restore = () => {};
+        if (path === "model") answer.beforeTool = async () => void (await handoff(token, conv));
+        else restore = onAnswerStart(async () => void (await handoff(token, conv)));
+        let r;
+        try {
+          r = await ask(token, conv, path === "model" ? "Operatore, ci siete ancora?" : "operatore per favore");
+        } finally {
+          restore();
+        }
+        expect(answer.beforeTool).toBeNull();
+        expect(r.types).not.toContain("handoff.proposed");
+        expect(r.types).toContain("handoff.requested");
+        expect(r.of("message.completed")!.data.message.handoffProposed).toBeUndefined();
+        expect(r.row.offer_only).toBeNull();
+        expect(await sql`SELECT 1 FROM handoff_proposals WHERE conversation_id = ${conv}`).toHaveLength(0);
+        expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: null, handoffWaitingSince: expect.any(String), handoffExpiresAt: expect.any(String) });
+        expect((await requestedOf(conv)).map((h) => h.data.trigger)).toEqual(["visitor"]);
+        if (path === "model") {
+          const toolResult = answer.calls.at(-1)!.messages.at(-1) as { role: string; results: { content: string }[] };
+          expect(toolResult.results[0]!.content).not.toMatch(/Nothing has been sent to the team/);
+        }
+      });
+    }
 
     it("lets the visitor accept the card while the answer is still written", async () => {
       const token = await session("main");

@@ -541,7 +541,8 @@ export class RunExecutor {
       // Ask the visitor before passing them to a person (1.0.47): the run offers one (handoff.proposed, the card) and
       // the visitor's "yes" asks for them; nothing reaches the team before. Not while they already wait for one: asking
       // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm). That
-      // is read here for the prompt and the tool, and decided again on the locked conversation when the run hands over.
+      // is read here for the prompt and the tool, and decided again on the locked conversation when the run hands over
+      // or offers a person: the visitor may have asked (the person button) or stopped waiting meanwhile.
       const askFirst = a.handoff.enabled && handoffOf(a.handoff).confirm!;
       const confirm =
         askFirst && !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
@@ -557,13 +558,10 @@ export class RunExecutor {
         await send("handoff.proposed", { messageId: assistantMsg.id, question: card.question, line: card.line, yes: card.yes, no: card.no, lang: spoken.language });
       };
       const onHandoff = async (reason: string): Promise<string> => {
-        if (confirm) {
-          await propose(reason || null);
-          return proposalResult(answerIn);
-        }
         const asked = { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant" as const, subject: job.subject, context: job.context ?? null, language: spoken };
-        // Asking first, the visitor waited when the run started: only their open request is reminded. When it ended
-        // meanwhile (cancelled, at the limit, closed), nothing reaches the team: they are offered a person instead.
+        // Asking first, nothing reaches the team before «Sì»: an open request on the locked conversation (the visitor
+        // waits now, also when they pressed the person button while this answer was written) is only reminded. Without
+        // one (none, or it ended meanwhile: cancelled, at the limit, closed) the visitor is offered a person instead.
         const r = askFirst
           ? await requestHandoff({ sql, models, log: this.log, bus: this.bus }, { ...asked, onlyOpen: true })
           : await requestHandoff({ sql, models, log: this.log, bus: this.bus }, asked);
@@ -579,10 +577,11 @@ export class RunExecutor {
       };
 
       // A message that only asks for a person is handled at once, as the handoff tool would handle it: no safety check,
-      // search or model call (see onlyAsksForPerson). With `confirm` the visitor is offered a person (the card; no
-      // tokens), else handed over. Not with a blocked term (refused below), with attachments (a model reads them), or
-      // when the card or the handoff message would be in another language than the visitor's (the model writes in theirs).
-      // Asking first, the card may be shown, also to a visitor who waits (when their request ended meanwhile).
+      // search or model call (see onlyAsksForPerson). Asking first, the visitor is offered a person (the card; no
+      // tokens) unless their request is open then (it is reminded), else handed over. Not with a blocked term (refused
+      // below), with attachments (a model reads them), or when the card or the handoff message would be in another
+      // language than the visitor's (the model writes in theirs). Asking first, the card may be shown, also to a visitor
+      // who waited when the run started (when their request ended meanwhile).
       const foreign = (askFirst && spoken.found !== null && languageOf(spoken.found) !== spoken.language) || (!confirm && handoffForeign(a, spoken, handoffMessage(a, spoken)));
       if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !foreign) {
         await this.endIfPaused(job);
