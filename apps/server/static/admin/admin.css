@@ -156,6 +156,7 @@ label.check.parts > code{overflow-wrap:anywhere}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 /* Under a status: a line that says what it means, and its action (a refused list, a read in part). A variable with a default, for the tokens to come. */
 .status-line{margin-top:var(--space-xs,.375rem)}
+.status-line>div+div{margin-top:var(--space-xs,.375rem)}
 .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:500;background:var(--code);color:var(--muted);white-space:nowrap}
 .badge.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--panel))}
 .badge.bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--panel))}

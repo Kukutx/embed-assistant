@@ -1233,9 +1233,10 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     if (req.url === "/site/") return html("Comune", `<p>La pagina iniziale del sito, con i suoi uffici.</p>${[1, 2, 3, 4].map((n) => `<a href="/site/ufficio-${n}">Ufficio ${n}</a>`).join(" ")}`);
     const office = /^\/site\/ufficio-(\d)$/.exec(req.url);
     if (office) return html(`Ufficio ${office[1]}`, `<p>Orari e contatti dell'ufficio numero ${office[1]} del Comune.</p>`);
-    // Services: one of the two pages the start page links answers an error.
-    if (req.url === "/servizi/") return html("Servizi", `<p>I servizi del Comune per i cittadini.</p><a href="/servizi/anagrafe">Anagrafe</a> <a href="/servizi/tributi">Tributi</a>`);
+    // Services: one of the pages the start page links answers an error, and one is too large to read whole.
+    if (req.url === "/servizi/") return html("Servizi", `<p>I servizi del Comune per i cittadini.</p><a href="/servizi/anagrafe">Anagrafe</a> <a href="/servizi/tributi">Tributi</a> <a href="/servizi/albo">Albo</a>`);
     if (req.url === "/servizi/tributi") return res.writeHead(500).end("error");
+    if (req.url === "/servizi/albo") return html("Albo", `<p>Tutti gli atti pubblicati dal Comune, in una sola pagina.</p>${"<i></i>".repeat(100_001)}<a href="/servizi/atto-1">Atto 1</a>`);
     if (req.url === "/servizi/anagrafe") return html("Anagrafe", "<p>Carta d'identità, residenza e certificati: orari e documenti.</p>");
     res.writeHead(404).end();
   });
@@ -1280,7 +1281,10 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     });
     const services = `Servizi ${stamp}`;
     const servicesId = await create({ name: services, type: "website", url: `${base}/servizi/` });
-    expect(await synced(servicesId)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "sitemap_unread" }, { code: "pages_unread", params: { count: 1 } }] });
+    expect(await synced(servicesId)).toMatchObject({
+      status: "succeeded",
+      syncNotes: [{ code: "sitemap_unread" }, { code: "pages_unread", params: { count: 1 } }, { code: "pages_cut", params: { count: 1, linked: 1, url: `${base}/servizi/albo` } }],
+    });
 
     const expectations = {
       en: {
@@ -1289,6 +1293,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         note: "The last sync stopped at the page limit (3) with more pages found: nothing was removed. Raise Max pages or narrow the start address.",
         unread: "A sitemap the site lists could not be read: nothing was removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.",
         pages: "A page could not be read, so the pages linked only from it were not reached: nothing was removed. Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.",
+        cut: "A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing was removed. If the rest is needed, ask whoever runs the site to split the page.",
         health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
         refused: (name) => `The knowledge source "${name}" lists much less than before`,
         badges: ["list to accept", "updated in part"],
@@ -1299,6 +1304,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         note: "L'ultimo aggiornamento si è fermato al numero massimo di pagine (3) e ne ha trovate altre: non è stato eliminato nulla. Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico.",
         unread: "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.",
         pages: "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.",
+        cut: "Una pagina è troppo grande per essere letta per intero: nella base di conoscenza c'è solo la parte iniziale. Le pagine collegate solo dal resto della pagina non sono state raggiunte, quindi non è stato eliminato nulla. Se serve anche il resto, chiedi a chi gestisce il sito di dividere la pagina.",
         health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
         refused: (name) => `La fonte «${name}» elenca molto meno di prima`,
         badges: ["elenco da accettare", "aggiornata in parte"],
@@ -1310,6 +1316,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         unread: "无法读取网站列出的一个站点地图：未删除任何内容。请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
         // Chinese has no singular: one page takes the sentence with the number.
         pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
+        cut: "有 1 个页面过大，无法完整读取：知识库中只有其开头部分。仅从其余部分链接的页面未被访问，因此未删除任何内容。如需其余内容，请联系网站管理员拆分相关页面。",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
         refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
         badges: ["列表待接受", "部分更新"],
@@ -1328,6 +1335,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       // The server's own words stay folded under the technical details.
       await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
       await expect(p.getByRole("row").filter({ hasText: services })).toContainText(t.pages);
+      // The page read in part, with its address, so that the site can be asked about that page.
+      await expect(p.getByRole("row").filter({ hasText: services })).toContainText(`${t.cut}${base}/servizi/albo`);
       // Synced, but not all of it: amber, as Overview says, not the green of a complete sync.
       await expect(p.getByRole("row").filter({ hasText: news }).locator(".badge.warn")).toHaveText(t.badges[0]);
       await expect(p.getByRole("row").filter({ hasText: held }).locator(".badge.warn")).toHaveText(t.badges[0]);

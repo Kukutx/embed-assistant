@@ -154,8 +154,13 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
   }
   if (code === "pages_cut") {
     // On a website whose links are followed, the pages linked only from the rest of the page were not reached, and stay.
+    // `url`: the (first) page read in part.
     const count = fmtNumber(params.count);
-    const todo = tx("Ask whoever runs the site to split the page into smaller pages.");
+    const todo = plural(
+      params.count,
+      tx("If the rest is needed, ask whoever runs the site to split the page."),
+      tx("If the rest is needed, ask whoever runs the site to split the pages."),
+    );
     if (!params.linked) {
       return {
         said: plural(
@@ -164,21 +169,23 @@ export function partialRead(code, type, params = {}, goneRemoved = false) {
           tx("{0} pages are too large to read whole: only their beginning is in the knowledge.", count),
         ),
         todo,
+        url: params.url,
       };
     }
     return {
       said: goneRemoved
         ? plural(
             params.count,
-            tx("A page is too large to read whole: only its beginning was read, so the pages linked only from the rest were not reached: nothing else was removed."),
-            tx("{0} pages are too large to read whole: only their beginning was read, so the pages linked only from the rest were not reached: nothing else was removed.", count),
+            tx("A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing else was removed."),
+            tx("{0} pages are too large to read whole: only their beginning is in the knowledge. The pages linked only from the rest of them were not reached, so nothing else was removed.", count),
           )
         : plural(
             params.count,
-            tx("A page is too large to read whole: only its beginning was read, so the pages linked only from the rest were not reached: nothing was removed."),
-            tx("{0} pages are too large to read whole: only their beginning was read, so the pages linked only from the rest were not reached: nothing was removed.", count),
+            tx("A page is too large to read whole: only its beginning is in the knowledge. The pages linked only from the rest of it were not reached, so nothing was removed."),
+            tx("{0} pages are too large to read whole: only their beginning is in the knowledge. The pages linked only from the rest of them were not reached, so nothing was removed.", count),
           ),
       todo,
+      url: params.url,
     };
   }
   if (code !== "page_limit") return null;
@@ -1026,10 +1033,8 @@ function uploadProblem(r) {
     case "file_unreadable":
       return tx("The file could not be read: it may be damaged or protected by a password, or have no text in it.");
     case "file_too_large":
-      if (r.pageLimits) {
-        const { chars, elements, texts } = r.pageLimits;
-        return tx("The file is too large to read whole (at most {0} characters of HTML, scripts, styles, comments and noscript aside, {1} elements and {2} texts between tags): split it into smaller files.", fmtNumber(chars), fmtNumber(elements), fmtNumber(texts));
-      }
+      // The limits themselves (`pageLimits`) are in the server's words under Technical details.
+      if (r.pageLimits) return tx("The file has too much content to read whole: split it into smaller files.");
       return r.limit ? tx("The file is too large (at most {0}).", fmtBytes(r.limit)) : tx("The file is too large.");
     default:
       return null;
@@ -1053,7 +1058,7 @@ function uploadDialog(s) {
             out.replaceChildren(
               h(
                 "table",
-                {},
+                { class: "stacked" },
                 headRow(tx("File"), tx("Result"), tx("Title")),
                 h(
                   "tbody",
@@ -1062,15 +1067,16 @@ function uploadDialog(s) {
                     h(
                       "tr",
                       {},
-                      h("td", { dir: "auto", text: r.name }),
+                      // A name breaks only where it does not fit, not to make room for the technical details.
+                      h("td", { dir: "auto", "data-label": tx("File"), style: "overflow-wrap:break-word", text: r.name }),
                       h(
                         "td",
-                        {},
+                        { "data-label": tx("Result") },
                         r.error
-                          ? h("div", { class: "bad" }, uploadProblem(r) ?? tx("This file could not be added."), uploadProblem(r) ? null : technicalDetails(r.error))
+                          ? h("div", { class: "bad" }, uploadProblem(r) ?? tx("This file could not be added."), uploadProblem(r) && !r.pageLimits ? null : technicalDetails(r.error))
                           : h("span", { class: "badge ok", text: r.changed ? tx("saved") : tx("unchanged") }),
                       ),
-                      h("td", { class: "small muted", dir: "auto", text: r.title ?? "" }),
+                      h("td", { class: "small muted", dir: "auto", "data-label": r.title ? tx("Title") : "", text: r.title ?? "" }),
                     ),
                   ),
                 ),

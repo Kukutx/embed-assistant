@@ -807,9 +807,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     /**
      * Pages larger than a sync reads whole (HTML_LIMITS): only their beginning was read. On a website, those whose
      * links are followed hide the pages linked only from the rest (`cutLinks`); the others only miss their own rest.
+     * The address of the first of each, for the console to name.
      */
     let cut = 0;
     let cutLinks = 0;
+    let cutUrl: string | null = null;
+    let cutLinksUrl: string | null = null;
     /** A page was refused for being on a private network (INGEST_ALLOW_PRIVATE_NETWORKS is off). */
     let privateRefused = false;
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
@@ -833,8 +836,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const readBeginning = () => {
       if (!cut) return;
       notes.push(`read only the beginning of ${cut} page(s) too large to read whole (${tooLarge})`);
-      partialNotes.push({ code: "pages_cut", params: { count: cut } });
-      deps.log.warn({ sourceId, note: "pages_cut", count: cut }, "ingest: pages too large to read whole were read in part");
+      partialNotes.push({ code: "pages_cut", params: { count: cut, ...(cutUrl ? { url: cutUrl } : {}) } });
+      deps.log.warn({ sourceId, note: "pages_cut", count: cut, url: cutUrl }, "ingest: pages too large to read whole were read in part");
     };
     /** List sources: what the read listed (different items), and what it is measured against (set by judgeList). */
     let listed = null as { items: number; baseline: ListBaseline | null; scope: string; partial: string | null } | null;
@@ -961,8 +964,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         }
         // A page read in part: its stored text, and on a website the links in the rest (unless it asks that none be
         // followed), are missing.
-        if (page.truncated && startUrl && !page.nofollow) cutLinks++;
-        else if (page.truncated && storedHash) cut++;
+        if (page.truncated && startUrl && !page.nofollow) {
+          cutLinks++;
+          cutLinksUrl ??= res.url;
+        } else if (page.truncated && storedHash) {
+          cut++;
+          cutUrl ??= res.url;
+        }
         // Which document the page stored is always remembered (a later failure of this url keeps it);
         // its validators only for a page read without a redirect, with all its links (not one read in part).
         const links = page.links ?? [];
@@ -1107,7 +1115,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       if (cutLinks) {
         readPart(`the rest of the ${cutLinks + cut} page(s) too large to read whole (${tooLarge}) and the pages linked only from there`, {
           code: "pages_cut",
-          params: { count: cutLinks + cut, linked: cutLinks },
+          params: { count: cutLinks + cut, linked: cutLinks, ...(cutLinksUrl ? { url: cutLinksUrl } : {}) },
         });
       } else readBeginning();
     } else {

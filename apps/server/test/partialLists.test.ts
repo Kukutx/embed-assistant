@@ -635,12 +635,13 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     site.bigWebsite = ["a1"];
     for (let i = 0; i < 2; i++) {
       const big = await sync(id);
-      expect(big).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1 } }] });
+      // The note names the page read in part, as the site's own address.
+      expect(big).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1, url: `${base}/w/a1` } }] });
       expect(big.lastError).toBe("could not read the rest of the 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts) and the pages linked only from there, so nothing was removed");
       expect(await docs(id)).toEqual(all);
     }
     expect(await text("a1")).toContain("grown too large to read whole");
-    expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { type: "website", reason: "pages_cut", count: 1, linked: 1 } }]);
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { type: "website", reason: "pages_cut", count: 1, linked: 1, url: `${base}/w/a1` } }]);
     // One that stores nothing (noindex) still hides the pages linked from its rest.
     site.bigNoindex = ["a1"];
     expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 1, linked: 1 } }] });
@@ -652,14 +653,14 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(begun).toMatchObject({
       status: "succeeded",
       lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts)",
-      syncNotes: [{ code: "pages_cut", params: { count: 1 } }],
+      syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/w/a1` } }],
     });
     expect(begun.syncNotes[0]!.params).not.toHaveProperty("linked");
     expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
     expect(await text("a1")).toContain("grown too large to read whole");
-    // With another whose links are followed, both count, and nothing is removed.
+    // With another whose links are followed, both count, and nothing is removed; the note names the one that hides pages.
     site.bigWebsite = ["a0", "a1"];
-    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 2, linked: 1 } }] });
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_cut", params: { count: 2, linked: 1, url: `${base}/w/a0` } }] });
     expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01"]);
     site.bigFollowNone = [];
     site.bigWebsite = [];
@@ -686,7 +687,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(await sync(list)).toMatchObject({
       status: "succeeded",
       lastError: "read only the beginning of 1 page(s) too large to read whole (more than 8388608 characters of HTML (scripts, styles, comments and noscript aside), 100000 elements or 200000 texts)",
-      syncNotes: [{ code: "pages_cut", params: { count: 1 } }],
+      syncNotes: [{ code: "pages_cut", params: { count: 1, url: `${base}/p/2` } }],
     });
     expect(await docs(list)).toEqual(["1", "2"]);
     site.bigPages = [];
