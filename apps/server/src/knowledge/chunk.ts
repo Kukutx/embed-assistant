@@ -6,12 +6,15 @@ export interface Chunk {
 /**
  * How documents are cut into passages and what each passage stores. Raise it with any change to either: it is part
  * of every document's hash and of what a sync's validators belong to (ingest.ts), so every document is chunked again
- * once, also those of sources that answer 304 Not Modified. 1: until 1.0.45 (not in the hash); 2: 1.0.46.
+ * once, also those of sources that answer 304 Not Modified. 1: until 1.0.45 (not in the hash); 2: pre-release builds
+ * of 1.0.46 only; 3: 1.0.46 (from 1.0.45 one rebuild either way; passages whose text is unchanged keep their vectors).
  */
-export const CHUNKER_VERSION = 2;
+export const CHUNKER_VERSION = 3;
 
 const TARGET = 1100;
 const MAX = 1600;
+/** A piece shorter than this is not left as a passage of its own before a sentence that does not fit beside it. */
+const SHORT = 200;
 
 interface Heading {
   level: number;
@@ -229,7 +232,10 @@ function splitLong(p: string): string[] {
   };
   for (let start = 0, end = 0; start < n; start = end) {
     end = sentenceEnd(start);
-    if (to > from && to - from + end - start > TARGET) flush();
+    // A piece is closed before a sentence that would take it past TARGET, unless it is short: then it goes with the
+    // sentence when both fit within MAX, or with the first words of a sentence longer than MAX, cut word by word.
+    const short = to - from < SHORT && (end - start > MAX || to - from + end - start <= MAX);
+    if (to > from && to - from + end - start > TARGET && !short) flush();
     if (end - start <= MAX) {
       add(start, end);
       continue;
