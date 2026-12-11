@@ -7,7 +7,10 @@
  * schema is dropped and recreated); skipped otherwise. Confirm off: handoffAtOnce.test.ts, unchanged from 1.0.46.
  */
 import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import { getRequestListener } from "@hono/node-server";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -52,21 +55,33 @@ const IT = {
   busy: "In questo momento gli operatori sono tutti occupati. Puoi continuare a scrivere qui all'assistente.",
 };
 
-/** Calls the handoff tool when asked for an operator, then answers what else was asked. */
+/**
+ * Calls the handoff tool when asked for an operator, then answers what else was asked. `beforeTool` and `afterTool`
+ * run once, just before the tool call and as the answer goes on after it: what happens while the model writes.
+ */
 class AnswerModel implements ChatModel {
   readonly id = "answer";
   readonly provider = "test";
   readonly model = "answer";
   readonly calls: ChatRequest[] = [];
+  beforeTool: (() => Promise<void>) | null = null;
+  afterTool: (() => Promise<void>) | null = null;
   available() {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     this.calls.push(req);
     const last = req.messages.at(-1)!;
+    const once = async (hook: "beforeTool" | "afterTool") => {
+      const h = this[hook];
+      this[hook] = null;
+      if (h) await h();
+    };
     if (last.role === "tool") {
+      await once("afterTool");
       if (/passaporto/i.test(req.question)) yield { type: "text", text: "Servono un documento e due foto." };
     } else if (req.tools?.some((t) => t.name === HANDOFF_TOOL) && /operat/i.test(req.question) && !/\bnon\b/i.test(req.question)) {
+      await once("beforeTool");
       yield { type: "tool_call", call: { id: `call-${this.calls.length}`, name: HANDOFF_TOOL, input: { reason: "wants a person" } } };
     } else yield { type: "text", text: "Risposta." };
     yield { type: "usage", inputTokens: 1000, outputTokens: 50 };
@@ -156,6 +171,51 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
   /** The wait of a conversation ends now (instead of waiting its minutes). */
   const dueNow = (conv: string) => sql`UPDATE handoff_waits SET expires_at = now() - interval '1 second' WHERE conversation_id = ${conv}`;
   const round = (db: Sql = sql) => expireWaits({ sql: db, bus: s.bus, log });
+  /** Until `count` statements with `text` wait for a lock another connection holds. */
+  const waitForLock = async (text: string, count = 1) => {
+    for (let i = 0; i < 200; i++) {
+      const [w] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND strpos(query, ${text}) > 0`;
+      if (w!.n >= count) return;
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    throw new Error(`nothing waits on a lock: ${text}`);
+  };
+  /** Holds the conversation's row lock (as a request or a round in progress would) until the returned release. */
+  const holdConversation = async (conv: string) => {
+    let release!: () => void;
+    const released = new Promise<void>((ok) => (release = ok));
+    let held!: () => void;
+    const isHeld = new Promise<void>((ok) => (held = ok));
+    const done = other.begin(async (tx) => {
+      await tx`SELECT id FROM conversations WHERE id = ${conv} FOR UPDATE`;
+      held();
+      await released;
+    });
+    await isHeld;
+    return async () => {
+      release();
+      await done;
+    };
+  };
+  /**
+   * Runs `hook` once, when a run is about to tell its client that the answer starts: after the run read whether the
+   * visitor waits, before a typed request is handled.
+   */
+  const onAnswerStart = (hook: () => Promise<void>) => {
+    const bus = s.bus as unknown as { append: (...args: unknown[]) => Promise<unknown> };
+    const append = bus.append;
+    bus.append = async function (this: unknown, ...args: unknown[]) {
+      if (args[2] === "message.started") {
+        delete (bus as { append?: unknown }).append;
+        await hook();
+      }
+      return append.apply(this, args);
+    };
+    return () => void delete (bus as { append?: unknown }).append;
+  };
+  const cancel = (token: string, conv: string) => json(req("POST", `/v1/conversations/${conv}/handoff/cancel`, { token }), 200);
+  const requestedOf = async (conv: string) => (await hooks("handoff.requested")).filter((h) => h.data.conversation.id === conv);
   /** Conversation events stored for a conversation, of one type. */
   const convEvents = async (conv: string) => (await s.bus.conversationSince(conv, 0)).map((e) => ({ type: e.type, data: e.data as Record<string, any> }));
 
@@ -286,6 +346,10 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(transcript.map((m) => [m.role, m.handoffProposed ?? null])).toEqual([["user", null], ["assistant", true]]);
       const trace = (await admin("GET", `/conversations/${conv}/runs`, undefined, 200)).items[0];
       expect(trace).toMatchObject({ handoff: false, handoffProposed: true });
+      // The export, for staff reading it: the empty answer was the card.
+      const exported = await (await req("GET", "/v1/admin/conversations/export?days=1", { token: adminKey, origin: null })).text();
+      const line = exported.trim().split("\n").map((l) => JSON.parse(l) as { id: string; messages: { role: string; handoffProposed?: true }[] }).find((l) => l.id === conv)!;
+      expect(line.messages.map((m) => [m.role, m.handoffProposed ?? null])).toEqual([["user", null], ["assistant", true]]);
 
       // "Yes": the request takes the visitor's words, asked during the answer; the wait has its limit.
       const before = Date.now();
@@ -341,12 +405,25 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(await visitorConv(token, conv)).toMatchObject({ handoffRequestedAt: first.requestedAt, handoffExpiresAt: first.expiresAt });
     });
 
-    it("lets one-off answers (preview, quality tests, MCP) show the card's question, with the offer's tool result", async () => {
+    it("lets the model answer a typed request when the card would not be in the visitor's language", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      // Russian: a language the server has no texts for, so the card would be in another one.
+      await ask(token, conv, "Как получить паспорт в Италии?");
+      const r = await counting(() => ask(token, conv, "operator please"));
+      expect(r.answerCalls).toBeGreaterThan(0);
+      expect(r.out.row.input_tokens).toBeGreaterThan(0);
+    });
+
+    it("lets one-off answers (preview, quality tests, MCP) answer as 1.0.46: the handoff message and the link, no card nobody could accept", async () => {
       const assistant = (await getAssistant(sql, tenantId, sites.main!.assistantId))!;
       const once = await answerOnce({ sql, models: s.models, log }, { tenantId, assistant, question: "Vorrei parlare con un operatore", access: ["public"] });
-      expect(once).toMatchObject({ handoff: true, answer: IT.question });
-      const toolResult = answer.calls.at(-1)!.messages.at(-1) as { role: string; results: { content: string }[] };
-      expect(toolResult.results[0]!.content).toMatch(/Nothing has been sent to the team/);
+      expect(once).toMatchObject({ handoff: true, answer: `${HANDOFF.message}\n\n${HANDOFF.url}` });
+      const asked = answer.calls.at(-1)!;
+      const toolResult = asked.messages.at(-1) as { role: string; results: { content: string }[] };
+      expect(toolResult.results[0]!.content).not.toMatch(/card|Nothing has been sent/);
+      expect(asked.system).not.toMatch(/card/);
+      expect(asked.tools!.find((t) => t.name === HANDOFF_TOOL)!.description).not.toMatch(/^Offer the user a person/);
     });
 
     it("keeps the handoff at once with confirm off", async () => {
@@ -413,18 +490,29 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(await round()).toBe(0);
       expect(await visitorConv(token, conv)).toMatchObject({ mode: "human", agentName: "Giulia", handoffEnded: null });
 
-      // A take-over holding the conversation while the limit passes: the round leaves it, then the person has it.
+      // A take-over in progress as the limit passes: the console's own take-over holds the conversation (kept from
+      // finishing by a lock on its wait row); the round leaves it, then the person has it.
       const conv2 = await conversation(token);
       await handoff(token, conv2);
       await dueNow(conv2);
-      await other.begin(async (tx) => {
-        await tx`SELECT id FROM conversations WHERE id = ${conv2} FOR UPDATE`;
-        expect(await round()).toBe(0);
-        await tx`UPDATE conversations SET mode = 'human', assignee_name = 'Marco', assigned_at = now() WHERE id = ${conv2}`;
-        await tx`DELETE FROM handoff_waits WHERE conversation_id = ${conv2}`;
+      let release!: () => void;
+      const released = new Promise<void>((ok) => (release = ok));
+      let held!: () => void;
+      const isHeld = new Promise<void>((ok) => (held = ok));
+      const holder = other.begin(async (tx) => {
+        await tx`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv2} FOR UPDATE`;
+        held();
+        await released;
       });
+      await isHeld;
+      const joining = admin("POST", `/conversations/${conv2}/assign`, { displayName: "Marco" }, 200);
+      await waitForLock("DELETE FROM handoff_waits");
       expect(await round()).toBe(0);
-      expect(await visitorConv(token, conv2)).toMatchObject({ mode: "human", handoffEnded: null });
+      release();
+      await holder;
+      await joining;
+      expect(await round()).toBe(0);
+      expect(await visitorConv(token, conv2)).toMatchObject({ mode: "human", agentName: "Marco", handoffEnded: null });
       expect((await hooks("handoff.expired")).some((h) => [conv, conv2].includes(h.data.conversation.id))).toBe(false);
     });
 
@@ -457,7 +545,42 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(await round()).toBe(0);
       expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(0);
       expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null });
-      expect((await visitorConv(token, conv)).handoffWaitingSince).toEqual(expect.any(String));
+      const now = await visitorConv(token, conv);
+      expect(now.handoffWaitingSince).toEqual(expect.any(String));
+      // Its request has no time of its own: the visitor asked at its handoff_at.
+      expect(now).toMatchObject({ handoffAskedAt: now.handoffRequestedAt, handoffWaitingSince: now.handoffRequestedAt });
+    });
+
+    it("never ends the wait of a visitor a person joined on a server of the previous version, which leaves its row", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      await handoff(token, conv);
+      // 1.0.46's take-over during a rolling update: it knows nothing of handoff_waits.
+      await sql`UPDATE conversations SET mode = 'human', assignee_name = 'Marco', assigned_at = now(), handoff_resolved_at = NULL, handoff_released_at = NULL WHERE id = ${conv}`;
+      await dueNow(conv);
+      expect(await round()).toBe(0);
+      expect(await visitorConv(token, conv)).toMatchObject({ mode: "human", agentName: "Marco", handoffEnded: null });
+      expect((await hooks("handoff.expired")).some((h) => h.data.conversation.id === conv)).toBe(false);
+      // The round clears the row it left.
+      expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(0);
+    });
+
+    it("reads a request the team closed as closed by the team, also after an earlier one expired or was cancelled", async () => {
+      const token = await session("main");
+      for (const end of ["expired", "cancelled"]) {
+        const conv = await conversation(token);
+        await handoff(token, conv);
+        if (end === "expired") {
+          await dueNow(conv);
+          await round();
+        } else await cancel(token, conv);
+        expect((await visitorConv(token, conv)).handoffEnded).toBe(end);
+        await handoff(token, conv);
+        expect((await visitorConv(token, conv)).handoffEnded).toBeNull();
+        await admin("POST", `/conversations/${conv}/release`, { resolve: true }, 200);
+        expect((await visitorConv(token, conv)).handoffEnded).toBe("resolved");
+        expect((await admin("GET", `/conversations/${conv}`, undefined, 200)).handoffEnded).toBe("resolved");
+      }
     });
 
     it("lets a person who joins after the limit still write to the visitor", async () => {
@@ -528,7 +651,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       const inbox = (c: string) => admin("GET", `/conversations/${c}`, undefined, 200);
       /** The request was made `secs` seconds earlier. */
       const askedAgo = async (c: string, secs: number) => {
-        await sql`UPDATE conversations SET handoff_at = handoff_at - make_interval(secs => ${secs}) WHERE id = ${c}`;
+        await sql`UPDATE conversations SET handoff_at = handoff_at - make_interval(secs => ${secs}), handoff_asked_at = handoff_asked_at - make_interval(secs => ${secs}) WHERE id = ${c}`;
         await sql`UPDATE handoff_waits SET requested_at = requested_at - make_interval(secs => ${secs}) WHERE conversation_id = ${c}`;
       };
       // Never asked.
@@ -575,6 +698,179 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(untilClosed).toBeLessThan(40);
       await handoff(token, closed);
       expect(await inbox(closed)).toMatchObject({ handoffEnded: null, handoffWaitedSeconds: null });
+    });
+  });
+
+  describe("on the server's clock", () => {
+    it("tells when the visitor asked and when the request ended; after a hand-back they wait from asking again", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      expect(await visitorConv(token, conv)).toMatchObject({ handoffAskedAt: null, handoffEndedAt: null, handoffWaitingSince: null });
+      const first = await handoff(token, conv);
+      let c = await visitorConv(token, conv);
+      expect(c).toMatchObject({ handoffAskedAt: first.requestedAt, handoffWaitingSince: first.requestedAt, handoffEndedAt: null });
+      expect(Date.parse(first.expiresAt) - Date.parse(c.handoffAskedAt)).toBe(3 * 60_000);
+
+      // A person joins, then hands it back: ended at the hand-back; when the visitor asked stays.
+      await admin("POST", `/conversations/${conv}/assign`, { displayName: "Giulia" }, 200);
+      const back = await admin("POST", `/conversations/${conv}/release`, { resolve: false }, 200);
+      c = await visitorConv(token, conv);
+      expect(c).toMatchObject({ handoffEnded: "released", handoffEndedAt: back.handoffReleasedAt, handoffAskedAt: first.requestedAt, handoffWaitingSince: null });
+
+      // Asked again ten minutes after the hand-back: the inbox keeps the hand-back time, the visitor waits from now.
+      await sql`UPDATE conversations SET handoff_at = handoff_at - interval '20 minutes', handoff_asked_at = handoff_asked_at - interval '20 minutes',
+        handoff_released_at = handoff_released_at - interval '10 minutes' WHERE id = ${conv}`;
+      const again = await handoff(token, conv);
+      c = await visitorConv(token, conv);
+      expect(c.handoffEnded).toBeNull();
+      expect(Math.abs(Date.now() - Date.parse(c.handoffAskedAt))).toBeLessThan(5_000);
+      expect(c.handoffWaitingSince).toBe(c.handoffAskedAt);
+      expect(Date.parse(again.expiresAt) - Date.parse(c.handoffAskedAt)).toBe(3 * 60_000);
+      expect(Date.parse(c.handoffAskedAt) - Date.parse(c.handoffRequestedAt)).toBeGreaterThan(9 * 60_000);
+      expect((await admin("GET", `/conversations/${conv}`, undefined, 200)).waitingSince).toBe(c.handoffRequestedAt);
+
+      // It ends at the limit: ended at the close; waited from asking again, not from the hand-back.
+      await dueNow(conv);
+      expect(await round()).toBe(1);
+      c = await visitorConv(token, conv);
+      expect(c).toMatchObject({ handoffEnded: "expired", handoffEndedAt: expect.any(String) });
+      const sent = (await hooks("handoff.expired")).find((h) => h.data.conversation.id === conv)!;
+      expect(sent.data).toMatchObject({ requestedAt: c.handoffRequestedAt, endedAt: c.handoffEndedAt });
+      expect(sent.data.waitedSeconds).toBeLessThan(60);
+      expect((await admin("GET", `/conversations/${conv}`, undefined, 200)).handoffWaitedSeconds).toBe(sent.data.waitedSeconds);
+      const updated = (await convEvents(conv)).filter((e) => e.type === "conversation.updated").at(-1)!;
+      expect(updated.data.conversation).toMatchObject({ handoffEnded: "expired", handoffEndedAt: c.handoffEndedAt, handoffAskedAt: c.handoffAskedAt });
+
+      // Cancelled: ended at the cancel, also in the cancel's answer.
+      await handoff(token, conv);
+      const cancelled = await cancel(token, conv);
+      expect(cancelled).toMatchObject({ handoffEnded: "cancelled", handoffEndedAt: expect.any(String) });
+      expect(Date.parse(cancelled.handoffEndedAt)).toBeGreaterThanOrEqual(Date.parse(cancelled.handoffAskedAt));
+    });
+
+    it("lets a widget on another site read the server's time from each answer", async () => {
+      const server = createServer(getRequestListener(app.fetch));
+      await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+      try {
+        const token = await session("main");
+        const conv = await conversation(token);
+        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/conversations/${conv}`, {
+          headers: { origin: ORIGIN, authorization: `Bearer ${token}` },
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+        expect(res.headers.get("access-control-expose-headers")!.split(/,\s*/)).toContain("date");
+        expect(Math.abs(Date.parse(res.headers.get("date")!) - Date.now())).toBeLessThan(5_000);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((ok) => server.close(ok));
+      }
+    });
+  });
+
+  describe("at the same time", () => {
+    for (const end of ["cancelled", "expired"] as const) {
+      it(`reminds the team only of an open request: one ${end} while the model writes is not asked again, the visitor gets the card`, async () => {
+        const token = await session("main");
+        const conv = await conversation(token);
+        await handoff(token, conv);
+        // The run reads that the visitor waits (the tool hands over); the request ends just before the model calls it.
+        answer.beforeTool = async () => {
+          if (end === "cancelled") await cancel(token, conv);
+          else {
+            await dueNow(conv);
+            expect(await round()).toBe(1);
+          }
+        };
+        const r = await ask(token, conv, "Operatore, ci siete ancora?");
+        expect(answer.beforeTool).toBeNull();
+        expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: end, handoffWaitingSince: null, handoffExpiresAt: null });
+        expect(await requestedOf(conv)).toHaveLength(1);
+        expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(0);
+        expect(r.types).toContain("handoff.proposed");
+        expect(r.types).not.toContain("handoff.requested");
+        expect(r.of("message.completed")!.data.message.handoffProposed).toBe(true);
+        expect(r.row.offer_only).toBe(true);
+        const toolResult = answer.calls.at(-1)!.messages.at(-1) as { role: string; results: { content: string }[] };
+        expect(toolResult.results[0]!.content).toMatch(/Nothing has been sent to the team/);
+        // The card can be accepted: a new request, asked by the visitor's "yes".
+        const yes = await handoff(token, conv, { proposalId: r.of("handoff.proposed")!.data.messageId });
+        expect(yes.expiresAt).toEqual(expect.any(String));
+        expect((await requestedOf(conv)).map((h) => h.data.trigger)).toEqual(["visitor", "assistant"]);
+      });
+    }
+
+    it("reminds the team only of an open request: a typed one whose wait ends between the run's check and its hand-over gets the card", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      await handoff(token, conv);
+      const restore = onAnswerStart(async () => {
+        await dueNow(conv);
+        expect(await round()).toBe(1);
+      });
+      try {
+        const r = await counting(() => ask(token, conv, "operatore per favore"));
+        expect([r.answerCalls, r.searches]).toEqual([0, 0]);
+        expect(r.out.types).toEqual(["run.started", "message.started", "handoff.proposed", "message.completed", "run.completed"]);
+        expect(r.out.row.offer_only).toBe(true);
+      } finally {
+        restore();
+      }
+      expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: "expired", handoffWaitingSince: null });
+      expect(await requestedOf(conv)).toHaveLength(1);
+    });
+
+    it("lets the visitor accept the card while the answer is still written", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      let accepted: { status: number; body: Record<string, any> } | null = null;
+      // As a client following the events: the card shows on handoff.proposed, before the answer is complete.
+      answer.afterTool = async () => {
+        const [run] = await sql<{ id: string }[]>`SELECT id FROM runs WHERE conversation_id = ${conv} ORDER BY created_at DESC LIMIT 1`;
+        const proposed = (await s.bus.since(run!.id, 0)).find((e) => e.type === "handoff.proposed");
+        const res = await req("POST", `/v1/conversations/${conv}/handoff`, { token, body: { proposalId: (proposed?.data as { messageId?: string } | undefined)?.messageId } });
+        accepted = { status: res.status, body: (await res.json()) as Record<string, any> };
+      };
+      const r = await ask(token, conv, "Vorrei un operatore. E quali documenti servono per il passaporto?");
+      expect(accepted).toMatchObject({ status: 200, body: { expiresAt: expect.any(String) } });
+      expect(r.of("message.completed")!.data.message).toMatchObject({ content: "Servono un documento e due foto.", handoffProposed: true });
+      expect(r.row.offer_only).toBe(false);
+      expect((await requestedOf(conv)).map((h) => [h.data.trigger, h.data.reason])).toEqual([["assistant", "wants a person"]]);
+    });
+
+    it("gives «Sì» pressed several times at once one request: the same time and limit, one webhook, one event, one wait", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      const offer = await ask(token, conv, "operatore per favore");
+      const proposalId = offer.of("handoff.proposed")!.data.messageId;
+      const release = await holdConversation(conv);
+      const all = Promise.all(Array.from({ length: 4 }, () => handoff(token, conv, { proposalId })));
+      await waitForLock("AS taken", 4);
+      await release();
+      const results = await all;
+      expect(results[0]!.expiresAt).toEqual(expect.any(String));
+      expect(new Set(results.map((x) => x.expiresAt)).size).toBe(1);
+      expect(new Set(results.map((x) => x.requestedAt)).size).toBe(1);
+      expect(await requestedOf(conv)).toHaveLength(1);
+      expect((await convEvents(conv)).filter((e) => e.type === "conversation.updated")).toHaveLength(1);
+      expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(1);
+    });
+
+    it("answers cancels pressed at once in two tabs with the conversation as it is then: one webhook, one event", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      await handoff(token, conv);
+      const release = await holdConversation(conv);
+      const both = Promise.all([cancel(token, conv), cancel(token, conv)]);
+      await waitForLock("handoff_cancelled_at", 2);
+      await release();
+      const pick = (c: Record<string, any>) => ({ handoffEnded: c.handoffEnded, handoffWaitingSince: c.handoffWaitingSince, handoffExpiresAt: c.handoffExpiresAt });
+      const answers = await both;
+      const now = pick(await visitorConv(token, conv));
+      expect(now).toEqual({ handoffEnded: "cancelled", handoffWaitingSince: null, handoffExpiresAt: null });
+      for (const r of answers) expect(pick(r)).toEqual(now);
+      expect((await hooks("handoff.cancelled")).filter((h) => h.data.conversation.id === conv)).toHaveLength(1);
+      expect((await convEvents(conv)).filter((e) => e.data.conversation?.handoffEnded === "cancelled")).toHaveLength(1);
     });
   });
 });

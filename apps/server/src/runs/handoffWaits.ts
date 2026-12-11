@@ -7,7 +7,7 @@
  */
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { secondsBetween, toConversation, VISITOR_WAITING, type ConversationRow } from "../db/store.js";
+import { askedAt, secondsBetween, toConversation, VISITOR_WAITING, waitExpiry, type ConversationRow } from "../db/store.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { RunEventBus } from "./events.js";
 
@@ -39,7 +39,10 @@ export async function endWait(tx: Tx, conversationId: string): Promise<void> {
   await tx`DELETE FROM handoff_waits WHERE conversation_id = ${conversationId}`;
 }
 
-/** The `handoff.expired` and `handoff.cancelled` webhooks' data: the request, its reason, and how long the visitor waited. */
+/**
+ * The `handoff.expired` and `handoff.cancelled` webhooks' data: the request (its time in the inbox, as in
+ * handoff.requested), its reason, and how long the visitor waited, from when they asked (askedAt).
+ */
 export function endedPayload(r: ConversationRow) {
   const requested = r.handoff_at!;
   const ended = r.handoff_resolved_at!;
@@ -48,7 +51,7 @@ export function endedPayload(r: ConversationRow) {
     reason: r.handoff_reason ?? null,
     requestedAt: requested.toISOString(),
     endedAt: ended.toISOString(),
-    waitedSeconds: secondsBetween(requested, ended),
+    waitedSeconds: secondsBetween(askedAt(r) ?? requested, ended),
   };
 }
 
@@ -98,17 +101,20 @@ export async function expireWaits(deps: { sql: Sql; bus: ConversationEvents; log
  * or a person joined). Returns the conversation as it is now.
  */
 export async function cancelRequest(deps: { sql: Sql; bus: ConversationEvents; log: Logger }, conv: ConversationRow): Promise<ConversationRow> {
-  const row = await deps.sql.begin(async (tx) => {
+  const { row, cancelled } = await deps.sql.begin(async (tx) => {
     const [row] = await tx<ConversationRow[]>`
       UPDATE conversations SET handoff_resolved_at = now(), handoff_cancelled_at = now(), handoff_wait_ended_at = now(), updated_at = now()
       WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id} AND ${tx.unsafe(VISITOR_WAITING)}
       RETURNING *`;
-    if (!row) return null;
+    if (!row) {
+      // Nothing to cancel: the conversation as it is now, also when another tab's cancel or the limit ended it meanwhile.
+      const [now] = await tx<ConversationRow[]>`SELECT *, ${waitExpiry(tx)} FROM conversations WHERE tenant_id = ${conv.tenant_id} AND id = ${conv.id}`;
+      return { row: now ?? conv, cancelled: false };
+    }
     await endWait(tx, row.id);
     await emitWebhook(tx, row.tenant_id, "handoff.cancelled", endedPayload(row));
-    return row;
+    return { row: { ...row, handoff_expires_at: null }, cancelled: true };
   });
-  if (!row) return conv;
-  await announce(deps.bus, deps.log, row);
+  if (cancelled) await announce(deps.bus, deps.log, row);
   return row;
 }

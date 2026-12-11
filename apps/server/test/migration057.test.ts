@@ -43,7 +43,7 @@ describe.skipIf(!DB)("migration 057 and long transactions (postgres)", () => {
     (await sql<{ name: string }[]>`
       SELECT table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') AS name
       FROM information_schema.columns
-      WHERE table_schema = 'public' AND (column_name IN ('handoff_expired_at', 'handoff_cancelled_at', 'handoff_wait_ended_at')
+      WHERE table_schema = 'public' AND (column_name IN ('handoff_expired_at', 'handoff_cancelled_at', 'handoff_wait_ended_at', 'handoff_asked_at')
         OR table_name IN ('handoff_waits', 'handoff_proposals'))
       ORDER BY 1`).map((r) => r.name);
 
@@ -89,6 +89,7 @@ describe.skipIf(!DB)("migration 057 and long transactions (postgres)", () => {
     expect(await prepareDatabase(sql, DB!, (w) => warnings.push(w))).toEqual(readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f >= ADDED).sort());
     // No default anywhere: nothing rewritten; existing rows read as none (no wait, no offer, ended by the team).
     expect(await added()).toEqual([
+      "conversations.handoff_asked_at timestamp with time zone YES -",
       "conversations.handoff_cancelled_at timestamp with time zone YES -",
       "conversations.handoff_expired_at timestamp with time zone YES -",
       "conversations.handoff_wait_ended_at timestamp with time zone YES -",

@@ -447,8 +447,8 @@ export const Conversation = z.object({
    */
   handoffEnded: z.enum(["resolved", "released", "expired", "cancelled"]).nullable().optional(),
   /**
-   * Since when the visitor has waited for a person (1.0.47): the request, or the hand-back it went back in the queue
-   * after. null when not waiting. For the minutes waited, the same in every tab.
+   * Since when the visitor has waited for a person (1.0.47): `handoffAskedAt` while they wait; null when not waiting.
+   * For the minutes waited, the same in every tab.
    */
   handoffWaitingSince: Timestamp.nullable().optional(),
   /**
@@ -456,6 +456,17 @@ export const Conversation = z.object({
    * event). null: not waiting, or a wait without a limit (recorded outside operator hours, or asked before the upgrade).
    */
   handoffExpiresAt: Timestamp.nullable().optional(),
+  /**
+   * When the latest wait for a person started (1.0.47, the server's clock): the request, or asking again after a
+   * hand-back (`handoffRequestedAt` then keeps the hand-back time). `handoffExpiresAt` counts from it. Kept after the
+   * wait ends; null when nobody asked for a person.
+   */
+  handoffAskedAt: Timestamp.nullable().optional(),
+  /**
+   * When the latest request ended as `handoffEnded` says (1.0.47, the server's clock): when it was closed, ended at the
+   * limit or cancelled, or handed back. null while `handoffEnded` is null.
+   */
+  handoffEndedAt: Timestamp.nullable().optional(),
   /**
    * `assistant`: questions go to POST /runs. `human`: a person on the team is handling the
    * conversation; send messages with POST /messages and follow GET /events for replies.

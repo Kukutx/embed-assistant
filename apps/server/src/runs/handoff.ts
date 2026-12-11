@@ -24,7 +24,15 @@ export interface HandoffParams {
   /** The visitor's language when the caller knows it (a run); else read from the visitor's messages and these locales. */
   language?: VisitorLanguage | undefined;
   locales?: (string | null | undefined)[] | undefined;
+  /**
+   * Only remind the team of the open request, never start one or put one back in the queue (1.0.47: a run that did not
+   * ask the visitor first because they were waiting). Without an open request on the locked row nothing changes, and
+   * the result is null.
+   */
+  onlyOpen?: boolean | undefined;
 }
+
+type HandoffDeps = { sql: Sql; models: ModelRegistry; log: Logger; bus?: ConversationEvents | undefined };
 
 /** While a request is open, the team is notified again only this long after the last notification. */
 const RENOTIFY_AFTER = "10 minutes";
@@ -45,7 +53,9 @@ const RENOTIFY_AFTER = "10 minutes";
  * outside the operator hours; an open one keeps its limit. Either starts a wait that every open tab is told of
  * (`conversation.updated`, through `bus`).
  */
-export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; log: Logger; bus?: ConversationEvents | undefined }, p: HandoffParams): Promise<HandoffResult> {
+export async function requestHandoff(deps: HandoffDeps, p: HandoffParams & { onlyOpen?: false | undefined }): Promise<HandoffResult>;
+export async function requestHandoff(deps: HandoffDeps, p: HandoffParams): Promise<HandoffResult | null>;
+export async function requestHandoff(deps: HandoffDeps, p: HandoffParams): Promise<HandoffResult | null> {
   const { sql } = deps;
   const language = p.language ?? (await conversationLanguage(sql, p.tenantId, p.conversationId, [p.context?.locale, ...(p.locales ?? [])]));
   // Decided on the locked row: two requests at once notify the team once.
@@ -54,22 +64,25 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
       SELECT *, mode = 'human' AS taken,
         (handoff_at IS NULL OR handoff_resolved_at IS NOT NULL) AS fresh,
         COALESCE(handoff_released_at >= handoff_at, false) AS released,
-        GREATEST(handoff_notified_at, handoff_at) < now() - ${RENOTIFY_AFTER}::interval AS due,
-        (SELECT w.expires_at FROM handoff_waits w WHERE w.conversation_id = conversations.id) AS handoff_expires_at
+        GREATEST(handoff_notified_at, handoff_at) < now() - ${RENOTIFY_AFTER}::interval AS due
       FROM conversations WHERE tenant_id = ${p.tenantId} AND id = ${p.conversationId} FOR UPDATE`;
     if (!conv) return null;
     if (conv.taken) return { at: conv.handoff_at, expires: null, notify: null, waiting: null };
+    if (p.onlyOpen && (conv.fresh || conv.released)) return "none" as const;
+    // Read after the lock (not with it: that statement sees the wait as it was before a request it waited for).
+    const [wait] = await tx<{ expires_at: Date }[]>`SELECT expires_at FROM handoff_waits WHERE conversation_id = ${conv.id}`;
     let row: ConversationRow | undefined;
     if (conv.fresh) {
       [row] = await tx<ConversationRow[]>`
         UPDATE conversations SET handoff_at = now(), handoff_reason = ${p.reason}, handoff_resolved_at = NULL, handoff_released_at = NULL,
-          handoff_notified_at = now(), handoff_wait_ended_at = NULL
+          handoff_notified_at = now(), handoff_wait_ended_at = NULL, handoff_asked_at = now()
         WHERE tenant_id = ${p.tenantId} AND id = ${p.conversationId}
         RETURNING *`;
     } else if (conv.released) {
-      // Back in the queue from the hand-back time, as the inbox shows it.
+      // Back in the queue from the hand-back time, as the inbox shows it; the visitor waits from now (handoff_asked_at).
       [row] = await tx<ConversationRow[]>`
-        UPDATE conversations SET handoff_at = handoff_released_at, handoff_released_at = NULL, handoff_notified_at = now(), handoff_wait_ended_at = NULL
+        UPDATE conversations SET handoff_at = handoff_released_at, handoff_released_at = NULL, handoff_notified_at = now(), handoff_wait_ended_at = NULL,
+          handoff_asked_at = now()
         WHERE tenant_id = ${p.tenantId} AND id = ${p.conversationId}
         RETURNING *`;
     } else if (conv.due) {
@@ -80,7 +93,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     }
     // A new wait (a new request, or back in the queue): with the limit, unless recorded outside the operator hours.
     let waiting: ConversationRow | null = null;
-    let expires = conv.handoff_expires_at ?? null;
+    let expires = wait?.expires_at ?? null;
     if (row && (conv.fresh || conv.released)) {
       if (row.handoff_outside_at) {
         expires = null;
@@ -93,6 +106,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     // A row was written only when the team is to be notified.
     return { at: (row ?? conv).handoff_at, expires, notify: row ?? null, waiting };
   });
+  if (state === "none") return null;
   // Every open tab (and a reload) shows the wait and its limit.
   if (state?.waiting && deps.bus) {
     await deps.bus

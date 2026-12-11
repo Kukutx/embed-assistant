@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, handoffOf, insertMessage, styleOf, toMessage, VISITOR_WAITING, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, handoffOf, insertMessage, recordProposal, styleOf, toMessage, VISITOR_WAITING, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -540,16 +540,18 @@ export class RunExecutor {
       let handedOff = false;
       // Ask the visitor before passing them to a person (1.0.47): the run offers one (handoff.proposed, the card) and
       // the visitor's "yes" asks for them; nothing reaches the team before. Not while they already wait for one: asking
-      // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm).
+      // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm). That
+      // is read here for the prompt and the tool, and decided again on the locked conversation when the run hands over.
+      const askFirst = a.handoff.enabled && handoffOf(a.handoff).confirm!;
       const confirm =
-        a.handoff.enabled &&
-        handoffOf(a.handoff).confirm! &&
-        !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
+        askFirst && !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
       /** The offer of a person this answer makes, with the request's reason (one per answer). */
       const offer: { proposal: { reason: string | null } | null } = { proposal: null };
       const propose = async (reason: string | null): Promise<void> => {
         if (offer.proposal || !assistantMsg) return;
         offer.proposal = { reason };
+        // Stored before the client hears of it: "yes" works from the card's first moment, also if the run fails later.
+        await recordProposal(sql, { tenantId: job.tenantId, conversationId: job.conversationId, messageId: assistantMsg.id, reason });
         // The card's texts in the visitor's language (a language the server has texts for).
         const card = messages(spoken.language).handoffCard;
         await send("handoff.proposed", { messageId: assistantMsg.id, question: card.question, line: card.line, yes: card.yes, no: card.no, lang: spoken.language });
@@ -559,10 +561,16 @@ export class RunExecutor {
           await propose(reason || null);
           return proposalResult(answerIn);
         }
-        const r = await requestHandoff(
-          { sql, models, log: this.log, bus: this.bus },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
-        );
+        const asked = { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant" as const, subject: job.subject, context: job.context ?? null, language: spoken };
+        // Asking first, the visitor waited when the run started: only their open request is reminded. When it ended
+        // meanwhile (cancelled, at the limit, closed), nothing reaches the team: they are offered a person instead.
+        const r = askFirst
+          ? await requestHandoff({ sql, models, log: this.log, bus: this.bus }, { ...asked, onlyOpen: true })
+          : await requestHandoff({ sql, models, log: this.log, bus: this.bus }, asked);
+        if (!r) {
+          await propose(reason || null);
+          return proposalResult(answerIn);
+        }
         if (!handedOff) {
           handedOff = true;
           await send("handoff.requested", handoffEventData(r));
@@ -574,7 +582,8 @@ export class RunExecutor {
       // search or model call (see onlyAsksForPerson). With `confirm` the visitor is offered a person (the card; no
       // tokens), else handed over. Not with a blocked term (refused below), with attachments (a model reads them), or
       // when the card or the handoff message would be in another language than the visitor's (the model writes in theirs).
-      const foreign = confirm ? spoken.found !== null && languageOf(spoken.found) !== spoken.language : handoffForeign(a, spoken, handoffMessage(a, spoken));
+      // Asking first, the card may be shown, also to a visitor who waits (when their request ended meanwhile).
+      const foreign = (askFirst && spoken.found !== null && languageOf(spoken.found) !== spoken.language) || (!confirm && handoffForeign(a, spoken, handoffMessage(a, spoken)));
       if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !foreign) {
         await this.endIfPaused(job);
         assistantMsg = await this.beginAnswer(job);
