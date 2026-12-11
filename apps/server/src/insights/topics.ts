@@ -115,7 +115,8 @@ export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegi
       ${unansweredRun(sql)} AS unanswered,
       coalesce(a.feedback = 'down', false) AS downvoted,
       (cv.handoff_at IS NOT NULL AND r.id = (
-        SELECT r2.id FROM runs r2 WHERE r2.conversation_id = cv.id AND r2.created_at <= cv.handoff_at AND r2.proposal_only IS NOT TRUE
+        SELECT r2.id FROM runs r2 WHERE r2.conversation_id = cv.id AND r2.created_at <= cv.handoff_at
+          AND NOT EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = r2.assistant_message_id AND p.offer_only)
         ORDER BY r2.created_at DESC LIMIT 1)) AS handoff
     FROM runs r
     JOIN messages q ON q.id = r.user_message_id

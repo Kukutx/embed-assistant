@@ -8,9 +8,10 @@ import type { Sql } from "../db/pool.js";
 
 /**
  * SQL, true when the run aliased `r` counts as a question with its answer: not one whose answer only offered the
- * visitor a person (1.0.47, the card; `runs.proposal_only`), which is neither an answer nor a question without one.
+ * visitor a person (1.0.47, the card; `handoff_proposals.offer_only`), which is neither an answer nor a question without one.
  */
-export const countedRun = (sql: Sql) => sql`r.proposal_only IS NOT TRUE`;
+export const countedRun = (sql: Sql) =>
+  sql`NOT EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = r.assistant_message_id AND p.offer_only)`;
 
 /** SQL, true when the run aliased `r` is a question without an answer (never null). */
 export const unansweredRun = (sql: Sql) => sql`coalesce(r.unanswered, r.source_count = 0 AND r.guardrail IS NULL, false)`;

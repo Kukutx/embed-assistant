@@ -911,11 +911,11 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       // An offer of the assistant the visitor accepts: asked during an answer, as without a confirmation, with its reason.
       let proposal: { reason: string | null } | null = null;
       if (body.proposalId) {
-        const [m] = await sql<{ handoff_proposal: { reason: string | null } | null }[]>`
-          SELECT handoff_proposal FROM messages
-          WHERE tenant_id = ${conv.tenant_id} AND conversation_id = ${conv.id} AND id = ${body.proposalId} AND role = 'assistant'`;
-        if (!m?.handoff_proposal) throw badRequest("proposalId is not an offer of a person in this conversation");
-        proposal = m.handoff_proposal;
+        const [m] = await sql<{ reason: string | null }[]>`
+          SELECT reason FROM handoff_proposals
+          WHERE tenant_id = ${conv.tenant_id} AND conversation_id = ${conv.id} AND message_id = ${body.proposalId}`;
+        if (!m) throw badRequest("proposalId is not an offer of a person in this conversation");
+        proposal = m;
       }
       const result = await requestHandoff(
         { sql, models: s.models, log: s.log, bus: s.bus },

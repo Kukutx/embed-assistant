@@ -133,8 +133,10 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       .map((f) => f.split("\n").find((l) => l.startsWith("data: ")))
       .filter((l): l is string => !!l)
       .map((l) => JSON.parse(l.slice(6)) as Ev);
-    const [row] = await sql<{ input_tokens: number; output_tokens: number; retrieval_query: string | null; unanswered: boolean | null; proposal_only: boolean | null; status: string }[]>`
-      SELECT input_tokens, output_tokens, retrieval_query, unanswered, proposal_only, status FROM runs WHERE id = ${run}`;
+    const [row] = await sql<{ input_tokens: number; output_tokens: number; retrieval_query: string | null; unanswered: boolean | null; offer_only: boolean | null; status: string }[]>`
+      SELECT input_tokens, output_tokens, retrieval_query, unanswered, status,
+        (SELECT p.offer_only FROM handoff_proposals p WHERE p.message_id = runs.assistant_message_id) AS offer_only
+      FROM runs WHERE id = ${run}`;
     return { run, events, row: row!, types: events.map((e) => e.type), of: (type: string) => events.find((e) => e.type === type) };
   };
   const counting = async <T>(fn: () => Promise<T>) => {
@@ -271,7 +273,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       const messageId = r.out.of("message.started")!.data.messageId;
       expect(r.out.of("handoff.proposed")!.data).toEqual({ messageId, question: IT.question, line: IT.line, yes: IT.yes, no: IT.no, lang: "it" });
       expect(r.out.of("message.completed")!.data.message).toMatchObject({ id: messageId, content: "", handoffProposed: true });
-      expect(r.out.row).toMatchObject({ status: "completed", input_tokens: 0, output_tokens: 0, retrieval_query: null, unanswered: false, proposal_only: true });
+      expect(r.out.row).toMatchObject({ status: "completed", input_tokens: 0, output_tokens: 0, retrieval_query: null, unanswered: false, offer_only: true });
       expect(r.out.of("run.completed")!.data.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
       // Nothing reached the team: no request, no webhook, nothing in the inbox.
       expect((await visitorConv(token, conv)).handoffRequestedAt ?? null).toBeNull();
@@ -318,7 +320,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(r.out.types).not.toContain("handoff.requested");
       expect(r.out.of("message.completed")!.data.message).toMatchObject({ content: "Servono un documento e due foto.", handoffProposed: true });
       // An answer with text: counted as one (not an offer only).
-      expect(r.out.row.proposal_only).toBeNull();
+      expect(r.out.row.offer_only).toBe(false);
       expect((await visitorConv(token, conv)).handoffRequestedAt ?? null).toBeNull();
       const second = answer.calls.at(-1)!;
       const toolResult = second.messages.at(-1) as { role: string; results: { content: string }[] };
@@ -335,7 +337,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect([r.answerCalls, r.searches]).toEqual([0, 0]);
       expect(r.out.types).toEqual(["run.started", "message.started", "handoff.requested", "message.completed", "run.completed"]);
       expect(r.out.of("message.completed")!.data.message.handoffProposed).toBeUndefined();
-      expect(r.out.row.proposal_only).toBeNull();
+      expect(r.out.row.offer_only).toBeNull();
       expect(await visitorConv(token, conv)).toMatchObject({ handoffRequestedAt: first.requestedAt, handoffExpiresAt: first.expiresAt });
     });
 
@@ -442,6 +444,20 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(sent).toHaveLength(24);
       expect(new Set(sent.map((h) => h.data.conversation.id)).size).toBe(24);
       for (const c of convs) expect((await convEvents(c)).filter((e) => e.data.conversation?.handoffEnded === "expired")).toHaveLength(1);
+    });
+
+    it("never ends a later request with a wait an older server left during a rolling update", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      await handoff(token, conv);
+      // An older server closes the request and takes a new one: neither knows of handoff_waits.
+      await sql`UPDATE conversations SET handoff_resolved_at = now() WHERE id = ${conv}`;
+      await sql`UPDATE conversations SET handoff_at = now() + interval '1 millisecond', handoff_resolved_at = NULL WHERE id = ${conv}`;
+      await dueNow(conv);
+      expect(await round()).toBe(0);
+      expect(await sql`SELECT 1 FROM handoff_waits WHERE conversation_id = ${conv}`).toHaveLength(0);
+      expect(await visitorConv(token, conv)).toMatchObject({ handoffEnded: null, handoffExpiresAt: null });
+      expect((await visitorConv(token, conv)).handoffWaitingSince).toEqual(expect.any(String));
     });
 
     it("lets a person who joins after the limit still write to the visitor", async () => {

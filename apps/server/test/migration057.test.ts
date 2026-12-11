@@ -1,7 +1,8 @@
 /**
  * Migration 057 (1.0.47, the wait limit) while another connection keeps a table busy: it waits at most its lock
  * timeout, then the start fails with nothing changed and a start again applies it; existing rows get no value and no
- * wait. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
+ * wait. It leaves messages and runs as they are, so a server of the previous version keeps its prepared statements on
+ * them during a rolling update. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,8 +43,8 @@ describe.skipIf(!DB)("migration 057 and long transactions (postgres)", () => {
     (await sql<{ name: string }[]>`
       SELECT table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') AS name
       FROM information_schema.columns
-      WHERE table_schema = 'public' AND (column_name IN ('handoff_expired_at', 'handoff_cancelled_at', 'handoff_wait_ended_at', 'handoff_proposal', 'proposal_only')
-        OR table_name = 'handoff_waits')
+      WHERE table_schema = 'public' AND (column_name IN ('handoff_expired_at', 'handoff_cancelled_at', 'handoff_wait_ended_at')
+        OR table_name IN ('handoff_waits', 'handoff_proposals'))
       ORDER BY 1`).map((r) => r.name);
 
   it("gives up after its lock timeout with nothing changed, without blocking reads of other tables meanwhile; a new start applies it", async () => {
@@ -91,14 +92,25 @@ describe.skipIf(!DB)("migration 057 and long transactions (postgres)", () => {
       "conversations.handoff_cancelled_at timestamp with time zone YES -",
       "conversations.handoff_expired_at timestamp with time zone YES -",
       "conversations.handoff_wait_ended_at timestamp with time zone YES -",
+      "handoff_proposals.conversation_id text NO -",
+      "handoff_proposals.message_id text NO -",
+      "handoff_proposals.offer_only boolean NO -",
+      "handoff_proposals.reason text YES -",
+      "handoff_proposals.tenant_id text NO -",
       "handoff_waits.conversation_id text NO -",
       "handoff_waits.expires_at timestamp with time zone NO -",
       "handoff_waits.requested_at timestamp with time zone NO -",
       "handoff_waits.tenant_id text NO -",
-      "messages.handoff_proposal jsonb YES -",
-      "runs.proposal_only boolean YES -",
     ]);
     expect(await sql`SELECT 1 FROM handoff_waits`).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM handoff_proposals`).toHaveLength(0);
+    // The sweep reads waits by their limit; deleting a conversation finds its offers by an index, as its messages.
+    expect((await sql<{ i: string }[]>`SELECT indexname AS i FROM pg_indexes WHERE tablename IN ('handoff_waits', 'handoff_proposals') ORDER BY 1`).map((r) => r.i)).toEqual([
+      "handoff_proposals_conversation",
+      "handoff_proposals_pkey",
+      "handoff_waits_due",
+      "handoff_waits_pkey",
+    ]);
     expect(warnings).toEqual([]);
   }, 60_000);
 
@@ -107,11 +119,47 @@ describe.skipIf(!DB)("migration 057 and long transactions (postgres)", () => {
     const [shown] = await sql<{ lock_timeout: string }[]>`SHOW lock_timeout`;
     const before = shown!.lock_timeout;
     const after = await sql.begin(async (tx) => {
-      await tx.unsafe("CREATE TABLE conversations (id text PRIMARY KEY); CREATE TABLE messages (id text PRIMARY KEY); CREATE TABLE runs (id text PRIMARY KEY);");
+      await tx.unsafe("CREATE TABLE conversations (id text PRIMARY KEY);");
       await tx.unsafe(readFileSync(join(MIGRATIONS_DIR, ADDED), "utf8"));
       const [row] = await tx<{ lock_timeout: string }[]>`SHOW lock_timeout`;
       return row!.lock_timeout;
     });
     expect(after).toBe(before);
+  });
+
+  it("keeps the statements a server of the previous version prepared on messages and runs working across it", async () => {
+    // As 1.0.46 asks a question: the question and its run, each written with RETURNING * inside one transaction, where
+    // the driver cannot prepare a statement again. A changed row type would fail it once on each connection.
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql, dir);
+    await sql`INSERT INTO tenants (id, name) VALUES ('ten_1', 'T')`;
+    await sql`INSERT INTO assistants (id, tenant_id, name, greeting) VALUES ('ast_1', 'ten_1', 'A', 'Ciao')`;
+    await sql`INSERT INTO widgets (id, tenant_id, assistant_id, name, identity_secret, features, theme) VALUES ('wgt_1', 'ten_1', 'ast_1', 'W', 'x', '{}', '{}')`;
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES ('cnv_1', 'ten_1', 'ast_1', 'wgt_1', 'anon:x', 'anonymous')`;
+    // One connection, so its statements stay prepared, as on a running server.
+    const old = createSql(DB!, 1);
+    try {
+      const ask = (n: number) =>
+        old.begin(async (tx) => {
+          const [m] = await tx<{ id: string }[]>`
+            INSERT INTO messages (id, tenant_id, conversation_id, role, content, status) VALUES (${`msg_${n}`}, 'ten_1', 'cnv_1', 'user', 'Ciao', 'complete')
+            RETURNING *`;
+          const [r] = await tx<{ id: string }[]>`
+            INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version)
+            VALUES (${`run_${n}`}, 'ten_1', 'cnv_1', 'wgt_1', ${m!.id}, 'queued', 'standard', 1) RETURNING *`;
+          return [m!.id, r!.id];
+        });
+      // A take-over as 1.0.46 writes it: conversations do change (as with 056 in the same release).
+      const takeOver = () => old.begin((tx) => tx`UPDATE conversations SET mode = 'human' WHERE id = 'cnv_1' RETURNING *`);
+      expect(await ask(1)).toEqual(["msg_1", "run_1"]);
+      await takeOver();
+      await migrate(sql);
+      expect(await ask(2)).toEqual(["msg_2", "run_2"]);
+      // The check would see the failure: the statement on conversations fails once, then works.
+      await expect(takeOver()).rejects.toThrow(/cached plan must not change result type/);
+      await takeOver();
+    } finally {
+      await old.end({ timeout: 5 });
+    }
   });
 });
