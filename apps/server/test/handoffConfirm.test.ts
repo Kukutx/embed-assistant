@@ -20,6 +20,7 @@ import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { answerOnce } from "../src/runs/answer.js";
 import { requestHandoff } from "../src/runs/handoff.js";
 import { expireWaits } from "../src/runs/handoffWaits.js";
 import { noteFailover, noteHelperUsage } from "../src/runs/timings.js";
@@ -95,6 +96,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
   let s: Services;
   let app: ReturnType<typeof createApp>;
   let adminKey: string;
+  let tenantId: string;
   const answer = new AnswerModel();
   const helper = new HelperModel();
   const sites: Record<string, { assistantId: string; widgetId: string }> = {};
@@ -206,7 +208,7 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
     s = createServices(c, { sql, log, models });
     await s.bus.listen();
     app = createApp(s);
-    const tenantId = await createTenant(sql, "Comune");
+    tenantId = await createTenant(sql, "Comune");
     const k = generateAdminKey();
     await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
     adminKey = k.key;
@@ -322,6 +324,26 @@ describe.skipIf(!DB)("asking before a handoff, and the limit on a wait (postgres
       expect(toolResult.results[0]!.content).toMatch(/Nothing has been sent to the team/);
       expect(second.system).toMatch(/shows them a card where they choose/);
       expect(second.tools!.find((t) => t.name === HANDOFF_TOOL)!.description).toMatch(/^Offer the user a person/);
+    });
+
+    it("does not ask a visitor who already waits: asking again keeps their place, as without asking first", async () => {
+      const token = await session("main");
+      const conv = await conversation(token);
+      const first = await handoff(token, conv);
+      const r = await counting(() => ask(token, conv, "operatore per favore"));
+      expect([r.answerCalls, r.searches]).toEqual([0, 0]);
+      expect(r.out.types).toEqual(["run.started", "message.started", "handoff.requested", "message.completed", "run.completed"]);
+      expect(r.out.of("message.completed")!.data.message.handoffProposed).toBeUndefined();
+      expect(r.out.row.proposal_only).toBeNull();
+      expect(await visitorConv(token, conv)).toMatchObject({ handoffRequestedAt: first.requestedAt, handoffExpiresAt: first.expiresAt });
+    });
+
+    it("lets one-off answers (preview, quality tests, MCP) show the card's question, with the offer's tool result", async () => {
+      const assistant = (await getAssistant(sql, tenantId, sites.main!.assistantId))!;
+      const once = await answerOnce({ sql, models: s.models, log }, { tenantId, assistant, question: "Vorrei parlare con un operatore", access: ["public"] });
+      expect(once).toMatchObject({ handoff: true, answer: IT.question });
+      const toolResult = answer.calls.at(-1)!.messages.at(-1) as { role: string; results: { content: string }[] };
+      expect(toolResult.results[0]!.content).toMatch(/Nothing has been sent to the team/);
     });
 
     it("keeps the handoff at once with confirm off", async () => {

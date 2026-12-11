@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, handoffOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, handoffOf, insertMessage, styleOf, toMessage, VISITOR_WAITING, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -364,6 +364,8 @@ export class RunExecutor {
     models: ModelRegistry,
     onSearch: (q: string) => Promise<string>,
     onHandoff: (reason: string) => Promise<string>,
+    /** The tool offers a person (the card) instead of handing over (1.0.47). */
+    confirm: boolean,
   ): Promise<Map<string, RunTool>> {
     const a = job.assistant;
     const tools = new Map<string, RunTool>();
@@ -379,7 +381,7 @@ export class RunExecutor {
     }
     if (a.handoff.enabled) {
       tools.set(HANDOFF_TOOL, {
-        def: handoffToolFor(handoffOf(a.handoff).confirm!),
+        def: handoffToolFor(confirm),
         title: "Contacting the team",
         kind: "builtin",
         confirm: false,
@@ -537,8 +539,12 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       let handedOff = false;
       // Ask the visitor before passing them to a person (1.0.47): the run offers one (handoff.proposed, the card) and
-      // the visitor's "yes" asks for them; nothing reaches the team before.
-      const confirm = handoffOf(a.handoff).confirm!;
+      // the visitor's "yes" asks for them; nothing reaches the team before. Not while they already wait for one: asking
+      // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm).
+      const confirm =
+        a.handoff.enabled &&
+        handoffOf(a.handoff).confirm! &&
+        !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
       /** The offer of a person this answer makes, with the request's reason (one per answer). */
       const offer: { proposal: { reason: string | null } | null } = { proposal: null };
       const propose = async (reason: string | null): Promise<void> => {
@@ -684,7 +690,7 @@ export class RunExecutor {
         }
         return withAnswerLanguage(found, answerIn);
       };
-      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
+      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff, confirm);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
       if (playbooks.length && !tools.has(PLAYBOOK_TOOL)) {
         tools.set(PLAYBOOK_TOOL, {
