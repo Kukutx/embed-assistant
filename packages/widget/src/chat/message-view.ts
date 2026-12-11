@@ -333,7 +333,7 @@ function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
  * A link's short text: its site's name (an address of mailto: by itself), breaking over lines only after . @ / and -
  * (the same in the handoff message and the contacts).
  */
-const site = (href: string) => breakable(new URL(href).host || new URL(href).pathname);
+const site = (href: string) => ((u) => breakable(u.host || u.pathname))(new URL(href));
 
 /** A contact's text, breaking over lines only after . @ / and - (never inside a word). */
 const breakable = (s: string) =>
@@ -352,7 +352,7 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
   const x = cardTexts(d.env, p.texts);
   if (!x) return h("span");
   // Answered: what the visitor chose, in the widget's language; else its question, in the card's.
-  if (!p.open) return p.said ? h("div", { class: "ga-system", text: p.said === "y" ? d.env.t.offerYes : d.env.t.offerNo }) : h("div", { class: "ga-system", lang: x.lang, text: x.question });
+  if (!p.open) return h("div", { class: "ga-system", lang: p.said ? undefined : x.lang, text: p.said ? d.env.t[p.said === "y" ? "offerYes" : "offerNo"] : x.question });
   const q = h("p", { class: "ga-propose-q", id: `ga-pq-${vm.key}`, text: x.question });
   const line = h("p", { class: "ga-propose-line", id: `ga-pl-${vm.key}`, text: x.line });
   // Outside operator hours: when the team is back, in the language in use (the run's texts may be in another).

@@ -704,6 +704,23 @@ describe("the server's state and clock, the focus, the lines of an answered card
     expect(w.$(".ga-subtitle")!.textContent).toBe("");
   });
 
+  it("an offer whose event came before the end of the wait it followed: open once the wait ended", async () => {
+    const s = server({
+      conversation: conv({ handoffRequestedAt: iso(-MIN), handoffAskedAt: iso(-MIN), handoffWaitingSince: iso(-MIN), handoffExpiresAt: iso(2 * MIN) }),
+      messages: [question],
+      runs: [offerRun(iso(0))],
+    });
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const w = tab();
+    await until(() => !w.waitBar().hidden && s.follows.length === 1);
+    // The visitor cancels in another tab as the answer is written: the server offers, and its event comes first.
+    w.type("Voglio parlare con un operatore");
+    await until(() => w.$(".ga-msg-assistant .ga-system"));
+    expect(w.button(HO.yes)).toBeUndefined();
+    s.update({ handoffRequestedAt: iso(-MIN), handoffAskedAt: iso(-MIN), handoffEnded: "cancelled", handoffEndedAt: iso(0), handoffWaitingSince: null, handoffExpiresAt: null });
+    await until(() => w.button(HO.yes));
+  });
+
   it("the person button while waiting: the focus goes to the cancel button", async () => {
     server({ conversation: conv({ handoffRequestedAt: iso(-MIN), handoffWaitingSince: iso(-MIN), handoffExpiresAt: iso(2 * MIN) }), messages: [question] });
     vi.stubGlobal("localStorage", memoryStorage(STORED));

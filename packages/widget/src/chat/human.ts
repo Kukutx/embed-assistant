@@ -12,14 +12,8 @@ import { fromMessage, handoffOf, handoffParts, localMessage, type ProposalTexts,
 /** A notice's text, or its text and what is read out after it. */
 type Notice = string | [text: string, more: string];
 
-/**
- * The conversation as servers from 1.0.47 tell it, on the server's clock: when the latest wait for a person started (the
- * request, or asking again after a hand-back) and when the latest request ended. Older servers say neither.
- */
-type Conv = Conversation & { handoffAskedAt?: string | null; handoffEndedAt?: string | null };
-
-/** When the visitor last asked for a person, as the server says (older servers: the request's time, or the hand-back's). */
-const askedAt = (c: Conv) => c.handoffAskedAt ?? c.handoffRequestedAt ?? null;
+/** When the visitor last asked for a person, as the server says (1.0.47; older servers: the request's time, or the hand-back's). */
+const askedAt = (c: Conversation) => c.handoffAskedAt ?? c.handoffRequestedAt ?? null;
 
 /** An open request kept this long after its last activity (the request, a message, a change) is forgotten; page views do not count. */
 export const HANDOFF_NOTE_MAX_MS = 24 * 3600_000;
@@ -190,18 +184,26 @@ export class Human {
    * How a request ended at its limit or by the visitor is told once per request (`end:` and when it was made), also when
    * another tab, a check or a reload sees it too; `key` otherwise.
    */
-  private updated(conv: Conv, key?: string) {
+  private updated(conv: Conversation, key?: string) {
     const ended = conv.handoffEnded;
     const once = (ended === "expired" || ended === "cancelled") && conv.handoffRequestedAt ? `end:${askedAt(conv)}` : key;
+    const was = this.waiting;
     this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, true, ended, once);
     this.track(conv);
+    // An offer made as the wait ended (the server offers once nothing waits; its event may come first): open now.
+    if (was && !this.waiting)
+      for (const m of this.chat.messages)
+        if (m.proposal && !m.proposal.open && this.offered(m)) {
+          m.proposal.open = true;
+          this.d.view.changed(m);
+        }
   }
 
   /**
    * The wait as the server says (1.0.47): waiting or not, since when, until when; also a request made in another tab.
    * Older servers do not say: as before.
    */
-  private track(conv: Conv) {
+  private track(conv: Conversation) {
     if (conv.handoffRequestedAt) this.askedAt = askedAt(conv);
     if (conv.handoffWaitingSince === undefined) return;
     const waiting = !!conv.handoffWaitingSince && (conv.mode ?? "assistant") === "assistant";
@@ -297,7 +299,7 @@ export class Human {
   }
 
   /** A loaded conversation: its mode, and whether a person was asked for and has not joined yet. */
-  resume(id: string, conv: Conv) {
+  resume(id: string, conv: Conversation) {
     const ended = conv.handoffEnded;
     this.mode = conv.mode ?? "assistant";
     this.agentName = conv.agentName ?? null;
@@ -325,7 +327,7 @@ export class Human {
    * A wait that ended at its limit while no page of this browser showed the conversation: its text and the contacts at the
    * end, unless the conversation went on after that end (the visitor moved on), as the server says. Once per request.
    */
-  private missedEnd(conv: Conv) {
+  private missedEnd(conv: Conversation) {
     const key = `end:${askedAt(conv)}`;
     if (conv.handoffEnded !== "expired" || !conv.handoffRequestedAt || this.chat.noted(key)) return;
     // Older servers do not say when it ended: as if nothing came after.
@@ -395,7 +397,7 @@ export class Human {
     if (said && vm.id) this.d.client.set("offers", JSON.stringify([...this.answers().filter((x) => x.slice(1) !== vm.id), said + vm.id].slice(-ANSWERS_KEPT)));
     if (vm.role === "notice") {
       this.chat.remove(vm);
-      if (said) this.chat.append(localMessage("notice", said === "y" ? this.d.env.t.offerYes : this.d.env.t.offerNo));
+      if (said) this.chat.append(localMessage("notice", this.d.env.t[said === "y" ? "offerYes" : "offerNo"]));
       return;
     }
     Object.assign(p, { open: false, busy: false, focus: false, said: said ?? this.said(vm) });
