@@ -1,11 +1,13 @@
 /**
  * Words of a question that carry no topic, per language: articles, prepositions, pronouns and
- * possessives, auxiliary and modal verbs, question words, greetings and fillers ("information", and in a
- * follow-up "invece", "allora", "instead": "e lunedì invece?" asks about Monday).
- * Judging how well a passage fits a question (answers that only quote passages) leaves them out, so
- * "voglio iscrivere mio figlio alla mensa" counts "iscrivere", "figlio" and "mensa". All languages
- * apply to every question (its language is not known there): a word that is a topic in one of them
- * stays out of the lists ("son", "car", "mes", "may", "via", "ora", "tag"). Lowercase; a form without
+ * possessives, auxiliary and modal verbs, question words, greetings and fillers ("information",
+ * "invece", "allora", "instead": "e lunedì invece?" asks about Monday).
+ * Judging how well a passage fits a question (answers that only quote passages) and a short follow-up's
+ * own words (runs/assist.ts) leave them out, so "voglio iscrivere mio figlio alla mensa" counts
+ * "iscrivere", "figlio" and "mensa". All languages apply to every question (its language is not known
+ * there): a word that is a topic in one of them stays out of the lists ("son", "car", "mes", "may",
+ * "via", "ora", "tag"); "poi" is listed although "POI" can name points of interest, since "e poi…?" is
+ * far more common in questions (the keyword search still finds such pages). Lowercase; a form without
  * accents is left out too. Words of one letter never count.
  */
 export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
