@@ -674,6 +674,26 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
         // As the newest documents a question about the latest adds.
         expect(await both(db, { embeddings: null }, "Quali sono le ultime notizie?")).toEqual(["chk_copy_2", "chk_copy_1"]);
       }
+      // Different pages of the two sources that rank the same go by their address first: the source only orders copies.
+      const pages = [
+        { source: first!, doc: "doc_proto_1", chunk: "chk_proto_1", url: "https://comune.example/b-protocollo" },
+        { source: second!, doc: "doc_proto_2", chunk: "chk_proto_2", url: "https://comune.example/a-protocollo" },
+      ];
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash, published_at)
+        SELECT d, ${tenantId}, s, u, 'Protocollo', u, d, '2026-03-01'
+        FROM unnest(${pages.map((x) => x.doc)}::text[], ${pages.map((x) => x.source)}::text[], ${pages.map((x) => x.url)}::text[]) AS x(d, s, u)`;
+      const texts = pages.map((_, i) => `Protocollo ${own(i + 60)}.`);
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access, embedding, embedding_model, embedding_dim)
+        SELECT c, ${tenantId}, s, d, 0, NULL, x, t, ${["public"]}, ${`[${query.join(",")}]`}::vector, 'fake-16', ${DIM}
+        FROM unnest(${pages.map((x) => x.chunk)}::text[], ${pages.map((x) => x.doc)}::text[], ${pages.map((x) => x.source)}::text[], ${texts}::text[],
+          ${texts.map((t) => toSearchText(t))}::text[]) AS u(c, d, s, x, t)`;
+      for (const db of [sql, indexed]) {
+        expect(await both(db, { embeddings: null }, "protocollo")).toEqual(["chk_proto_2", "chk_proto_1"]);
+        expect(await both(db, { embeddings }, "zzqxv")).toEqual(["chk_proto_2", "chk_proto_1", "chk_copy_2", "chk_copy_1"]);
+        expect(await both(db, { embeddings: null }, "Quali sono le ultime notizie?")).toEqual(["chk_proto_2", "chk_proto_1", "chk_copy_2", "chk_copy_1"]);
+      }
     });
   });
 
