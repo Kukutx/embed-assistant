@@ -396,7 +396,6 @@ describe("page reader", () => {
     // A meta tag's content too.
     expect(extractPage(`<html><head><meta property="og:title" content="Tari &amp;amp; Tasi"></head><body><main><p>x</p></main></body></html>`, `${site}/t`).title).toBe("Tari &amp; Tasi");
   });
-
 });
 
 /**
@@ -409,6 +408,44 @@ describe("reading time", () => {
     read();
     return performance.now() - t;
   };
+  const page = (body: string) => `<!doctype html><html><head><title>t</title></head><body><main>${body}</main></body></html>`;
+  const repeat = (n: number, item: (i: number) => string) => Array.from({ length: n }, (_, i) => item(i)).join("");
+
+  it("reads a page with many links to one large section, or to one long heading", () => {
+    const section = page(`<div id="all">${repeat(6000, (i) => `<p><a href="#all">item ${i}</a></p>`)}<h2>x</h2></div>`);
+    let text = "";
+    expect(ms(() => (text = extractPage(section, `${site}/p`).text))).toBeLessThan(2000);
+    // Their words are not the section's heading: they stay.
+    expect(text).toContain("item 5999");
+    // A heading left open holds the rest of the page.
+    const heading = page(`${repeat(6000, (i) => `<p><a href="#long">item ${i}</a></p>`)}<h2 id="long">Heading ${"lorem ipsum dolor ".repeat(6000)}</h2>`);
+    expect(ms(() => (text = extractPage(heading, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toContain("item 5999");
+  });
+
+  it("gives up at once on a page nested deeper than it can read", () => {
+    // Every element the reader looks for comes first, so that it reaches the nesting.
+    const head = `<title>t</title><h1>t</h1><link rel="canonical" href="${site}/p"><base href="${site}/"><meta property="og:title" content="t">${["article:published_time", "article:modified_time", "og:updated_time"].map((p) => `<meta property="${p}" content="2026-01-01">`).join("")}${["dcterms.date", "dcterms.created", "DC.date", "dc.date", "date", "publish_date", "dcterms.modified", "last-modified", "article:published_time", "article:modified_time"].map((p) => `<meta name="${p}" content="2026-01-01">`).join("")}<meta itemprop="datePublished" content="2026-01-01"><meta itemprop="dateModified" content="2026-01-01">`;
+    const html = `<!doctype html><html><head>${head}</head><body><main>${"<b>".repeat(30000)}x${"</b>".repeat(30000)}</main></body></html>`;
+    const read = () => {
+      try {
+        extractPage(html, `${site}/p`);
+      } catch (err) {
+        if (!(err instanceof RangeError)) throw err;
+      }
+    };
+    expect(ms(read)).toBeLessThan(2000);
+  });
+
+  it("reads nested lists, and many in-page indexes side by side", () => {
+    const nested = page(`${repeat(1200, (i) => `<ul><li><a href="#s${i % 3}">item ${i}</a>`)}${"</li></ul>".repeat(1200)}<h2 id="s0">Uno</h2><h2 id="s1">Due</h2><h2 id="s2">Tre</h2>`);
+    let text = "";
+    expect(ms(() => (text = extractPage(nested, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("## Uno\n\n## Due\n\n## Tre");
+    const sideBySide = page(`<div>${repeat(4000, (i) => `<ul><li><a href="#a${i}">a</a></li><li><a href="#b${i}">b</a></li><li><a href="#c${i}">c</a></li></ul>`)}<p>Testo.</p></div>`);
+    expect(ms(() => (text = extractPage(sideBySide, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text).toBe("Testo.");
+  });
 
   it("reads a malformed sitemap", () => {
     // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
