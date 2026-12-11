@@ -21,8 +21,8 @@ data: {"seq":4,"runId":"run_…","type":"message.delta","ts":"…","data":{"mess
 | `run.started` | `{ modelAlias }` |
 | `retrieval.completed` | `{ sources: Citation[] }` |
 | `message.started` | `{ messageId }` |
-| `message.delta` | `{ messageId, text }` |
-| `message.completed` | `{ message, answerMode }` (final text and the citations it actually uses; the text can differ from the deltas: numbers that name no source and, 1.0.47, a list of the sources at its end, which the widget shows under the answer, are left out; 1.0.47: one citation per page, so passages of one document, or of one address (apart from a `#fragment`, the case of the host or a `/` at the end), are cited under the number the text gives that page first, and the text names that number for each of them, once in a group of markers; `message.mode` is `quotes_budget` or `quotes_fallback` when the answer only quotes the sources because the daily token budget is used up or no language model could answer; also on the "nothing found" answer of that mode, which has no citations. `answerMode`, 1.0.43: how the answer was written, `quotes` (also a request for a person handed over by the quoting mode, whose message has no `mode`), `model`, or `null` when no model was asked, as for a guardrail refusal) |
+| `message.delta` | `{ messageId, text }` (1.0.47: with the source numbers of the final text, as [one citation per page](#one-citation-per-page) says; a marker is sent once what follows it is known, so a group of markers comes whole) |
+| `message.completed` | `{ message, answerMode }` (final text and the citations it actually uses, [one per page](#one-citation-per-page), 1.0.47; the text can differ from the deltas: a list of the sources at its end, which the widget shows under the answer, is left out, 1.0.47, and before 1.0.47 so were numbers that name no source; `message.mode` is `quotes_budget` or `quotes_fallback` when the answer only quotes the sources because the daily token budget is used up or no language model could answer; also on the "nothing found" answer of that mode, which has no citations. `answerMode`, 1.0.43: how the answer was written, `quotes` (also a request for a person handed over by the quoting mode, whose message has no `mode`), `model`, or `null` when no model was asked, as for a guardrail refusal) |
 | `tool.started` | `{ callId, name, title }` |
 | `tool.input_required` | `{ callId, name, title, kind: "client" \| "confirmation", input, timeoutMs }`: answer with `POST /v1/runs/{id}/tool-results` |
 | `tool.completed` | `{ callId, name, isError }` |
@@ -39,6 +39,20 @@ After a reload, `GET /v1/conversations/{id}` names the answer being written as `
 When a person on the team takes over (see [tools.md](tools.md#live-takeover-from-the-console-or-your-helpdesk)), the conversation's `mode` becomes `human`: follow `GET /v1/conversations/{id}/events` (Server-Sent Events `conversation.updated` and `message.created`, resumable with `Last-Event-ID`) and send with `POST /v1/conversations/{id}/messages`.
 
 Other endpoints: `POST /v1/conversations/{id}/privacy-ack` ([privacy acknowledgement](#privacy-acknowledgement)), `GET /v1/conversations`, `GET/DELETE /v1/conversations/{id}`, `GET /v1/conversations/{id}/messages`, `GET /v1/runs/{id}`, `POST /v1/runs/{id}/cancel`, `POST /v1/messages/{id}/feedback`, `POST /v1/runs/{id}/tool-results`, `POST /v1/conversations/{id}/handoff`, and for signed-in users `GET /v1/memories`, `DELETE /v1/memories/{id}` and `DELETE /v1/memories` (what the assistant remembers, see [identity.md](identity.md#long-term-memory)). `DELETE /v1/conversations/{id}` deletes permanently. Tools and handoff are described in [tools.md](tools.md).
+
+### One citation per page
+
+1.0.47: passages of one page are one citation, under the number the answer gives that page first, with that passage's excerpt, date and address; the text, deltas included, names that number for each of them, once in a group of markers («[1][2]» is «[1]» when both are one page). The other numbers keep theirs: they are not made 1, 2, 3 again. A row for passages of different sections has the page's title (in a PDF, with its page). A number written as a link's text (`[[2]](…)`) or a reference label (`[modulo][2]`) is never changed, so its passage keeps its own citation; when the answer cites that number as a marker before it writes the link or the label, the deltas show the page's first number there, and the final text the number itself.
+
+One page is one document, or one page address. In a PDF each page is a page. Two addresses are the same page when they differ only in:
+- the case of the scheme or the host;
+- a default port (`:443` for https, `:80` for http);
+- a `#fragment`, unless it is a route (`#/…`, `#!…`);
+- a `/` at the end of the path;
+- user info (`user@`);
+- percent-encoding, as RFC 3986 compares it: hex digits in either case (`%c3%a9`, `%C3%A9`), and an unreserved character (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`) encoded or not (`%7E`, `~`), in the path and the query.
+
+They are different pages when the path's letter case, the query (its order too), `http` and `https`, `www.`, `index.html`, a route as written or a reserved character encoded (`%2F` and `/`) differ. An address that is not `http(s)` is compared as written.
 
 ### Privacy acknowledgement
 
