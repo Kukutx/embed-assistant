@@ -1,4 +1,4 @@
-import type { ClientToolDef } from "@m-ai-a/protocol";
+import type { ClientToolDef, HandoffResult, RunEvent } from "@m-ai-a/protocol";
 import { callAction, type ActionRow } from "../actions/actions.js";
 import { piiPlaceholderIn } from "../lib/pii.js";
 import type { ToolDef } from "../models/types.js";
@@ -71,13 +71,22 @@ export const handoffToolDef: ToolDef = {
   },
 };
 
+/** What the handoff tool's result reads of a request for a person (see HandoffResult). */
+export type HandoffOutcome = Pick<HandoffResult, "message" | "url" | "available" | "recorded" | "opensAt">;
+
 /**
  * The handoff tool's result. The user already sees `message` (and the link) in the chat, so the model
  * must not say it again; anything else it writes is in the question's language (`answerIn`, when known).
  * `foreign`: the message is in another language than the user's (see handoffForeign), so the model tells them once in
  * theirs only that the team has been notified, promising nothing the message does not say.
+ * The request's other fields (`recorded`, `available`, `opensAt`, 1.0.47) are not read yet. The form with a message
+ * and a link is the same as `{ message, url }`.
  */
-export function handoffResult(message: string, url: string | null, answerIn: string | undefined, foreign = false): string {
+export function handoffResult(r: HandoffOutcome, answerIn: string | undefined, foreign?: boolean): string;
+export function handoffResult(message: string, url: string | null, answerIn: string | undefined, foreign?: boolean): string;
+export function handoffResult(...args: [HandoffOutcome, string | undefined, boolean?] | [string, string | null, string | undefined, boolean?]): string {
+  const [r, answerIn, foreign = false] = typeof args[0] === "string" ? [{ message: args[0], url: args[1] ?? null }, args[2], args[3]] : [args[0], args[1] as string | undefined, args[2] as boolean | undefined];
+  const { message, url } = r;
   const language = answerIn ? `in ${answerIn}, the language of their question` : "in the language of their question";
   return (
     `The team has been notified. The user already sees this confirmation in the chat: "${message}"${url ? `, with a link to ${url}` : ""}. ` +
@@ -87,6 +96,19 @@ export function handoffResult(message: string, url: string | null, answerIn: str
     (foreign ? "If the user asked only for a person, write nothing more than that sentence. " : "If the user asked only for a person, write nothing more. ") +
     `If they also asked something else, answer only that, ${language}.`
   );
+}
+
+/** The `handoff.requested` run event's data for a request for a person: what the widget shows, and the hours' fields only when set. */
+export function handoffEventData(r: HandoffResult): Extract<RunEvent, { type: "handoff.requested" }>["data"] {
+  return {
+    message: r.message,
+    url: r.url,
+    ...(r.lang ? { lang: r.lang } : {}),
+    ...(r.lead ? { lead: r.lead } : {}),
+    ...(r.available !== undefined ? { available: r.available } : {}),
+    ...(r.recorded !== undefined ? { recorded: r.recorded } : {}),
+    ...(r.opensAt !== undefined ? { opensAt: r.opensAt } : {}),
+  };
 }
 
 /** Server-side HTTP action as a tool. */
