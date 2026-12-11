@@ -337,11 +337,24 @@ test("asked again some minutes after a hand-back, the wait ends while no page is
     await expect(person).not.toHaveAttribute("aria-disabled", "true");
     // The request 11 minutes and the hand-back 10 minutes before the visitor asks again (as time passing would).
     await withTestDatabase((sql) => sql`UPDATE conversations SET handoff_at = handoff_at - interval '11 minutes', handoff_asked_at = handoff_asked_at - interval '11 minutes', handoff_released_at = handoff_released_at - interval '10 minutes' WHERE id = ${id}`);
+    // In the Inbox it waits for the team since the hand-back.
+    const staff = await page.context().newPage();
+    await signIn(staff);
+    const inboxOf = async () => {
+      await staff.evaluate((hash) => (location.hash = hash), `#/inbox?tab=waiting&c=${id}`);
+      await staff.reload();
+      return staff.locator(".inbox-pane .top");
+    };
+    await expect(await inboxOf()).toContainText("waiting for 10 min");
     const input = panel.getByRole("textbox");
     await input.fill("Vorrei parlare con un operatore");
     await input.press("Enter");
     await panel.locator(".ga-msg-assistant").last().getByRole("group", { name: CARD }).getByRole("button", { name: YES }).click();
     await expect(panel.locator(".ga-wait")).toBeVisible();
+    // Asked again: the Inbox counts the visitor's wait, from asking again, with its limit.
+    await expect(await inboxOf()).toContainText(/waiting for 1 min · ends at .+ if nobody joins/);
+    await expect(staff.locator('.inbox-item[aria-current="true"]')).toContainText("waiting for 1 min");
+    await staff.close();
     // The visitor closes the page; the wait reaches its limit.
     const context = page.context();
     await page.close();
