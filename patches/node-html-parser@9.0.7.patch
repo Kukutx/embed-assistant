@@ -1,12 +1,12 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..6311812aec22e6e5903e4e3ba1cd45494445d555 100644
+index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..93669e51fcad531e5392d3a229015267d577bc90 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -5039,6 +5039,7 @@ function base_parse(data, options = {}) {
  	let match;
  	data = `<${frameflag}>${data}</${frameflag}>`;
  	const { lowerCaseTagName, fixNestedATags } = options;
-+	let lowerData;
++	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
  	const dataEndPos = data.length - 28;
  	const frameFlagOffset = 27;
  	markupPattern.lastIndex = 0;
@@ -15,7 +15,7 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..6311812aec22e6e5903e4e3ba1cd4549
  			if (is_block_text_element(tagName)) {
  				const closeMarkup = `</${tagName}>`;
 -				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
-+				const closeIndex = lowerCaseTagName ? (lowerData ??= data.toLocaleLowerCase()).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++				const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
@@ -67,14 +67,14 @@ index e1bbf4e39baba73de30ee4c394c9fe42693c7ae0..6311812aec22e6e5903e4e3ba1cd4549
  	return root;
  }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..06bdefc2c7d9cd796dc01c5fdf25dce520372617 100644
+index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..cf64ffd6d1558d30f2e49944774f8e0c91bf6ed9 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -5035,6 +5035,7 @@ function base_parse(data, options = {}) {
  	let match;
  	data = `<${frameflag}>${data}</${frameflag}>`;
  	const { lowerCaseTagName, fixNestedATags } = options;
-+	let lowerData;
++	let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
  	const dataEndPos = data.length - 28;
  	const frameFlagOffset = 27;
  	markupPattern.lastIndex = 0;
@@ -83,7 +83,7 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..06bdefc2c7d9cd796dc01c5fdf25dce5
  			if (is_block_text_element(tagName)) {
  				const closeMarkup = `</${tagName}>`;
 -				const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
-+				const closeIndex = lowerCaseTagName ? (lowerData ??= data.toLocaleLowerCase()).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++				const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
  				const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  				if (element_should_be_ignore(tagName)) {
  					const text = data.substring(tagEndPos, textEndPos);
@@ -135,14 +135,14 @@ index bcdc0ef64a3c15f0546e82e50b57ebdc9405a257..06bdefc2c7d9cd796dc01c5fdf25dce5
  	return root;
  }
 diff --git a/dist/index.umd.js b/dist/index.umd.js
-index 25171caa0cc1e7229942f9a7c484f2be913ad403..a1cd8083b1a260cae14d8a76ca28e3242ee5b75b 100644
+index 25171caa0cc1e7229942f9a7c484f2be913ad403..9037d16d1b16cf4b05b842ded36f8a0ee50e13e5 100644
 --- a/dist/index.umd.js
 +++ b/dist/index.umd.js
 @@ -5042,6 +5042,7 @@
  		let match;
  		data = `<${frameflag}>${data}</${frameflag}>`;
  		const { lowerCaseTagName, fixNestedATags } = options;
-+		let lowerData;
++		let lowerData; // A-Z only, as HTML matches end tags: the page keeps its length
  		const dataEndPos = data.length - 28;
  		const frameFlagOffset = 27;
  		markupPattern.lastIndex = 0;
@@ -151,7 +151,7 @@ index 25171caa0cc1e7229942f9a7c484f2be913ad403..a1cd8083b1a260cae14d8a76ca28e324
  				if (is_block_text_element(tagName)) {
  					const closeMarkup = `</${tagName}>`;
 -					const closeIndex = lowerCaseTagName ? data.toLocaleLowerCase().indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
-+					const closeIndex = lowerCaseTagName ? (lowerData ??= data.toLocaleLowerCase()).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
++					const closeIndex = lowerCaseTagName ? (lowerData ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(closeMarkup, markupPattern.lastIndex) : data.indexOf(closeMarkup, markupPattern.lastIndex);
  					const textEndPos = closeIndex === -1 ? dataEndPos : closeIndex;
  					if (element_should_be_ignore(tagName)) {
  						const text = data.substring(tagEndPos, textEndPos);

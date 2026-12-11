@@ -146,6 +146,12 @@ describe("page reader", () => {
       `${site}/orari`,
     );
     expect(text).toBe("# Orari\n\nLunedì\n\n8:30 - 12:30\n\nMartedì\n\nChiuso");
+    // Letters whose lowercase is longer ("İ" is "i̇") or another letter in some languages move no end tag.
+    const dotted = extractPage(
+      `<html><body><main><H1>İstanbul</H1><p>İİİİİ</p><script>var a = 1;</SCRIPT><p>Testo dopo lo script.</p><p>İ</p><STYLE>p{}</STYLE><p>Testo dopo lo stile.</p><PRE>İ 8:30</PRE><p>Testo dopo il pre.</p></main></body></html>`,
+      `${site}/orari`,
+    );
+    expect(dotted.text).toBe("# İstanbul\n\nİİİİİ\n\nTesto dopo lo script.\n\nİ\n\nTesto dopo lo stile.\n\nİ 8:30\n\nTesto dopo il pre.");
   });
 
   it("keeps every section of a sheet whose template leaves two <span> and a <div> open", () => {
