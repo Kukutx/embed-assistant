@@ -900,6 +900,12 @@ export class ModelRegistry {
     return this.deployments.get(id) ?? null;
   }
 
+  /** A deployment of the server's own by id (its configuration, or registered in code); null for any tenant's console connection. */
+  serverDeployment(id: string): ChatModel | null {
+    for (const ids of this.root.tenantDeploymentIds.values()) if (ids.includes(id)) return null;
+    return this.deployments.get(id) ?? null;
+  }
+
   /** The deployment that would serve the alias first, or null. */
   firstAvailable(alias: string): ChatModel | null {
     return this.serve(alias).find((d) => d.available() && !this.cannotCall(d)) ?? null;

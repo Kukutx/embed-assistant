@@ -1,11 +1,22 @@
 /** Run traces: what happened while each answer of a conversation was produced (for the console's inspector). */
 import type { GuardrailKind, RunTrace } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
+import { deploymentKind } from "../insights/capacity.js";
 import { iso } from "../lib/time.js";
+import type { ModelRegistry } from "../models/registry.js";
+import { serviceName } from "../models/region.js";
 import type { RunTimings } from "./timings.js";
 
 /** A trace with its timings typed as the runner records them. */
 export type RunTraceWithTimings = RunTrace & { timings: RunTimings | null };
+
+type TraceModel = NonNullable<RunTrace["model"]>;
+
+/** What names the traces' models: the tenant's view of the registry, and OUTBOUND_ALLOW_PRIVATE_NETWORKS. */
+export interface TraceModels {
+  models: ModelRegistry;
+  allowPrivate: boolean;
+}
 
 interface RunRow {
   id: string;
@@ -41,8 +52,32 @@ interface EventRow {
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-/** Runs of a conversation, oldest first, each with its events folded into a trace. */
-export async function conversationTraces(sql: Sql, tenantId: string, conversationId: string, limit = 100): Promise<RunTraceWithTimings[]> {
+/**
+ * Deployments in words, by id, as they are now: the tenant's console connections (disabled ones too), then the server's
+ * own deployments (never another tenant's connection); one neither knows is `other`, named by its id.
+ */
+export async function modelsInWords(sql: Sql, tenantId: string, ids: string[], d: TraceModels): Promise<Map<string, TraceModel>> {
+  const out = new Map<string, TraceModel>();
+  if (!ids.length) return out;
+  const rows = await sql<{ id: string; name: string; provider: string; base_url: string | null; model: string }[]>`
+    SELECT id, name, provider, base_url, model FROM model_connections WHERE tenant_id = ${tenantId} AND id = ANY(${ids})`;
+  const connections = new Map(rows.map((r) => [r.id, r]));
+  for (const id of ids) {
+    const c = connections.get(id);
+    const target = c ? { provider: c.provider, baseUrl: c.base_url, model: c.model } : d.models.serverDeployment(id);
+    const kind = target ? deploymentKind(id, c, d.models, d.allowPrivate) : id === "extractive" ? "extractive" : "other";
+    if (kind === "extractive") out.set(id, { name: "extractive", provider: null, kind });
+    else if (!target) out.set(id, { name: id, provider: null, kind: "other" });
+    else {
+      const provider = serviceName(target) ?? c?.name ?? null;
+      out.set(id, { name: target.model, provider: provider && provider !== target.model ? provider : null, kind });
+    }
+  }
+  return out;
+}
+
+/** Runs of a conversation, oldest first, each with its events folded into a trace; with `names`, its model in words. */
+export async function conversationTraces(sql: Sql, tenantId: string, conversationId: string, names?: TraceModels, limit = 100): Promise<RunTraceWithTimings[]> {
   const runs = await sql<RunRow[]>`
     SELECT id, status, user_message_id, assistant_message_id, model_alias, deployment_id, assistant_version,
            created_at, started_at, finished_at, first_token_ms, input_tokens, output_tokens, retrieval_query,
@@ -60,10 +95,13 @@ export async function conversationTraces(sql: Sql, tenantId: string, conversatio
     if (list) list.push(e);
     else byRun.set(e.run_id, [e]);
   }
-  return runs.map((r) => toTrace(r, byRun.get(r.id) ?? []));
+  const ids = [...new Set(runs.flatMap((r) => (r.deployment_id ? [r.deployment_id] : [])))];
+  const models = names ? await modelsInWords(sql, tenantId, ids, names) : null;
+  return runs.map((r) => toTrace(r, byRun.get(r.id) ?? [], models ? (r.deployment_id ? (models.get(r.deployment_id) ?? null) : null) : undefined));
 }
 
-export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
+/** `model`: the deployment in words (modelsInWords), or undefined to leave it out. */
+export function toTrace(r: RunRow, events: EventRow[], model?: TraceModel | null): RunTraceWithTimings {
   const start = (r.started_at ?? r.created_at).getTime();
   const at = (d: Date) => Math.max(0, d.getTime() - start);
   let deltaCount = 0;
@@ -117,6 +155,7 @@ export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
     answerMessageId: r.assistant_message_id,
     modelAlias: r.model_alias,
     deploymentId: r.deployment_id,
+    ...(model !== undefined ? { model } : {}),
     assistantVersion: r.assistant_version,
     createdAt: iso(r.created_at),
     durationMs: r.finished_at ? Math.max(0, r.finished_at.getTime() - start) : null,

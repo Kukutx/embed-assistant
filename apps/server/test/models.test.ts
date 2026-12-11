@@ -337,8 +337,10 @@ describe.skipIf(!DB)("model connections (postgres)", () => {
     expect(info).toMatchObject({ dropped: [{ id: trusted.id }], problems: [{ code: "private_model_dropped", deployment: trusted.id }] });
     await admin(keyB, "POST", "/assistants", { name: "In-house", modelAlias: "private" }, 201);
     const cap = await admin(keyB, "GET", "/capacity?days=7", undefined, 200);
-    // A console connection: the admin can fix it here.
-    expect(cap.alerts).toContainEqual(expect.objectContaining({ code: "private_model_dropped", params: { alias: "private", deployment: trusted.id, source: "console" } }));
+    // A console connection: the admin can fix it here. Named as in AI models, not by its id.
+    expect(cap.alerts).toContainEqual(
+      expect.objectContaining({ code: "private_model_dropped", params: { alias: "private", deployment: trusted.name, source: "console" }, target: { type: "deployment", id: trusted.id, name: trusted.name } }),
+    );
     // It can still be renamed or turned off; touching what it serves needs the fix.
     await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { name: "Cloud (old)" }, 200);
     await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { aliases: ["standard", "private"] }, 400);

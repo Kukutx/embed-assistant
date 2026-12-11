@@ -208,9 +208,23 @@ export function traceButton(t) {
 
 const ms = (n) => (n === null || n === undefined ? "—" : fmtDuration(n));
 
+/**
+ * The model that answered, as the server names it: its name with its provider below, the quotes-only mode by its
+ * meaning, one no longer configured as such with its id below; without a model, the alias asked for.
+ */
+function modelValue(t) {
+  if (!t.deploymentId) return [t.modelAlias];
+  const m = t.model ?? { name: t.deploymentId, provider: null, kind: "other" };
+  if (m.kind === "extractive") return [tx("Quotes only")];
+  if (m.kind === "other") return [tx("No longer configured"), h("div", { class: "small muted mono", dir: "ltr", text: t.deploymentId })];
+  return [m.name, m.provider && h("div", { class: "small muted", dir: "auto", text: m.provider })];
+}
+
 /** How one answer was produced: model, timings, tokens, passages, tools and the event timeline. */
 function traceDialog(t) {
-  const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", style: "font-size:18px", text: v }), h("div", { class: "k", text: k }));
+  // Values start under their labels, so they line up when one card holds more (a second line, a detail).
+  const stat = (k, [v, detail] = [], title = undefined) =>
+    h("div", { class: "card stat kpi" }, h("div", { title }, h("div", { class: "v", style: "font-size:18px", text: v }), detail), h("div", { class: "k", text: k }));
   const section = (title, content) => h("div", { style: "margin-top:16px" }, h("h3", { style: "margin:0 0 6px", text: title }), content);
   modal(
     tx("Answer details"),
@@ -220,11 +234,12 @@ function traceDialog(t) {
       h(
         "div",
         { class: "grid" },
-        stat(tx("Total time"), ms(t.durationMs)),
-        stat(tx("First word"), ms(t.firstTokenMs)),
-        stat(tx("Tokens in / out"), `${fmtNumber(t.usage.inputTokens)} / ${fmtNumber(t.usage.outputTokens)}`),
-        stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
-        stat(tx("Assistant version"), `v${t.assistantVersion}`),
+        stat(tx("Total time"), [ms(t.durationMs)]),
+        stat(tx("First word"), [ms(t.firstTokenMs)]),
+        stat(tx("Tokens in / out"), [`${fmtNumber(t.usage.inputTokens)} / ${fmtNumber(t.usage.outputTokens)}`]),
+        // The alias and the deployment's id, for whoever needs them.
+        stat(tx("Model"), modelValue(t), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : undefined),
+        stat(tx("Assistant version"), [`v${t.assistantVersion}`]),
       ),
       // A pause is an administrator's act, not an error; nor is a stop (the visitor's, or a person on the team taking over).
       t.error?.code === "widget_paused"

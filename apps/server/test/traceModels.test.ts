@@ -1,0 +1,175 @@
+/**
+ * The model of each answer's trace in words (GET /v1/admin/conversations/{id}/runs, `model`): read now from the
+ * tenant's console connections and the server's deployments, against Postgres (TEST_DATABASE_URL). No model is called.
+ */
+import { RunTraceList } from "@m-ai-a/protocol";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateAdminKey } from "../src/auth/adminKey.js";
+import { loadConfig } from "../src/config.js";
+import { createSql, type Sql } from "../src/db/pool.js";
+import { migrate } from "../src/db/migrate.js";
+import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createApp } from "../src/http/app.js";
+import type { Services } from "../src/http/env.js";
+import { createLogger } from "../src/lib/log.js";
+import { ModelRegistry } from "../src/models/registry.js";
+import { serviceName } from "../src/models/region.js";
+import { modelsInWords } from "../src/runs/trace.js";
+import { createServices } from "../src/services.js";
+
+const DB = process.env.TEST_DATABASE_URL;
+const ORIGIN = "https://town.example.com";
+const KEY = "sk-trace-test-never-called-0123456789";
+
+describe("the name of a model's cloud service", () => {
+  it("names known clouds by their address, Claude without one as Anthropic, and nothing else", () => {
+    expect(serviceName({ provider: "anthropic", baseUrl: null })).toBe("Anthropic");
+    expect(serviceName({ provider: "anthropic" })).toBe("Anthropic");
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "https://api.openai.com/v1" })).toBe("OpenAI");
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "https://bedrock-runtime.eu-central-1.amazonaws.com/v1" })).toBe("AWS Bedrock");
+    // A server on the operator's network, an unknown host, the quotes-only mode, an address that does not parse.
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "http://127.0.0.1:11434/v1" })).toBeNull();
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "https://llm.example.com/v1" })).toBeNull();
+    expect(serviceName({ provider: "builtin" })).toBeNull();
+    expect(serviceName({ provider: "openai-compatible", baseUrl: "not an address" })).toBeNull();
+  });
+});
+
+describe.skipIf(!DB)("trace models in words (postgres)", () => {
+  let sql: Sql;
+  let s: Services;
+  let app: ReturnType<typeof createApp>;
+  let keyA: string;
+  let keyB: string;
+  let tenantA: string;
+  let conv: string;
+  let runId: string;
+
+  const req = (method: string, path: string, opts: { key?: string; body?: unknown } = {}) =>
+    app.request(path, {
+      method,
+      headers: {
+        origin: ORIGIN,
+        ...(opts.key ? { authorization: `Bearer ${opts.key}` } : {}),
+        ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  const json = async (res: Response | Promise<Response>, status?: number) => {
+    const r = await res;
+    const text = await r.text();
+    if (status !== undefined) expect(r.status, text).toBe(status);
+    return text ? JSON.parse(text) : null;
+  };
+  const admin = (key: string, method: string, path: string, body?: unknown, status?: number) => json(req(method, `/v1/admin${path}`, { key, body }), status);
+  /** The trace of the visitor's answer, as the console reads it (checked against the protocol), as if `deployment` had written it. */
+  const traced = async (deployment: string | null) => {
+    await sql`UPDATE runs SET deployment_id = ${deployment} WHERE id = ${runId}`;
+    const list = RunTraceList.parse(await admin(keyA, "GET", `/conversations/${conv}/runs`, undefined, 200));
+    expect(list.items).toHaveLength(1);
+    return list.items[0]!;
+  };
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 5);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    const cfg = loadConfig({
+      SECRET_KEY: "test-secret-key-0123456789abcdefghijkl",
+      DATABASE_URL: DB,
+      LOG_LEVEL: "silent",
+      SERVE_WIDGET: "false",
+      SERVE_CONSOLE: "false",
+      OUTBOUND_ALLOW_PRIVATE_NETWORKS: "true",
+    });
+    // Answers come from the quotes-only mode; the other deployments are only named.
+    const models = new ModelRegistry({
+      deployments: [
+        { id: "server-claude", provider: "anthropic", model: "claude-sonnet-5-5", apiKey: KEY },
+        { id: "server-local", provider: "openai-compatible", model: "local-big", baseUrl: "http://127.0.0.1:9/v1", requiresKey: false, vision: false },
+        { id: "extractive", provider: "builtin-extractive" },
+      ],
+      aliases: { standard: ["extractive"], fast: ["extractive"] },
+    });
+    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    app = createApp(s);
+    for (const [name, set] of [["A", (k: string, t: string) => ((keyA = k), (tenantA = t))], ["B", (k: string) => (keyB = k)]] as const) {
+      const tenantId = await createTenant(sql, name);
+      const k = generateAdminKey();
+      await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
+      set(k.key, tenantId);
+    }
+    const a = await admin(keyA, "POST", "/assistants", { name: "Help", followUps: false, queryRewrite: false }, 201);
+    const w = await admin(keyA, "POST", "/widgets", { assistantId: a.id, name: "Town", allowedOrigins: [ORIGIN] }, 201);
+    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId: w.widget.id, anonymousId: "trace-models-abcdefghijklmnop" } }), 201)).token as string;
+    // A visitor's question, answered by the quotes-only mode.
+    conv = (await json(req("POST", "/v1/conversations", { key: token, body: {} }), 201)).id;
+    runId = (await json(req("POST", `/v1/conversations/${conv}/runs`, { key: token, body: { content: "When is the registry office open?" } }), 202)).run.id;
+    for (let i = 0; i < 100; i++) {
+      const run = await json(req("GET", `/v1/runs/${runId}`, { key: token }));
+      if (run.status !== "queued" && run.status !== "running") break;
+      await new Promise((ok) => setTimeout(ok, 30));
+    }
+    expect((await traced("extractive")).status).toBe("completed");
+  });
+
+  afterAll(async () => {
+    if (!sql) return;
+    try {
+      s?.connections.stop();
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  });
+
+  // Their own alias, which no assistant uses: nothing calls them.
+  const connect = (key: string, body: Record<string, unknown>) => admin(key, "POST", "/model-connections", { aliases: ["trace"], ...body }, 201);
+
+  it("names a console connection by its model and its cloud service, or by the connection's name", async () => {
+    const claude = await connect(keyA, { name: "Claude for the town", provider: "anthropic", model: "claude-haiku-5-5", apiKey: KEY });
+    const office = await connect(keyA, { name: "Office GPU", provider: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1", model: "local-small" });
+    const same = await connect(keyA, { name: "llama3.3", provider: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1", model: "llama3.3" });
+    const t = await traced(claude.id);
+    expect(t).toMatchObject({ modelAlias: "standard", deploymentId: claude.id, model: { name: "claude-haiku-5-5", provider: "Anthropic", kind: "cloud" } });
+    expect((await traced(office.id)).model).toEqual({ name: "local-small", provider: "Office GPU", kind: "local" });
+    // A name that only repeats the model adds nothing.
+    expect((await traced(same.id)).model).toEqual({ name: "llama3.3", provider: null, kind: "local" });
+    // Read now: a renamed or turned-off connection is named as it is today.
+    await admin(keyA, "PATCH", `/model-connections/${office.id}`, { name: "Office GPU (old)", enabled: false }, 200);
+    expect((await traced(office.id)).model).toEqual({ name: "local-small", provider: "Office GPU (old)", kind: "local" });
+  });
+
+  it("falls back to the id, as no longer configured, once the connection is deleted", async () => {
+    const gone = await connect(keyA, { name: "Temporary", provider: "openai-compatible", baseUrl: "https://llm.example.com/v1", model: "big" });
+    expect((await traced(gone.id)).model).toEqual({ name: "big", provider: "Temporary", kind: "cloud" });
+    await admin(keyA, "DELETE", `/model-connections/${gone.id}`, undefined, 204);
+    expect(await traced(gone.id)).toMatchObject({ deploymentId: gone.id, model: { name: gone.id, provider: null, kind: "other" } });
+  });
+
+  it("never names another tenant's connection", async () => {
+    const theirs = await connect(keyB, { name: "B's secret model", provider: "openai-compatible", baseUrl: "https://llm.example.com/v1", model: "b-private" });
+    expect(s.models.deployment(theirs.id)).not.toBeNull();
+    expect((await traced(theirs.id)).model).toEqual({ name: theirs.id, provider: null, kind: "other" });
+  });
+
+  it("names the server's own deployments, and the quotes-only mode by what it is", async () => {
+    expect((await traced("server-claude")).model).toEqual({ name: "claude-sonnet-5-5", provider: "Anthropic", kind: "cloud" });
+    expect((await traced("server-local")).model).toEqual({ name: "local-big", provider: null, kind: "local" });
+    expect((await traced("extractive")).model).toEqual({ name: "extractive", provider: null, kind: "extractive" });
+    expect((await traced("removed-from-config")).model).toEqual({ name: "removed-from-config", provider: null, kind: "other" });
+  });
+
+  it("has no model where none answered", async () => {
+    expect(await traced(null)).toMatchObject({ deploymentId: null, model: null });
+  });
+
+  it("knows the quotes-only mode also where the server's configuration has no deployment for it", async () => {
+    // As when quotes stand in for an alias without a model of its own: its runs record `extractive`.
+    const bare = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    const names = await modelsInWords(sql, tenantA, ["extractive", "server-claude"], { models: bare, allowPrivate: true });
+    expect(names.get("extractive")).toEqual({ name: "extractive", provider: null, kind: "extractive" });
+    expect(names.get("server-claude")).toEqual({ name: "server-claude", provider: null, kind: "other" });
+    expect(await modelsInWords(sql, tenantA, [], { models: bare, allowPrivate: true })).toEqual(new Map());
+  });
+});
