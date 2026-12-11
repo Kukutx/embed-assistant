@@ -518,15 +518,17 @@ class App {
 
   /**
    * Focus on a desktop open: the input if shown, else the paused screen's text (read first, before its links), the view's
-   * search box or first control, else the close button.
+   * search box or first control, else the close button. `view`: the view itself, so no on-screen keyboard opens.
    */
-  private focusView() {
-    const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
-        this.body.querySelector<HTMLElement>(".ga-search-input") ??
-        this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
-        this.closeBtn)
-      : this.composer.input;
+  private focusView(view?: boolean) {
+    const el = view
+      ? this.body
+      : this.composer.footer.hidden
+        ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
+          this.body.querySelector<HTMLElement>(".ga-search-input") ??
+          this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
+          this.closeBtn)
+        : this.composer.input;
     el.focus({ preventScroll: true });
   }
 
@@ -726,9 +728,12 @@ class App {
     this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
       if (this.nav.view === "chat") this.composer.input.focus();
     });
-    // Given in the Help tab: the search it held back goes on.
+    // Given in the Help tab: the search it held back goes on. Its button goes with the notice: the focus moves to the
+    // search box, or after a tap or a click to the view, so no on-screen keyboard opens over the results.
     this.searchAck = new PrivacyAck(env, client, () => this.asked(), () => {
-      if (this.nav.view === "help") void this.help.show();
+      if (this.nav.view !== "help") return;
+      void this.help.show();
+      this.focusView(this.pointerInput);
     });
     const composer = (this.composer = new Composer({
       env,

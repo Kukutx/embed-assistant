@@ -99,6 +99,7 @@ export default {
   privacyAckText: "Li o [aviso de privacidade]",
   privacyAckButton: "Li",
   privacyAckRequired: "Antes da primeira pergunta, confirme que leu o aviso de privacidade.",
+  privacyAckSearch: "A pesquisa começa assim que confirmar que leu o aviso de privacidade.",
   tableLabel: "Tabela",
   codeLabel: "Código",
   tabsLabel: "Seções",

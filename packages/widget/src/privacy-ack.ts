@@ -132,8 +132,8 @@ export class PrivacyAck {
     const { t } = this.env;
     const shown = !this.el.hidden;
     this.el.hidden = !n || this.given(n.version, n.reaskDays);
-    // Given (also in another tab) while its button had the focus: the input box takes it.
-    if (shown && this.el.hidden && (this.el.getRootNode() as ShadowRoot).activeElement === this.button) this.done();
+    // Given (also in another tab) while the focus was in the block (its button or a link): the focus moves on (done).
+    if (shown && this.el.hidden && this.inBlock()) this.done();
     if (this.el.hidden || !n) return;
     this.el.setAttribute("aria-label", t.privacy);
     const notice = webUrl(n.url);
@@ -156,14 +156,20 @@ export class PrivacyAck {
     if (!this.el.hidden) this.button.focus();
   }
 
+  /** The focus is in the block: on its button or one of its links. */
+  private inBlock(): boolean {
+    return this.el.contains((this.el.getRootNode() as ShadowRoot).activeElement);
+  }
+
   private acknowledge() {
     const n = this.notice();
     if (!n) return;
     const v = `${n.version},${Date.now()}`;
     this.client.set("privacyAck", v);
     this.mem = this.client.get("privacyAck") === v ? "" : v;
-    // Once: render calls done() itself when the button had the focus.
-    const focused = (this.el.getRootNode() as ShadowRoot).activeElement === this.button;
+    // Once: render calls done() itself when the focus was in the block (the same check, or a click that leaves the
+    // focus on a link, as a screen reader's may, would search twice).
+    const focused = this.inBlock();
     this.render();
     if (!focused) this.done();
   }
