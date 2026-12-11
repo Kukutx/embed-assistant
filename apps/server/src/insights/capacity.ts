@@ -240,7 +240,7 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error, documents: src.documents ?? null }, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const src of i.partialSources ?? []) {
-    // The note's own figures (`limit`, `count`, or the `url` of a sitemap that could not be read), and `goneRemoved`:
+    // The note's own figures (`limit`, `count`, the `url` of the page it is about), and `goneRemoved`:
     // the pages found gone that the read removed.
     const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params, ...(src.goneRemoved ? { goneRemoved: src.goneRemoved } : {}) };
     out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
@@ -260,8 +260,9 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     else if (p.code === "alias_missing") {
       out.push({ code: p.code, severity: "critical", params: { alias: p.alias, assistants: someNames(p.assistants), count: p.assistants?.length ?? 0 }, target: alias });
     } else if (p.code === "private_model_dropped") {
-      // source: a console connection the admin can fix, or the server's configuration.
-      out.push({ code: p.code, severity: "warning", params: { alias: p.alias, deployment: p.deployment ?? null, source: p.connected ? "console" : "server" }, target: p.deployment ? { type: "deployment", id: p.deployment, name: p.deployment } : alias });
+      // source: a console connection the admin can fix, or the server's configuration. A connection by its name, not its id.
+      const name = p.name ?? p.deployment ?? null;
+      out.push({ code: p.code, severity: "warning", params: { alias: p.alias, deployment: name, source: p.connected ? "console" : "server" }, target: p.deployment ? { type: "deployment", id: p.deployment, name: name ?? p.deployment } : alias });
     } else if (p.code === "model_unreachable") {
       // One alert per connection, whichever aliases list it.
       if (!p.deployment || out.some((a) => a.code === p.code && a.target?.id === p.deployment)) continue;

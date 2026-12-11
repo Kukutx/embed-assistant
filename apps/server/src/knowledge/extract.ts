@@ -5,7 +5,7 @@
  */
 import { toStorableText } from "@m-ai-a/protocol";
 import { bomEncoding, decodeText } from "./decode.js";
-import { extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
+import { cutHtml, extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
 
 export interface ExtractedDocument {
@@ -15,12 +15,13 @@ export interface ExtractedDocument {
   canonical?: string | null;
   /** HTML only: links to follow when crawling a website (empty when the page says nofollow). */
   links?: string[];
-  /** HTML only: the page asks not to be indexed. */
+  /** HTML only: the page asks not to be indexed, or not to follow its links. */
   noindex?: boolean;
+  nofollow?: boolean;
   /** Dates the document declares (HTML metadata, Markdown front matter), ISO 8601. */
   published?: string | null;
   modified?: string | null;
-  /** A PDF had more pages than the limit: only the first ones were read. */
+  /** Only the beginning was read: a PDF had more pages than the limit, an HTML page or a Word file more than HTML_LIMITS. */
   truncated?: boolean;
 }
 
@@ -113,8 +114,20 @@ async function extractAny(
   if (!kind) throw new UnsupportedDocumentError(`unsupported file type (${o.contentType || o.name})`);
   switch (kind) {
     case "html": {
-      const page = extractPage(decodeText(bytes, { contentType: o.contentType, html: true }), o.baseUrl ?? NO_BASE_URL);
-      return { title: page.title === (o.baseUrl ?? NO_BASE_URL) ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
+      // A larger page would take more memory than the server has: its beginning is read.
+      const { html, cut } = cutHtml(decodeText(bytes, { contentType: o.contentType, html: true }));
+      const page = extractPage(html, o.baseUrl ?? NO_BASE_URL);
+      return {
+        title: page.title === (o.baseUrl ?? NO_BASE_URL) ? titleOf(page.text, o.name) : page.title,
+        text: page.text,
+        canonical: o.baseUrl ? page.canonical : null,
+        links: page.nofollow ? [] : page.links,
+        noindex: page.noindex,
+        nofollow: page.nofollow,
+        published: page.published,
+        modified: page.modified,
+        ...(cut ? { truncated: true } : {}),
+      };
     }
     case "markdown": {
       const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^\uFEFF/, ""));
@@ -160,9 +173,11 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits, sign
 async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits, signal?: AbortSignal): Promise<ExtractedDocument> {
   const r = await parsed(parseInWorker("docx", bytes, limits, signal));
   if (r.kind !== "docx") throw new Error("unexpected parse result");
-  const page = extractPage(`<main>${r.html}</main>`, NO_BASE_URL);
+  // Read as a page is (HTML_LIMITS): the worker's heap bounds the conversion, not the reading of what it gives.
+  const { html, cut } = cutHtml(`<main>${r.html}</main>`);
+  const page = extractPage(html, NO_BASE_URL);
   if (!page.text.trim()) throw new DocumentWithoutTextError("the document has no text");
-  return { title: titleOf(page.text, name), text: page.text };
+  return { title: titleOf(page.text, name), text: page.text, ...(cut ? { truncated: true } : {}) };
 }
 
 /**

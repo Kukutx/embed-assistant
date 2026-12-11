@@ -7,8 +7,8 @@ import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@m-ai-a/p
 import { parse } from "node-html-parser";
 import { encrypt, sha256Hex } from "../../lib/crypto.js";
 import { openSecret, type SecretOwner } from "../../lib/storedSecrets.js";
-import { extractDocument } from "../extract.js";
-import { normalizeDate } from "../html.js";
+import { DocumentReadError, extractDocument } from "../extract.js";
+import { HTML_LIMITS_TEXT, normalizeDate } from "../html.js";
 import { conditionalHeaders, safeFetch } from "../safeFetch.js";
 import { outboundProblem } from "../../lib/outbound.js";
 import type { DocumentPayload } from "../ingest.js";
@@ -128,6 +128,8 @@ const HTML_TAG = /<\/?(?:p|br|div|span|a|ul|ol|li|h[1-6]|strong|em|b|i|u|table|t
 /** HTML found in a plain text field (APIs often return some): its text, as the crawler reads pages. */
 async function htmlToText(html: string, name: string): Promise<string> {
   const doc = await extractDocument(Buffer.from(`<!doctype html><html><body><main>${html}</main></body></html>`), { contentType: "text/html", name });
+  // Stored in part, the item would look complete and replace a complete earlier copy: it fails, and keeps that copy.
+  if (doc.truncated) throw new DocumentReadError(`the item's HTML is too large to read whole (${HTML_LIMITS_TEXT})`);
   return doc.text;
 }
 

@@ -1,4 +1,4 @@
-import { parse, type HTMLElement, type Node, NodeType } from "node-html-parser";
+import { parse, type HTMLElement, type Node, NodeType, TextNode } from "node-html-parser";
 import { withoutLinkTargets } from "./tokenize.js";
 
 export interface ExtractedPage {
@@ -16,6 +16,127 @@ export interface ExtractedPage {
 
 /** The base address of HTML that has none (a Word file, an API field, an uploaded page): its relative links lead nowhere. */
 export const NO_BASE_URL = "https://invalid.local/";
+
+/**
+ * How much of a page's HTML is read. Reading takes memory for what the parser builds of it: about 1 KB per element
+ * (a start tag), 0.5 KB per text between two tags or comments, and 25 bytes per character, so a larger page is read up
+ * to these (see cutHtml). The inside of comments and of script, style and noscript elements, which the parser skips
+ * or drops, takes none and is not counted.
+ */
+export const HTML_LIMITS = { chars: 8 * 1024 * 1024, elements: 100_000, texts: 200_000 };
+
+/** A whole number with thousands separators (8,388,608), the same on every runtime. */
+const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+
+/** HTML_LIMITS, as messages about a page too large to read whole give them. */
+export const HTML_LIMITS_TEXT = `more than ${thousands(HTML_LIMITS.chars)} characters of HTML (scripts, styles, comments and noscript aside), ${thousands(HTML_LIMITS.elements)} elements or ${thousands(HTML_LIMITS.texts)} texts`;
+
+/** Tag names match in any case on a page that writes some in capitals (see extractPage). */
+const anyCase = (html: string) => /<\/?[A-Z]/.test(html);
+
+/**
+ * The beginning of `html` within `limits`, as node-html-parser reads it, ending before a tag or a comment (or inside a
+ * text longer than the rest, never inside a character reference); `cut` when something was left out.
+ */
+export function cutHtml(html: string, limits = HTML_LIMITS): { html: string; cut: boolean } {
+  const lowerCase = anyCase(html);
+  let end = readableEnd(html, limits, lowerCase);
+  // The beginning alone has no capitals: it is parsed with tag names as written, and measured so.
+  if (end < html.length && lowerCase && !anyCase(html.slice(0, end))) end = readableEnd(html.slice(0, end), limits, false);
+  return end < html.length ? { html: html.slice(0, end), cut: true } : { html, cut: false };
+}
+
+/** node-html-parser 9.0.7's start or end tag (its kMarkupPattern but the comment), tried where a `<` is. */
+const PARSER_TAG = /<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/uy;
+/** Elements the parser reads as one raw text up to the end tag as written: dropped, or kept as one text (pre). */
+const RAW_TEXT = /^(?:script|style|noscript|pre)$/i;
+/** The element the parser reads a page in. */
+const FRAME = "documentfragmentcontainer";
+
+/**
+ * Where `html` must end for what the parser builds of it to stay within `limits`; its length when all of it does. As
+ * node-html-parser 9.0.7 reads it (base_parse, in BROWSER_LIKE's options): each start tag is an element, each run of
+ * characters between two tags, comments or CDATA sections is a text, and a raw-text element ends at its end tag.
+ */
+function readableEnd(html: string, limits: typeof HTML_LIMITS, lowerCase: boolean): number {
+  const data = `<${FRAME}>${html}</${FRAME}>`;
+  const offset = FRAME.length + 2;
+  const page = (at: number) => Math.min(Math.max(at - offset, 0), html.length);
+  const cdata = data.includes("<![CDATA[");
+  // A comment or CDATA section ends at the first end after it: one with none after it is text (and so all later ones).
+  const lastCommentEnd = data.lastIndexOf("-->");
+  const lastCdataEnd = cdata ? data.lastIndexOf("]]>") : -1;
+  let lower: string | undefined;
+  let chars = 0;
+  let elements = 0;
+  let texts = 0;
+  /** Counts the characters from `from` to `to`; where the page must end when they pass the limit, else -1. */
+  const count = (from: number, to: number, divisible: boolean): number => {
+    if (chars + (to - from) <= limits.chars) {
+      chars += to - from;
+      return -1;
+    }
+    if (!divisible) return page(from);
+    let end = from + (limits.chars - chars);
+    // Not inside a character reference, nor between the halves of a character.
+    const amp = data.lastIndexOf("&", end - 1);
+    if (amp >= from && /^#?[a-zA-Z0-9]*$/.test(data.slice(amp + 1, end))) end = amp;
+    else if (end > from && /[\uDC00-\uDFFF]/.test(data[end]!) && /[\uD800-\uDBFF]/.test(data[end - 1]!)) end--;
+    return page(end);
+  };
+  /** Where the text since the last markup starts (none before the first). */
+  let textStart = -1;
+  for (let at = data.indexOf("<"); at !== -1; ) {
+    let markupEnd = -1;
+    let tag: RegExpExecArray | null = null;
+    if (data.startsWith("<!--", at) && at + 4 <= lastCommentEnd) markupEnd = data.indexOf("-->", at + 4) + 3;
+    else if (cdata && data.startsWith("<![CDATA[", at) && at + 9 <= lastCdataEnd) markupEnd = data.indexOf("]]>", at + 9) + 3;
+    else {
+      PARSER_TAG.lastIndex = at;
+      tag = PARSER_TAG.exec(data);
+      if (tag) markupEnd = PARSER_TAG.lastIndex;
+    }
+    if (markupEnd === -1) {
+      at = data.indexOf("<", at + 1);
+      continue;
+    }
+    if (textStart > -1 && at > textStart) {
+      if (++texts > limits.texts) return page(textStart);
+      const end = count(textStart, at, true);
+      if (end !== -1) return end;
+    }
+    textStart = markupEnd;
+    let next = markupEnd;
+    if (!tag) {
+      // A CDATA section is a text; a comment is skipped.
+      if (data[at + 2] === "[") {
+        if (++texts > limits.texts) return page(at);
+        const end = count(at, markupEnd, false);
+        if (end !== -1) return end;
+      }
+    } else if (tag[2] !== FRAME) {
+      if (!tag[1] && ++elements > limits.elements) return page(at);
+      const end = count(at, markupEnd, false);
+      if (end !== -1) return end;
+      if (!tag[1] && RAW_TEXT.test(tag[2]!)) {
+        // Its end tag as written, or on a page with capital tags in any case of A to Z (as the patched parser reads).
+        const close = `</${lowerCase ? tag[2]!.toLowerCase() : tag[2]}>`;
+        const closeAt = lowerCase ? (lower ??= data.replace(/[A-Z]+/g, (s) => s.toLowerCase())).indexOf(close, markupEnd) : data.indexOf(close, markupEnd);
+        const textEnd = closeAt === -1 ? data.length - FRAME.length - 3 : closeAt;
+        if (/^pre$/i.test(tag[2]!) && /\S/.test(data.slice(markupEnd, textEnd))) {
+          if (++texts > limits.texts) return page(markupEnd);
+          const end = count(markupEnd, textEnd, true);
+          if (end !== -1) return end;
+        }
+        // Without its end tag, it holds the rest of the page.
+        if (closeAt === -1) return html.length;
+        next = textStart = closeAt + close.length;
+      }
+    }
+    at = data.indexOf("<", next);
+  }
+  return html.length;
+}
 
 /**
  * Chrome and controls, not content: by tag, and by the ARIA roles that mean the same (a feedback block written as
@@ -42,7 +163,7 @@ const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClose
 export function extractPage(html: string, baseUrl: string): ExtractedPage {
   // Tag names match in any case, as in a browser (`</p>` closes `<P>`). That makes parsing several times slower,
   // so only on a page that writes some in capitals.
-  const options = /<\/?[A-Z]/.test(html) ? { ...BROWSER_LIKE, lowerCaseTagName: true } : BROWSER_LIKE;
+  const options = anyCase(html) ? { ...BROWSER_LIKE, lowerCaseTagName: true } : BROWSER_LIKE;
   try {
     return readPage(parse(html, options), html, baseUrl);
   } catch (err) {
@@ -77,13 +198,13 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   const dates = pageDates(html, meta);
   const ctx = linkContext(root, baseUrl);
   const main = contentRoot(root, html);
-  removeAll(main.querySelectorAll(DROP));
+  removeAll(selectInside(main, DROP));
   dropPageIndexes(main, baseUrl);
-  const out: string[] = [];
+  const out = new Written();
   walk(main, out, ctx);
   // A run of spaces is matched from its start only: tried from each of its spaces, a long run took quadratic time.
   const text = out
-    .join("")
+    .text()
     .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
@@ -414,7 +535,7 @@ const BLOCK_INSIDE = "p,div,section,article,ul,ol,li,table,tr,blockquote,dl,dt,d
 const LINK_LABEL_MAX = 100;
 
 /** Appends the node's text to `out`; returns how many headings it holds. */
-function walk(node: Node, out: string[], ctx: LinkContext): number {
+function walk(node: Node, out: Written, ctx: LinkContext): number {
   if (node.nodeType === NodeType.TEXT_NODE) {
     out.push(node.text.replace(/\s+/g, " "));
     return 0;
@@ -427,10 +548,10 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
     const text = plain(el.text);
     // An empty heading is not a heading (a "#####" line would stay in the text).
     if (!text) return 0;
-    out.push(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
+    out.heading(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
     // The address of a link in the heading (a card's page, a file) goes on a line of its own under it.
     if (!ctx.inLink) {
-      const lines = el.querySelectorAll("a").flatMap((a) => {
+      const lines = selectInside(el, "a").flatMap((a) => {
         const target = linkTarget(a, ctx);
         const label = plain(a.text);
         const line = target && label ? asLink(label, target) : "";
@@ -450,9 +571,9 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
   }
   const target = tag === "a" && !ctx.inLink ? linkTarget(el, ctx) : null;
   if (target && !el.querySelector(BLOCK_INSIDE)) {
-    const inner: string[] = [];
+    const inner = new Written();
     for (const child of el.childNodes) walk(child, inner, { ...ctx, inLink: true });
-    const raw = inner.join("");
+    const raw = inner.text();
     const text = raw.replace(/\s+/g, " ").trim();
     // Spaces at its edges stay outside the brackets.
     out.push(text ? `${/^\s/.test(raw) ? " " : ""}${asLink(text, target)}${/\s$/.test(raw) ? " " : ""}` : /\s/.test(raw) ? " " : "");
@@ -462,11 +583,11 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
   const block = /^(p|div|section|article|ul|ol|table|tr|blockquote|dl|dt|dd|figure|main)$/.test(tag);
   if (block) out.push("\n\n");
   if (tag === "td" || tag === "th") out.push(" | ");
-  const inner: string[] = [];
+  const start = out.pieces.length;
   let headings = 0;
   const within = target ? { ...ctx, inLink: true } : ctx;
-  for (const child of el.childNodes) headings += walk(child, inner, within);
-  out.push(headings === 1 ? kickerAfterHeading(inner.join("")) : inner.join(""));
+  for (const child of el.childNodes) headings += walk(child, out, within);
+  if (headings === 1) out.kickerAfterHeading(start);
   if (block) out.push("\n\n");
   if (target) {
     // A link around blocks (a card): its address after them, named by its heading or its short text.
@@ -530,18 +651,36 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
     const { links, sections, toggles, textOutsideLinks } = tree.facts(at);
     return links === 1 && sections === 1 && !toggles && !textOutsideLinks;
   };
-  // The words of each heading, read once however many links lead to it.
-  const headingWords = new Map<number, Set<string>>();
+  // The words of each heading, read once however many links lead to it, and only those of the links (a heading left
+  // open holds the rest of the page). A heading that holds others is read from the page's text, once for all of them.
+  const headingWords = new Map<number, (word: string) => boolean>();
+  let wanted: Set<string> | null = null;
+  let nested: HeadingWords | null = null;
   const namesItsSection = (at: number) => {
     const a = tree.firstLink(at)!;
     const target = targets.get(safeDecode(new URL(a.getAttribute("href")!, baseUrl).hash.slice(1)) ?? "");
     if (target === undefined) return false;
     const heading = sectionHeading(tree, target);
     let there = headingWords.get(heading);
-    if (!there) headingWords.set(heading, (there = new Set(heading === -1 ? [] : words(elements[heading]!.text))));
+    if (!there) {
+      // The words looked for: those of every link in the runs.
+      const looked = (wanted ??= new Set(candidates.flatMap((run) => run.flatMap((item) => words(tree.firstLink(item)!.text)))));
+      if (heading === -1) there = () => false;
+      else if (tree.firstHeading(heading) === -1) {
+        const own = new Set(words(elements[heading]!.text).filter((word) => looked.has(word)));
+        there = (word) => own.has(word);
+      } else {
+        nested ??= new HeadingWords(elements[0]!, looked);
+        const el = elements[heading]!;
+        const all = nested;
+        there = (word) => all.has(el, word);
+      }
+      headingWords.set(heading, there);
+    }
     return repeats(a.text, there);
   };
-  const runs: number[][] = [];
+  // Runs long enough to hold enough links that name their section.
+  const candidates: number[][] = [];
   for (let parent = 0; parent < elements.length; parent++) {
     let run: number[] = [];
     const children = elements[parent]!.childNodes;
@@ -559,15 +698,14 @@ function sectionLinkRuns(tree: PageTree, baseUrl: string): number[][] {
           continue;
         }
       }
-      // A shorter run cannot hold enough links that name their section.
-      if (run.length >= PAGE_INDEX_MIN) {
-        const named = run.filter(namesItsSection).length;
-        if (named >= PAGE_INDEX_MIN && named * 2 > run.length) runs.push(run);
-      }
+      if (run.length >= PAGE_INDEX_MIN) candidates.push(run);
       run = [];
     }
   }
-  return runs;
+  return candidates.filter((run) => {
+    const named = run.filter(namesItsSection).length;
+    return named >= PAGE_INDEX_MIN && named * 2 > run.length;
+  });
 }
 
 const HEADING = /^H[1-6]$/;
@@ -587,16 +725,277 @@ function sectionHeading(tree: PageTree, target: number): number {
   return next !== -1 && HEADING.test(elements[next]!.tagName) ? next : -1;
 }
 
-/** Words of three letters or more, case and accents aside. */
-const words = (s: string) => (stripAccents(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3);
+/**
+ * Words of three letters or more, case and accents aside (split at each other character: a pattern of a whole run
+ * could overflow the stack).
+ */
+const words = (s: string) => stripAccents(s.toLowerCase()).split(/[^\p{L}\p{N}]/u).filter((w) => w.length >= 3);
 
 /** Every word of `label` is a word of the heading (`there`). */
-function repeats(label: string, there: Set<string>): boolean {
+function repeats(label: string, there: (word: string) => boolean): boolean {
   const own = words(label);
-  return own.length > 0 && own.every((w) => there.has(w));
+  return own.length > 0 && own.every(there);
 }
 
-const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
+/**
+ * Where the page's text can be cut without changing its words: before a character that is no letter, number or mark,
+ * and neither cased nor (when the text has a capital sigma, whose small form depends on the letters around it)
+ * case-ignorable, as "." and "'" are; written ("#" and ";" where no character reference can hold them), or as a
+ * character reference (`&nbsp;`, or an "&" that starts none: the decoder reads each "&" on its own).
+ */
+const WORD_CUT = /[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}&#;\uD800-\uDFFF]|#(?<!&#)|;(?<!&#?[0-9A-Za-z]*;)/gu;
+const WORD_CUT_NO_SIGMA = /[^\p{L}\p{N}\p{M}\p{Cased}&#;\uD800-\uDFFF]|#(?<!&#)|;(?<!&#?[0-9A-Za-z]*;)/gu;
+const CUT_CHAR = /^[^\p{L}\p{N}\p{M}\p{Cased}\p{Case_Ignorable}]$/u;
+const CUT_CHAR_NO_SIGMA = /^[^\p{L}\p{N}\p{M}\p{Cased}]$/u;
+/** All the decoder may read as one character reference from an "&", whatever follows. */
+const REFERENCE = /&(?:#[xX][0-9a-fA-F]*;?|#[0-9]*;?|[0-9A-Za-z]*;?)/y;
+/**
+ * What headings may read in all (their ends, or the whole of one in no range) beyond twice the page's text; past it
+ * they add no word.
+ */
+const READ_MORE = 8 * 1024 * 1024;
+/** The longest beginning of a character reference read where a heading ends inside it; a longer one is no cut. */
+const SHORT_REFERENCE = 64;
+/** Pieces of the page's text read at once for its words: about this long, ending at a cut. */
+const PIECE = 4096;
+/** A run of letters and numbers at least this long, within a heading's first or last part, is read shortened. */
+const LONG_RUN = 512;
+/** No letter or number: what ends a run. (A pattern that matched a whole run overflowed the stack on megabytes.) */
+const NOT_WORD = /[^\p{L}\p{N}]/gu;
+/** The digits of a numeric character reference, after its "&#". */
+const DIGITS = /[xX][0-9a-fA-F]*|[0-9]*/y;
+const KEEP = 128;
+const MODIFIER = /^\p{Lm}$/u;
+
+/**
+ * Words (`words`) of headings that hold other headings, in time proportional to the page: the text of a heading is a
+ * range of the page's text, so each piece of that text is read once, and a heading only reads where its range starts
+ * and ends within a piece (a long run of letters there shortened, as it holds no word looked for).
+ */
+class HeadingWords {
+  private readonly text: string;
+  private readonly wanted: Set<string>;
+  private readonly range = new Map<HTMLElement, [number, number]>();
+  /** Where the pieces start, and the last one ends. */
+  private readonly cuts: number[] = [0];
+  /** The pieces that hold each word looked for, in order. */
+  private readonly pieces = new Map<string, number[]>();
+  /** The words looked for in a heading's first and last part, by heading, and by part. */
+  private readonly ends = new Map<HTMLElement, Set<string>>();
+  private readonly parts = new Map<string, string[]>();
+  /**
+   * Runs of letters and numbers (LONG_RUN or longer) in order: where each starts and ends, and how many digits of a
+   * numeric character reference (`&#x0003A3`, which may be long) it starts with. And the longest word looked for.
+   */
+  private readonly runStarts: number[] = [];
+  private readonly runEnds: number[] = [];
+  private readonly runDigits: number[] = [];
+  private readonly longest: number;
+  /** What headings may still read. */
+  private budget = 0;
+
+  constructor(main: HTMLElement, wanted: Set<string>) {
+    this.wanted = wanted;
+    let longest = 0;
+    for (const w of wanted) longest = Math.max(longest, w.length);
+    this.longest = longest;
+    // The text as `rawText` gives it, with each heading's range.
+    const parts: string[] = [];
+    let length = 0;
+    const open: { el: HTMLElement; next: number; start: number }[] = [{ el: main, next: 0, start: 0 }];
+    while (open.length) {
+      const top = open[open.length - 1]!;
+      const child = top.el.childNodes[top.next++];
+      if (!child) {
+        open.pop();
+        if (HEADING.test(top.el.tagName)) this.range.set(top.el, [top.start, length]);
+      } else if (child.nodeType !== NodeType.ELEMENT_NODE) {
+        parts.push(child.rawText);
+        length += child.rawText.length;
+      } else if (/^br$/i.test(child.rawTagName)) {
+        parts.push("\n");
+        length++;
+      } else open.push({ el: child as HTMLElement, next: 0, start: length });
+    }
+    const text = (this.text = parts.join(""));
+    this.budget = 2 * text.length + READ_MORE;
+    const sigma = decode(text).includes("\u03A3");
+    const cutAt = sigma ? WORD_CUT : WORD_CUT_NO_SIGMA;
+    const cutChar = sigma ? CUT_CHAR : CUT_CHAR_NO_SIGMA;
+    const known = new Map<string, boolean>();
+    const standsForCut = (ref: string) => {
+      let cuts = known.get(ref);
+      if (cuts === undefined) {
+        cuts = cutChar.test(String.fromCodePoint(decode(ref).codePointAt(0)!));
+        if (ref.length <= SHORT_REFERENCE) known.set(ref, cuts);
+      }
+      return cuts;
+    };
+    // Where headings end: one that ends inside a reference reads only its beginning, which is read when short (a longer
+    // one counts as no cut, which only makes a piece longer).
+    const ends = [...new Set([...this.range.values()].map(([, end]) => end))].sort((x, y) => x - y);
+    // The next cut before a written character, and before a reference, found so far.
+    let beforeChar = -1;
+    let beforeReference = -1;
+    for (let from = 0; from < text.length; ) {
+      const least = from + PIECE;
+      let to = text.length;
+      if (least < text.length) {
+        if (beforeChar < least) {
+          cutAt.lastIndex = least;
+          beforeChar = cutAt.exec(text)?.index ?? text.length;
+        }
+        if (beforeReference < least) {
+          beforeReference = text.length;
+          for (let at = text.indexOf("&", least); at !== -1; at = text.indexOf("&", at + 1)) {
+            REFERENCE.lastIndex = at;
+            const ref = REFERENCE.exec(text)![0];
+            let cuts = standsForCut(ref);
+            for (let i = upperBound(ends, at); cuts && i < ends.length && ends[i]! < at + ref.length; i++) {
+              const length = ends[i]! - at;
+              cuts = length <= SHORT_REFERENCE && standsForCut(ref.slice(0, length));
+            }
+            if (cuts) {
+              beforeReference = at;
+              break;
+            }
+          }
+        }
+        to = Math.min(beforeChar, beforeReference);
+      }
+      const piece = this.cuts.length - 1;
+      for (const word of words(decode(text.slice(from, to)))) {
+        if (!wanted.has(word)) continue;
+        let at = this.pieces.get(word);
+        if (!at) this.pieces.set(word, (at = []));
+        if (at[at.length - 1] !== piece) at.push(piece);
+      }
+      this.cuts.push(to);
+      from = to;
+    }
+    NOT_WORD.lastIndex = 0;
+    for (let start = 0, other = NOT_WORD.exec(text); ; other = NOT_WORD.exec(text)) {
+      const end = other ? other.index : text.length;
+      if (end - start >= LONG_RUN) {
+        this.runStarts.push(start);
+        this.runEnds.push(end);
+        DIGITS.lastIndex = start;
+        this.runDigits.push(start >= 2 && text.startsWith("&#", start - 2) ? DIGITS.exec(text)![0].length : 0);
+      }
+      if (!other) break;
+      start = NOT_WORD.lastIndex;
+    }
+  }
+
+  /** `word` is a word of the heading's text (`words(heading.text)`). */
+  has(heading: HTMLElement, word: string): boolean {
+    // A heading in no range (inside a <br>) is read whole, within the budget.
+    const [start, end] = this.range.get(heading) ?? [0, -1];
+    const { cuts } = this;
+    // The pieces whole within the range, from `first` to `last`.
+    const first = upperBound(cuts, start - 1);
+    const last = upperBound(cuts, end) - 2;
+    let ends = this.ends.get(heading);
+    if (!ends) {
+      ends = new Set(
+        end === -1
+          ? this.whole(heading)
+          : first > last
+            ? this.part(start, end)
+            : [...this.part(start, cuts[first]!), ...this.part(cuts[last + 1]!, end)],
+      );
+      this.ends.set(heading, ends);
+    }
+    if (ends.has(word)) return true;
+    const at = this.pieces.get(word);
+    if (!at || first > last) return false;
+    const i = upperBound(at, first - 1);
+    return i < at.length && at[i]! <= last;
+  }
+
+  /**
+   * The words looked for in the text from `start` to `end`, read once (headings left open end together), within the
+   * budget: past it (pages made to be read slowly) none, so that fewer links count as naming their section.
+   */
+  private part(start: number, end: number): string[] {
+    const key = `${start} ${end}`;
+    let found = this.parts.get(key);
+    if (!found) {
+      found = [];
+      const text = this.budget > 0 ? this.shortened(start, end) : "";
+      if (text.length > this.budget) this.budget = 0;
+      else if (text) {
+        this.budget -= text.length;
+        found = [...new Set(words(decode(text)).filter((w) => this.wanted.has(w)))];
+      }
+      this.parts.set(key, found);
+    }
+    return found;
+  }
+
+  /** The words looked for in the whole text of a heading in no range, within the same budget. */
+  private whole(heading: HTMLElement): string[] {
+    if (this.budget <= 0) return [];
+    const text = heading.text;
+    if (text.length > this.budget) {
+      this.budget = 0;
+      return [];
+    }
+    this.budget -= text.length;
+    return words(text).filter((w) => this.wanted.has(w));
+  }
+
+  /**
+   * The text from `start` to `end` with the middle of each long run of letters and numbers in it written as a word
+   * longer than any looked for: that run is one word too long to be looked for either way, and its ends, which decide
+   * the character references and small letters around it, stay.
+   */
+  private shortened(start: number, end: number): string {
+    const { runStarts, runEnds, text, longest } = this;
+    const out: string[] = [];
+    let from = start;
+    for (let i = upperBound(runEnds, start); i < runStarts.length && runStarts[i]! < end; i++) {
+      const a = Math.max(runStarts[i]!, start);
+      const b = Math.min(runEnds[i]!, end);
+      // Kept: a character reference begun before the run, and past the first and the last letter that is no modifier
+      // (what a final sigma next to the run looks at).
+      let head = a === runStarts[i] ? a + this.runDigits[i]! : a;
+      while (head < b && MODIFIER.test(String.fromCodePoint(text.codePointAt(head)!))) head += text.codePointAt(head)! > 0xffff ? 2 : 1;
+      let tail = b;
+      while (tail > head && MODIFIER.test(text.slice(tail - charBefore(text, tail), tail))) tail -= charBefore(text, tail);
+      head += KEEP;
+      tail -= KEEP;
+      if (tail - head < 4 * longest + 4) continue;
+      // Not between the halves of a character.
+      if (/[\uDC00-\uDFFF]/.test(text[head]!)) head++;
+      if (/[\uDC00-\uDFFF]/.test(text[tail]!)) tail++;
+      out.push(text.slice(from, head), "z".repeat(longest + 1));
+      from = tail;
+    }
+    out.push(text.slice(from, end));
+    return out.join("");
+  }
+}
+
+/** The text of raw HTML text, as `.text` decodes it. */
+const decode = (raw: string) => new TextNode(raw).text;
+
+/** The length of the character that ends at `end`: 2 for one outside the first 65,536, written as two halves. */
+const charBefore = (text: string, end: number) => (/[\uDC00-\uDFFF]/.test(text[end - 1]!) ? 2 : 1);
+
+/** The position of the first number above `value` in an ascending list. */
+function upperBound(list: number[], value: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]! <= value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "");
 
 function isPageIndex(tree: PageTree, at: number): boolean {
   if (tree.elements[at]!.getAttribute("role") === "tablist") return false;
@@ -936,6 +1335,21 @@ class Fenwick {
   }
 }
 
+/**
+ * `el.querySelectorAll(selector)` for a selector without combinators: the same elements in the same order. Asked of
+ * an element with a parent, the selector engine checks every match's ancestors up to `el`, matches × depth in all;
+ * with the parent set aside for the query, it does not.
+ */
+function selectInside(el: HTMLElement, selector: string): HTMLElement[] {
+  const parent = el.parentNode;
+  el.parentNode = null;
+  try {
+    return el.querySelectorAll(selector);
+  } finally {
+    el.parentNode = parent;
+  }
+}
+
 /** Removes the elements, each parent's children filtered once (`remove()` filters them for every element). */
 function removeAll(elements: HTMLElement[]): void {
   if (!elements.length) return;
@@ -956,13 +1370,305 @@ const KICKER_MAX = 80;
  * moves to just after it. A link's address does not count in its length.
  */
 export function kickerAfterHeading(text: string): string {
-  const m = /\n#{1,6} [^\n]*\n/.exec(text);
+  const m = HEADING_LINE.exec(text);
   if (!m || m.index === 0) return text;
-  const before = text.slice(0, m.index);
+  const label = kickerLabel(text.slice(0, m.index));
+  return label === null ? text : `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
+}
+
+/** The first line that reads as a heading. */
+const HEADING_LINE = /\n#{1,6} [^\n]*\n/;
+
+/** The label that `before` (the text before the heading line) holds, or null when it is no label. */
+function kickerLabel(before: string): string | null {
   const label = before.trim();
   const shown = withoutLinkTargets(label);
-  if (!label || shown.length > KICKER_MAX || /[.!?。！？]\s/.test(`${shown} `) || label.includes("\n#")) return text;
-  return `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
+  return !label || shown.length > KICKER_MAX || /[.!?。！？]\s/.test(`${shown} `) || label.includes("\n#") ? null : label;
+}
+
+/** How a target's munch that enters the word ends: at a ")" of the word (then the length of the rest), or not. */
+interface Entry {
+  /** It ends at a ")" of the word. */
+  closes: boolean;
+  /** It took no character of the word (the ")" is the word's first). */
+  empty: boolean;
+  /** withoutLinkTargets' length of the word after that ")". */
+  after: number;
+}
+
+const FAIL: Entry = { closes: false, empty: true, after: 0 };
+
+/**
+ * `withoutLinkTargets(word).length` for a word (text without spaces) that grows at its start, in time proportional to
+ * what is added. A target is `](` then characters other than parentheses and spaces or `(…)` groups of them, then `)`:
+ * where it can end depends only on where it enters the word, so the word keeps three ways in.
+ */
+class WordShown {
+  length = 0;
+  private first = "";
+  /** Entering the word outside a group, inside a group, and outside a group at its second character. */
+  private atStart: Entry = FAIL;
+  private inGroup: { closes: boolean; then: Entry } = { closes: false, then: FAIL };
+  private atSecond: Entry = FAIL;
+
+  add(x: string): void {
+    const n = x.length;
+    if (!n) return;
+    // The next parenthesis at or after each position (n: none in x).
+    const paren = new Int32Array(n + 1);
+    paren[n] = n;
+    for (let q = n - 1; q >= 0; q--) paren[q] = x[q] === "(" || x[q] === ")" ? q : paren[q + 1]!;
+    // Where the munch from each position ends: a ")" in x (its index), -1 failing, n entering the word.
+    // `took[q]`: it took a character before ending.
+    const end = new Int32Array(n + 1);
+    const took = new Uint8Array(n + 1);
+    end[n] = n;
+    for (let q = n - 1; q >= 0; q--) {
+      const c = x[q];
+      if (c === ")") end[q] = q;
+      else if (c === "(") {
+        const g = paren[q + 1]!;
+        if (g === n) {
+          // The group goes on into the word.
+          end[q] = this.inGroup.closes ? n + 1 : -1;
+          took[q] = 1;
+        } else if (x[g] === ")") {
+          end[q] = end[g + 1]!;
+          took[q] = 1;
+        } else end[q] = -1;
+      } else {
+        end[q] = end[q + 1]!;
+        took[q] = 1;
+      }
+    }
+    // The munch from q: where it ends and the length after it, or null when it ends at no ")".
+    const munch = (q: number): { inX: number } | { after: number } | null => {
+      if (q === n + 1) return this.atSecond.closes && !this.atSecond.empty ? { after: this.atSecond.after } : null;
+      const e = end[q]!;
+      if (e === -1) return null;
+      if (e === n) return this.atStart.closes && (took[q] || !this.atStart.empty) ? { after: this.atStart.after } : null;
+      if (e === n + 1) return this.inGroup.then.closes ? { after: this.inGroup.then.after } : null;
+      return took[q] ? { inX: e } : null;
+    };
+    // Length from position i on: the replace scan of x, then the word.
+    const from = (i: number): number => {
+      let kept = 0;
+      for (let q = i; q < n; ) {
+        if (x[q] === "]" && (q + 1 < n ? x[q + 1] === "(" : this.first === "(")) {
+          const m = munch(q + 2);
+          if (m) {
+            kept++;
+            if ("after" in m) return kept + m.after;
+            q = m.inX + 1;
+            continue;
+          }
+        }
+        kept++;
+        q++;
+      }
+      return kept + this.length;
+    };
+    const entry = (q: number, before: boolean): Entry => {
+      // `before`: the munch already took characters ahead of x.
+      if (q === n) return this.atStart.closes ? { ...this.atStart, empty: this.atStart.empty && !before } : FAIL;
+      const e = end[q]!;
+      if (e === -1) return FAIL;
+      if (e === n) return this.atStart.closes ? { closes: true, empty: false, after: this.atStart.after } : FAIL;
+      if (e === n + 1) return this.inGroup.then.closes ? { closes: true, empty: false, after: this.inGroup.then.after } : FAIL;
+      return { closes: true, empty: !took[q] && !before, after: from(e + 1) };
+    };
+    const g = paren[0]!;
+    const inGroup = g === n ? this.inGroup : x[g] === ")" ? { closes: true, then: entry(g + 1, true) } : { closes: false, then: FAIL };
+    const atSecond = n >= 2 ? entry(1, false) : this.atStart.closes && !this.atStart.empty ? this.atStart : FAIL;
+    const atStart = entry(0, false);
+    this.length = from(0);
+    this.atStart = atStart;
+    this.inGroup = inGroup;
+    this.atSecond = atSecond;
+    this.first = x[0]!;
+  }
+}
+
+/**
+ * `kickerLabel(text) !== null` for a text that grows at its start, in time proportional to what is added: the label is
+ * its first word, then the rest (from the first space on), which a link target never runs into.
+ */
+class LabelCheck {
+  /** No visible character yet. */
+  private blank = true;
+  /** The spaces in front of the label. */
+  private spaces = "";
+  private word = new WordShown();
+  /** withoutLinkTargets' length of the rest. */
+  private rest = 0;
+  /** A sentence end or a line that starts with "#" in the label. */
+  private sentence = false;
+  private first = "";
+
+  get isLabel(): boolean {
+    return !this.blank && !this.sentence && this.word.length + this.rest <= KICKER_MAX;
+  }
+
+  add(x: string): void {
+    const visible = x.search(/\S/);
+    if (visible === -1) {
+      this.spaces = x + this.spaces;
+      return;
+    }
+    let body = x.slice(visible);
+    if (this.blank) {
+      body = body.trimEnd();
+      this.sentence = /[.!?。！？]\s/.test(`${body} `) || body.includes("\n#");
+    } else {
+      const joint = body + this.spaces + this.first;
+      this.sentence ||= /[.!?。！？]\s/.test(joint) || joint.includes("\n#");
+    }
+    const firstSpace = body.search(/\s/);
+    if (this.blank) {
+      if (firstSpace !== -1) this.rest = withoutLinkTargets(body.slice(firstSpace)).length;
+    } else if (firstSpace === -1 && !this.spaces) {
+      // It joins the first word.
+      this.word.add(body);
+    } else {
+      const lastWord = /\S*$/.exec(body)!.index;
+      const joins = !this.spaces && lastWord < body.length;
+      const middle = firstSpace === -1 ? "" : body.slice(firstSpace, joins ? lastWord : body.length);
+      if (joins) this.word.add(body.slice(lastWord));
+      this.rest += withoutLinkTargets(middle).length + (joins ? 0 : this.spaces.length) + this.word.length;
+    }
+    if (this.blank || firstSpace !== -1 || this.spaces) {
+      this.word = new WordShown();
+      this.word.add(firstSpace === -1 ? body : body.slice(0, firstSpace));
+    }
+    this.blank = false;
+    this.first = body[0]!;
+    this.spaces = x.slice(0, visible);
+  }
+}
+
+/** A place in `Written`: a piece and an offset in it. */
+type Place = [piece: number, offset: number];
+
+/** The single heading of the element just read and the text before its line, kept as the reader goes up. */
+interface Section {
+  /** The piece where the element's text starts. */
+  start: number;
+  /** The text from there to the heading line, the first 7 characters from there, and of the line. */
+  before: string;
+  head: string;
+  lineHead: string;
+  /** Where the line starts, and just after its line end. */
+  line: Place;
+  end: Place;
+  /** The pieces from here to the line's are emptied. */
+  emptied: number;
+  /** Whether `before` is a label. */
+  check: LabelCheck;
+}
+
+/**
+ * Text in pieces, as the page is read. Moving a label after a heading (`kickerAfterHeading`, for each element that holds
+ * one heading) works on the text before the heading line only, so that nested elements do not join and copy the text
+ * again at each level: the pieces before the line are emptied and the label is put at the line's end by `text()`.
+ */
+class Written {
+  readonly pieces: string[] = [];
+  /** Characters dropped from the start of a piece (made when first needed: a link's text is written apart too). */
+  private cut: Map<number, number> | null = null;
+  /** Labels to put in a piece at an offset, the one moved last first. */
+  private labels: Map<number, Map<number, string[]>> | null = null;
+  private section: Section | null = null;
+
+  push(s: string): void {
+    this.pieces.push(s);
+  }
+
+  /** A heading's text: `\n\n## Title\n\n`. */
+  heading(s: string): void {
+    const at = this.pieces.length;
+    this.pieces.push(s);
+    // The line is s without its first and last "\n".
+    const check = new LabelCheck();
+    check.add("\n");
+    this.section = { start: at, before: "\n", head: s.slice(0, 7), lineHead: s.slice(1, Math.min(8, s.length - 1)), line: [at, 1], end: [at, s.length - 1], emptied: at, check };
+  }
+
+  /** `kickerAfterHeading` on the text from piece `start` on, which holds one heading. */
+  kickerAfterHeading(start: number): void {
+    const s = this.section!;
+    const region = this.pieces.slice(start, s.start).join("");
+    if (region) {
+      const at = region.concat(s.head).search(/\n#{1,6} /);
+      if (at !== -1 && at < region.length) {
+        // A line that reads as a heading comes before: it is the line now.
+        const nl = region.indexOf("\n", at + 1);
+        const inBefore = nl === -1 ? s.before.indexOf("\n") : -1;
+        const lineLength = nl !== -1 ? nl + 1 - at : region.length - at + (inBefore !== -1 ? inBefore + 1 : s.before.length + 1);
+        s.lineHead = region.slice(at, at + 7).concat(s.head).slice(0, Math.min(7, lineLength));
+        s.end = nl !== -1 ? this.after(start, nl) : inBefore !== -1 ? this.after(s.start, inBefore) : [s.line[0], s.line[1] + 1];
+        s.line = this.place(start, at);
+        s.emptied = s.line[0];
+        s.before = region.slice(0, at);
+        s.check = new LabelCheck();
+        s.check.add(s.before);
+      } else {
+        s.before = region.concat(s.before);
+        s.check.add(region);
+      }
+      s.head = region.concat(s.head).slice(0, 7);
+    }
+    s.start = start;
+    if (!s.check.isLabel) return;
+    const label = s.before.trim();
+    for (let i = start; i < s.emptied; i++) this.pieces[i] = "";
+    if (s.line[1]) (this.cut ??= new Map()).set(s.line[0], s.line[1]);
+    this.labels ??= new Map();
+    let at = this.labels.get(s.end[0]);
+    if (!at) this.labels.set(s.end[0], (at = new Map()));
+    let here = at.get(s.end[1]);
+    if (!here) at.set(s.end[1], (here = []));
+    here.push(label);
+    s.emptied = start;
+    s.before = "";
+    s.check = new LabelCheck();
+    s.head = (s.lineHead.length < 7 ? `${s.lineHead}\n${label}\n\n` : s.lineHead).slice(0, 7);
+  }
+
+  /** The place of character `i` of the text from piece `from` on (before any label put in it). */
+  private place(from: number, i: number): Place {
+    for (let p = from, n = 0; ; p++) {
+      const skip = this.cut?.get(p) ?? 0;
+      const length = this.pieces[p]!.length - skip;
+      if (i < n + length) return [p, skip + i - n];
+      n += length;
+    }
+  }
+
+  /** The place just after that character. */
+  private after(from: number, i: number): Place {
+    const [p, offset] = this.place(from, i);
+    return [p, offset + 1];
+  }
+
+  text(): string {
+    const { cut, labels } = this;
+    if (!labels) return this.pieces.join("");
+    return this.pieces
+      .map((piece, i) => {
+        let from = cut?.get(i) ?? 0;
+        const at = labels.get(i);
+        if (!at) return from ? piece.slice(from) : piece;
+        let s = "";
+        for (const offset of [...at.keys()].sort((a, b) => a - b)) {
+          s += piece.slice(from, offset);
+          const moved = at.get(offset)!;
+          for (let j = moved.length - 1; j >= 0; j--) s += `\n${moved[j]}\n\n`;
+          from = offset;
+        }
+        return s + piece.slice(from);
+      })
+      .join("");
+  }
 }
 
 function resolve(href: string, base: string): string | null {
