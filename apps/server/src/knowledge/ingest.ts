@@ -1331,7 +1331,7 @@ function isPrivateRefusal(err: unknown): boolean {
  * Version of the page reader (HTML to text; chunking has CHUNKER_VERSION). Bump it when a change alters what a page
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
-export const PAGE_READER_VERSION = 5;
+export const PAGE_READER_VERSION = 6;
 /** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
 const MAX_REPLAY_LINKS = 2000;
 

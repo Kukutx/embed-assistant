@@ -125,6 +125,8 @@ describe("page reader", () => {
       ["<div>x<font>1<font>2</p><span>3<font>4<font>5<span>6", "<div>x<font>1</font>23<font>4</font>56</div>"],
       ["<ul><li>a<li>b<font>c<font>d<i>e<i>f</ul>z", "<ul><li>a</li>b<font>c</font>d<i>e</i>fz</ul>"],
       ["<FONT>a<font>b<Font>c<font>d", "<FONT>a</FONT>b<Font>c</Font>d"],
+      // The end of the body still closes it in this layout.
+      ["<html><body><p>a</p></body></html>", "<html><body><p>a</p></body></html>"],
     ]) {
       const root = parse(html!, flat);
       expect(root.toString()).toBe(laidOut);
@@ -548,27 +550,24 @@ describe("page reader", () => {
 });
 
 /**
- * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
- * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
- * the time of the code it guards.
+ * A `</body>` or `</html>` before the end of the page (an embedded fragment's) closes nothing in a browser: what follows
+ * goes back into the body (HTML's "after body" modes), and the reader keeps it there too.
  */
 describe("stray end tags", () => {
-  // A browser keeps what follows a stray </body> or </html> in the body (HTML's "after body" modes): so does the reader.
   const read = (body: string) => extractPage(`<!doctype html><html lang="it"><head><title>Art. 2 | Legge</title></head><body>${body}</body></html>`, `${site}/legge`).text;
   const content = "<p>Art. 2. Il sindaco rappresenta il comune.</p>";
+  const article = "# Art. 2\n\nArt. 2. Il sindaco rappresenta il comune.";
 
-  it("keeps what follows a stray </html> or </body>", () => {
+  it("keeps what follows a stray </html> or </body>, or several, in the element it was in", () => {
     for (const stray of ["</html>", "</body>", "</body></html>", "</html></body>", "</BODY>", "</html >", "</body></html></body></html>"]) {
+      // Inside its main landmark, as in a browser: the header stays out.
       const text = read(`<header><a href="/">Legge</a></header><main><h1>Art. 2</h1><nav><p>Indice degli articoli.</p></nav>${stray}${content}</main>`);
-      expect(text, stray).toContain("Il sindaco rappresenta il comune.");
-      // Still inside its main landmark, as in a browser: the header stays out.
-      expect(text, stray).not.toContain("Legge\n");
+      expect(text, stray).toBe(article);
     }
   });
 
   it("keeps the main landmark when the stray tag comes before it", () => {
-    const text = read(`<header><a href="/">Legge</a></header></html><main><h1>Art. 2</h1>${content}</main>`);
-    expect(text).toBe("# Art. 2\n\nArt. 2. Il sindaco rappresenta il comune.");
+    expect(read(`<header><a href="/">Legge</a></header></html><main><h1>Art. 2</h1>${content}</main>`)).toBe(article);
   });
 
   it("reads what follows the page's own end, as a browser puts it in the body", () => {
@@ -576,14 +575,35 @@ describe("stray end tags", () => {
     expect(text).toBe("Prima parte del testo.\n\nSeconda parte del testo.");
   });
 
-  it("ignores end tags in comments, scripts and templates as before", () => {
+  it("is not misled by those end tags in comments, scripts, templates and text areas", () => {
     for (const inside of [`<!-- </html> -->`, `<script>var s = "</body></html>";</script>`, `<template><p>x</p></html></template>`, `<textarea></html></textarea>`]) {
-      const text = read(`<main>${inside}${content}</main>`);
-      expect(text, inside).toContain("Il sindaco rappresenta il comune.");
+      expect(read(`<main><h1>Art. 2</h1>${inside}${content}</main>`), inside).toBe(article);
     }
+  });
+
+  it("builds the tree a browser builds: every other end tag closes its element as before", () => {
+    // The reader's options (BROWSER_LIKE in html.ts).
+    const browserLike = { blockTextElements: { script: false, style: false, noscript: false, pre: true }, closeAllByClosing: true, parseNoneClosedTags: true };
+    for (const html of [
+      `<html><head><title>T</title></head><body><main><table><tbody><tr><td>a</td></tr></tbody><tfoot><tr><td>b</td></tr></tfoot></table></main></body></html>`,
+      `<html><head><meta charset="utf-8"></head><body><card-body hidden><p>a</p></card-body><p>b</p></body></html>`,
+    ])
+      expect(parse(html, browserLike).toString()).toBe(html);
+    const stray = `<html><head></head><body><main><p>a</p></body></html><p>b</p></main><p>c</p></body></html>`;
+    expect(parse(stray, browserLike).toString()).toBe(`<html><head></head><body><main><p>a</p><p>b</p></main><p>c</p></body></html>`);
+  });
+
+  it("reads only the main landmark a page leaves open, as before, though a comment holds its end tag", () => {
+    const html = `<!doctype html><html><head><title>T</title></head><body><div class="intro">Fuori dal contenuto.</div><main><h1>Orari</h1><p>Lunedì 8-12.</p><!-- </main> --><p>Martedì 8-12.</p></body></html>`;
+    expect(extractPage(html, `${site}/orari`).text).toBe("# Orari\n\nLunedì 8-12.\n\nMartedì 8-12.");
   });
 });
 
+/**
+ * Reading runs on the server's event loop, so a page or sitemap that takes long holds every chat on the instance.
+ * Each bound is about four times the test's own time on an idle machine or more, so that a busy one passes, and below
+ * the time of the code it guards.
+ */
 describe("reading time", () => {
   const ms = (read: () => void) => {
     const t = performance.now();
@@ -853,7 +873,7 @@ describe("very large pages", () => {
 
   it("reads in time end tags that close no open element, and comments or CDATA sections never closed", async () => {
     const read = (body: string) => extractDocument(Buffer.from(`<html><body><main><p>Inizio della pagina.</p>${body}</main></body></html>`), { contentType: "text/html", name: "p.html" });
-    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
+    for (const body of [`${"<b>".repeat(50_000)}${"</x>".repeat(10_000)}`, `${"<b>".repeat(50_000)}${"</body>".repeat(20_000)}`, `<p>x${"<!--x".repeat(100_000)}`, `<p>x${"<![CDATA[x".repeat(100_000)}`]) {
       const t = performance.now();
       const doc = await read(body);
       expect(performance.now() - t).toBeLessThan(2000);

@@ -10,7 +10,7 @@ overrides:
 
 patchedDependencies:
   node-html-parser@9.0.7:
-    hash: 55f8051e92723bc237c524ce9319c6a152837309a9e3e6d6b2bba78186bd9961
+    hash: d70c47d3b321fb2495fb9b13c2a4ce58654672a2e7f7facedfac72b9598ab1da
     path: patches/node-html-parser@9.0.7.patch
 
 importers:
@@ -82,7 +82,7 @@ importers:
         version: 1.13.0
       node-html-parser:
         specifier: ^9.0.7
-        version: 9.0.7(patch_hash=55f8051e92723bc237c524ce9319c6a152837309a9e3e6d6b2bba78186bd9961)
+        version: 9.0.7(patch_hash=d70c47d3b321fb2495fb9b13c2a4ce58654672a2e7f7facedfac72b9598ab1da)
       nodemailer:
         specifier: ^10.6.2
         version: 10.6.2
@@ -2637,7 +2637,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  node-html-parser@9.0.7(patch_hash=55f8051e92723bc237c524ce9319c6a152837309a9e3e6d6b2bba78186bd9961):
+  node-html-parser@9.0.7(patch_hash=d70c47d3b321fb2495fb9b13c2a4ce58654672a2e7f7facedfac72b9598ab1da):
     dependencies:
       css-select: 5.2.2
       entities: 8.1.0

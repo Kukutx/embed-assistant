@@ -155,7 +155,9 @@ const TEXT_ELEMENTS = { blockTextElements: { script: false, style: false, noscri
  * inside `<main>` made the page lose its `<main>` and `<body>`.
  * (node-html-parser 9.0.7 then read the same end tag again: when the element left innermost had the same name,
  * it closed that one too and stopped; otherwise it closed everything up to the next ancestor of that name and
- * read the tag again. patches/node-html-parser@9.0.7.patch fixes it.)
+ * read the tag again. patches/node-html-parser@9.0.7.patch fixes it. With these options the patch also makes
+ * `</body>` and `</html>` close nothing, as in a browser: what follows a stray one, before the page's end, stays
+ * in the body.)
  */
 const BROWSER_LIKE = { ...TEXT_ELEMENTS, closeAllByClosing: true, parseNoneClosedTags: true };
 
