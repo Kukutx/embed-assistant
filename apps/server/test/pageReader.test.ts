@@ -354,6 +354,34 @@ describe("page reader", () => {
     expect(event(`<div><a href="#quando">Quando</a></div><div><a href="#dove">Dove</a></div><div><a href="#costi">Costi</a></div>`)).toContain("INDICE DELLA PAGINA");
   });
 
+  // Three sections of a page, an index of them as a list and as paragraphs, and the text the sections make.
+  const threeSections = `<h2 id="uno">Uno</h2><p>Testo uno.</p><h2 id="due">Due</h2><p>Testo due.</p><h2 id="tre">Tre</h2><p>Testo tre.</p>`;
+  const indexList = `<ul><li><a href="#uno">Uno</a></li><li><a href="#due">Due</a></li><li><a href="#tre">Tre</a></li></ul>`;
+  const indexParagraphs = `<p><a href="#uno">Uno</a></p><p><a href="#due">Due</a></p><p><a href="#tre">Tre</a></p>`;
+  const threeSectionsText = "## Uno\n\nTesto uno.\n\n## Due\n\nTesto due.\n\n## Tre\n\nTesto tre.";
+  const readMain = (body: string) => extractPage(`<main>${body}</main>`, `${site}/p`).text;
+
+  it("drops two indexes in a row with the two headings before them", () => {
+    expect(readMain(`<div><h3>Indice</h3></div><div><h4>In breve</h4></div>${indexList}${indexList}${threeSections}`)).toBe(threeSectionsText);
+  });
+
+  it("keeps an index's heading when the element that holds it has other text", () => {
+    expect(readMain(`<div><h3>Indice</h3><p>Le sezioni della pagina:</p>${indexList}</div>${threeSections}`)).toBe(`### Indice\n\nLe sezioni della pagina:\n\n${threeSectionsText}`);
+    expect(readMain(`<div><h3>Indice</h3><span>della pagina</span></div>${indexList}${threeSections}`)).toBe(`### Indice\n\ndella pagina\n\n${threeSectionsText}`);
+  });
+
+  it("matches each link of a run with the heading of its own section", () => {
+    const boxes = `<section id="uno"><h2>Uno</h2><p>Orari.</p></section><section id="due"><h2>Due</h2><p>Costi.</p></section><section id="tre"><h2>Tre</h2><p>Contatti.</p></section>`;
+    const boxesText = "## Uno\n\nOrari.\n\n## Due\n\nCosti.\n\n## Tre\n\nContatti.";
+    expect(readMain(`${indexParagraphs}${boxes}`)).toBe(boxesText);
+    // Words of the section's text or of the link itself, not of the section's heading: not an index.
+    expect(readMain(`<p><a href="#uno">Orari</a></p><p><a href="#due">Costi</a></p><p><a href="#tre">Contatti</a></p>${boxes}`)).toBe(`Orari\n\nCosti\n\nContatti\n\n${boxesText}`);
+  });
+
+  it("drops an index of paragraphs that follows an index list", () => {
+    expect(readMain(`<div>${indexList}${indexParagraphs}</div>${threeSections}`)).toBe(threeSectionsText);
+  });
+
   it("reads sitemap addresses with XML's character references only", () => {
     // A raw "&" before a parameter named like an HTML reference ("&sect", "&reg", "&copy", "&lt") is part of the address;
     // a reference ends with ";". Inside CDATA "&amp;" is read as "&" too, as generators write it and 1.0.45 read it.
