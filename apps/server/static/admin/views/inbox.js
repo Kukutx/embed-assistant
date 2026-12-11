@@ -5,7 +5,7 @@ import { announce, api, busy, busySubmit, confirmAction, errorText, field, fmtDa
 import { refreshLater, route } from "../lib/nav.js";
 import { alertSettings, checkWaitingNow, chime, saveAlertSettings } from "../lib/waiting.js";
 import { correctButton } from "./answers.js";
-import { attachmentThumbs, endedText, messageBody, runTraces, traceButton, waitedText, waitState } from "./conversations.js";
+import { attachmentThumbs, endedBadge, endedText, messageBody, runTraces, traceButton, waitedText, waitState } from "./conversations.js";
 
 const INBOX_TABS = [
   ["waiting", tx("Waiting")],
@@ -119,7 +119,7 @@ export async function inbox(main) {
           "span",
           { class: "small muted", title: since ? fmtDate(since) : "" },
           c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? tx("person") }) : null,
-          ended ? h("span", { class: "badge warn", text: ended }) : null,
+          ended ? h("span", { class: endedBadge(c), text: ended }) : null,
           // Each part kept on one line («waited 2 min», the date): a narrow list breaks only between them.
           ...when.flatMap((t, i) => [i ? " · " : " ", h("span", { style: "white-space:nowrap", text: t })]),
         ),
@@ -418,7 +418,14 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
         field(tx("Your name for visitors"), nameInput, tx("Visitors see this name when you answer. Empty: your account name, or the assistant's team name.")),
         input,
         draftNote,
-        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Send") }), draftButton, h("span", { class: "small muted", text: tx("Ctrl+Enter to send. The visitor sees your reply instantly.") })),
+        h(
+          "div",
+          { class: "row" },
+          h("button", { class: "btn primary", type: "submit", text: tx("Send") }),
+          draftButton,
+          // A visitor who no longer waits (the request ended) follows the conversation only while their chat is open.
+          h("span", { class: "small muted", text: conv.handoffEnded ? tx("Ctrl+Enter to send. The visitor sees it only if they still have the chat open.") : tx("Ctrl+Enter to send. The visitor sees your reply instantly.") }),
+        ),
       )
     : null;
   if (form) {

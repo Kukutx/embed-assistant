@@ -13,6 +13,8 @@ const answerState = (status, t) => (status === "cancelled" && t?.error?.code ===
 
 /** How the latest request for a person ended without one (1.0.47), in words; null otherwise. */
 export const endedText = (c) => ({ expired: tx("Nobody joined in time"), cancelled: tx("Cancelled by the visitor") })[c.handoffEnded] ?? null;
+/** The badge of a request: a warning, but for one the visitor cancelled (their own choice, nothing to catch up on). */
+export const endedBadge = (c) => (c.handoffEnded === "cancelled" ? "badge" : "badge warn");
 
 /** How long the visitor waited for the latest request that ended (1.0.47); null while waiting or when not known. */
 export const waitedText = (c) =>
@@ -69,7 +71,7 @@ export async function conversations(main) {
         "td",
         { "data-label": tx("Conversation") },
         h("button", { class: "btn cell-btn", type: "button", title: c.title ? maskedText(c.title).slice(0, 500) : undefined, onclick: () => transcript(c) }, h("span", { class: "clamp", dir: "auto", text: c.title ? maskedText(c.title) : tx("(untitled)") })),
-        c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: endedText(c) ?? tx("Handoff requested") })] : null,
+        c.handoffRequestedAt ? [" ", h("span", { class: endedBadge(c), text: endedText(c) ?? tx("Handoff requested") })] : null,
       ),
       h("td", { "data-label": tx("Visitor") }, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted ellipsis", title: c.subjectId, dir: "ltr", text: c.subjectId })),
       h("td", { "data-label": tx("Messages"), text: fmtNumber(c.messageCount) }),

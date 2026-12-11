@@ -155,7 +155,6 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     // Asking first, the limit on a wait and the office's contacts after it (1.0.47).
     handoffConfirm: h("input", { type: "checkbox", checked: a?.handoff?.confirm ?? true, "aria-describedby": "handoff-confirm-hint" }),
     handoffWaitMinutes: h("input", { type: "number", min: 1, max: 60, step: 1, required: true, value: String(a?.handoff?.waitMinutes ?? 3) }),
-    handoffAfterWait: h("select", {}, h("option", { value: "contacts", text: tx("Show the office's contacts") })),
     handoffPhone: h("input", { type: "tel", value: a?.handoff?.phone ?? "", maxlength: 40, placeholder: "+39 06 1234 5678", dir: "ltr" }),
     handoffEmail: h("input", { type: "email", value: a?.handoff?.email ?? "", maxlength: 320, placeholder: "info@example.com", dir: "ltr" }),
     blockedTerms: h("textarea", { value: (a?.guardrails?.blockedTerms ?? []).join("\n"), rows: 3, placeholder: tx("One word or phrase per line") }),
@@ -182,7 +181,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   const PATHS = {
     name: "name", instructions: "instructions", modelAlias: "modelAlias", greeting: "greeting", suggestions: "suggestions", placeholder: "placeholder", disclaimer: "disclaimer", mainLanguage: "mainLanguage",
     handoffMessage: "handoff.message", handoffUrl: "handoff.url", handoffLabel: "handoff.label", handoffAgentName: "handoff.agentName",
-    handoffWaitMinutes: "handoff.waitMinutes", handoffAfterWait: "handoff.afterWait", handoffPhone: "handoff.phone", handoffEmail: "handoff.email",
+    handoffWaitMinutes: "handoff.waitMinutes", handoffPhone: "handoff.phone", handoffEmail: "handoff.email",
     blockedTerms: "guardrails.blockedTerms", blockedTopics: "guardrails.blockedTopics", refusalMessage: "guardrails.refusalMessage",
     tone: "style.tone", length: "style.length", timeZone: "style.timeZone", quotesMinRelevance: "style.quotesMinRelevance", changeNote: "changeNote",
     feedSource: "suggestionSources.feedSourceId",
@@ -461,7 +460,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       messages: versionMessages(),
       confirm: f.handoffConfirm.checked,
       waitMinutes: Number(f.handoffWaitMinutes.value),
-      afterWait: f.handoffAfterWait.value,
+      // One choice for now: shown as a line, not a list (1.0.47).
+      afterWait: a?.handoff?.afterWait ?? "contacts",
       phone: f.handoffPhone.value.trim() || null,
       email: f.handoffEmail.value.trim() || null,
     },
@@ -548,11 +548,15 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       h("legend", { text: tx("Human handoff") }),
       h("label", { class: "check" }, f.handoffEnabled, tx("Offer “Talk to a person”: requests appear in the Inbox, and reach the handoff.requested webhook if you use one")),
       field(tx("Message shown to the visitor"), f.handoffMessage, tx("Left as suggested, each visitor reads it in their own language.")),
-      h("div", { class: "two" }, field(tx("Contact link (optional)"), f.handoffUrl), field(tx("Button label"), f.handoffLabel)),
-      field(
-        tx("Team name shown to visitors"),
-        f.handoffAgentName,
-        tx("Used when the person answering has no name of their own, e.g. “Customer service”. Empty: “Support team” in the visitor's language."),
+      h(
+        "div",
+        { class: "two" },
+        field(tx("Button label"), f.handoffLabel),
+        field(
+          tx("Team name shown to visitors"),
+          f.handoffAgentName,
+          tx("Used when the person answering has no name of their own, e.g. “Customer service”. Empty: “Support team” in the visitor's language."),
+        ),
       ),
       h("label", { class: "check" }, f.handoffConfirm, tx("Ask for confirmation before passing the visitor to a person")),
       h("p", { id: "handoff-confirm-hint", class: "muted small check-hint", text: tx("The button, a message that asks for a person and the assistant's offer show a card with Yes and No: nothing reaches the team before Yes.") }),
@@ -560,8 +564,10 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         "div",
         { class: "two" },
         field(tx("Maximum wait (minutes)"), f.handoffWaitMinutes, tx("From 1 to 60. If nobody joins by then, the request ends and the visitor reads that the operators are busy.")),
-        field(tx("After the wait"), f.handoffAfterWait, tx("The contact link, phone and e-mail filled in here, as buttons.")),
+        field(tx("After the wait"), h("span", { class: "static-value", text: tx("Show the office's contacts") }), tx("The contact link, phone and e-mail below, as buttons.")),
       ),
+      // The office's contacts together: the link also goes with the message after a request.
+      field(tx("Contact link (optional)"), f.handoffUrl),
       h("div", { class: "two" }, field(tx("Office phone (optional)"), f.handoffPhone), field(tx("Office e-mail (optional)"), f.handoffEmail)),
     ),
     h(
