@@ -17,6 +17,8 @@ import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "../src/models/types.js";
+import { withoutCitationMarks } from "../src/runs/prompt.js";
+import { SEARCH_TOOL } from "../src/runs/tools.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -57,15 +59,69 @@ const KNOWN_ONLY = "The registry office opens on Tuesday at 8 [1]. The tax offic
 
 /** Writes a numbered sentence, then waits until the run is stopped. */
 class Stalling implements ChatModel {
-  readonly id = "stalling";
   readonly provider = "test";
   readonly model = "stalling";
+  constructor(
+    readonly id = "stalling",
+    readonly text = "The registry office opens on Tuesday [1, 2] for ages [18, 65]",
+  ) {}
   available() {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    yield { type: "text", text: "The registry office opens on Tuesday [1, 2] for ages [18, 65]" };
+    yield { type: "text", text: this.text };
     await new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
+  }
+}
+
+/** Writes a numbered sentence, then fails. */
+class Failing implements ChatModel {
+  readonly id = "failing";
+  readonly provider = "test";
+  readonly model = "failing";
+  readonly text = `You can book here [1]: ${BOOKING.slice(0, 80)}`;
+  available() {
+    return true;
+  }
+  async *stream(): AsyncIterable<ChatChunk> {
+    yield { type: "text", text: this.text };
+    await new Promise((r) => setTimeout(r, 300));
+    throw new Error("provider broke");
+  }
+}
+const BOOKING = "[Book an appointment at the registry office](https://comune.example/servizi/anagrafe/prenotazione-appuntamento?servizio=carta-identita&sede=centro)";
+/** Ends with what the stream holds back for its numbers: a run of brackets, a link whose address is not closed, code not closed. */
+const stopped = [
+  new Stalling(),
+  new Stalling("stalling-link", `You can book here [1]: ${BOOKING.slice(0, 80)}`),
+  new Stalling("stalling-code", "To book, press `Enter [1]"),
+];
+
+/**
+ * Before a search, cites two passages of one page and ends inside a link; after it, answers citing them the other way
+ * round: the stored answer is the text after the search, its numbers read on their own.
+ */
+class SearchesFirst implements ChatModel {
+  readonly id = "searches-first";
+  readonly provider = "test";
+  readonly model = "searches-first";
+  pair: [number, number] | null = null;
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    if (req.messages.at(-1)!.role === "tool") {
+      const [a, b] = this.pair!;
+      yield { type: "text", text: `It opens on Tuesday [${a}] and costs 22,21 euro [${b}], see [[${b}]](https://comune.example/anagrafe).` };
+    } else {
+      const s = req.sources.find((x) => req.sources.some((y) => y !== x && y.url === x.url));
+      const o = req.sources.find((y) => y !== s && y.url === s?.url);
+      this.pair = s && o ? [s.index, o.index] : null;
+      const [a, b] = this.pair ?? [1, 2];
+      yield { type: "text", text: `Looking [${b}] and [${a}] and [the page](https://comune.example/anagrafe` };
+      yield { type: "tool_call", call: { id: "c1", name: SEARCH_TOOL, input: { query: "registry office Tuesday" } } };
+    }
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
   }
 }
 
@@ -95,9 +151,11 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
   let widgetId: string;
   let inventingWidget: string;
   let stallingWidget: string;
+  const ownWidgets: Record<string, string> = {};
   let inventingAssistant: string;
   const model = new Repeater();
   const citesAll = new CitesAll();
+  const searchesFirst = new SearchesFirst();
   const EARLIER = "The office opens on Monday at 9 [2].";
 
   const req = (method: string, path: string, o: { token?: string; body?: unknown } = {}) =>
@@ -126,7 +184,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(model, ["repeater"]);
     models.register(new Inventing(), ["inventing"]);
-    models.register(new Stalling(), ["stalling"]);
+    for (const m of [...stopped, new Failing(), searchesFirst]) models.register(m, [m.id]);
     models.register(citesAll, ["cites-all"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
@@ -146,6 +204,16 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     inventingWidget = (await admin("POST", "/widgets", { assistantId: inventingAssistant, name: "Inventing", allowedOrigins: [ORIGIN] }, 201)).widget.id;
     const stalling = (await admin("POST", "/assistants", { name: "Stalling", modelAlias: "stalling", ...own }, 201)).id;
     stallingWidget = (await admin("POST", "/widgets", { assistantId: stalling, name: "Stalling", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    // One page in two documents, for the answer that searches first.
+    const office = await admin("POST", "/sources", { name: "Registry office", type: "manual" }, 201);
+    for (const [externalId, content] of [["hours", "The registry office opens on Tuesday at 8."], ["costs", "At the registry office the identity card costs 22,21 euro."]]) {
+      await admin("PUT", `/sources/${office.id}/documents`, { externalId, title: "Registry office", url: "https://comune.example/anagrafe", content }, 200);
+    }
+    for (const m of [...stopped.slice(1), new Failing(), searchesFirst]) {
+      const agentic = m === searchesFirst;
+      const id = (await admin("POST", "/assistants", { name: m.id, ...own, modelAlias: m.id, ...(agentic ? { sourceIds: [office.id], agenticSearch: true } : {}) }, 201)).id;
+      ownWidgets[m.id] = (await admin("POST", "/widgets", { assistantId: id, name: m.id, allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    }
     await admin("POST", "/webhooks", { url: "https://hooks.example/answers", events: ["message.completed"] }, 201);
   });
 
@@ -164,6 +232,18 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       if (r?.finished) return;
     }
     throw new Error(`run ${run} did not end`);
+  };
+
+  /** What the widget kept of an answer that ended with `event`, without markers: its deltas, all sent before that event. */
+  const kept = async (run: string, event: string) => {
+    let events: { type: string; data: { text?: string } }[] = [];
+    for (const end = Date.now() + 60_000; Date.now() < end && !events.some((e) => e.type === event); await new Promise((r) => setTimeout(r, 30))) {
+      events = await sql<{ type: string; data: { text?: string } }[]>`SELECT type, data FROM run_events WHERE run_id = ${run} ORDER BY seq`;
+    }
+    const last = events.findIndex((e) => e.type === event);
+    expect(last, event).toBeGreaterThan(-1);
+    expect(events.slice(last).some((e) => e.type === "message.delta")).toBe(false);
+    return withoutCitationMarks(events.filter((e) => e.type === "message.delta").map((e) => e.data.text!).join(""));
   };
 
   afterAll(async () => {
@@ -244,7 +324,40 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       SELECT content, status, citations FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
     // Its numbers go, loose ones included; brackets that name no source stay.
     expect(stored).toMatchObject({ content: "The registry office opens on Tuesday for ages [18, 65]", status: "cancelled", citations: [] });
+    expect(await kept(run, "run.cancelled")).toBe(stored!.content);
   }, 150_000);
+
+  for (const m of [...stopped.slice(1), new Failing()]) {
+    it(`sends what it held back for its numbers before an answer ends ${m.id === "failing" ? "failed" : "stopped"}: the widget keeps the stored text, apart from markers (${m.id})`, async () => {
+      const v = await visitor(ownWidgets[m.id]!);
+      const run = await ask(v, "When does the office open on Tuesday?");
+      for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+        const [d] = await sql`SELECT 1 FROM run_events WHERE run_id = ${run} AND type = 'message.delta'`;
+        if (d) break;
+      }
+      if (m.id !== "failing") await json(req("POST", `/v1/runs/${run}/cancel`, { token: v.token }), 202);
+      const event = m.id === "failing" ? "run.failed" : "run.cancelled";
+      // Stored before the run's last event.
+      const shown = await kept(run, event);
+      const [stored] = await sql<{ content: string; status: string }[]>`SELECT content, status FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
+      expect(stored!.content).toBe(withoutCitationMarks(m.text));
+      expect(shown).toBe(stored!.content);
+    }, 150_000);
+  }
+
+  it("sends a step that ends inside a link whole before a search, and the answer after it with its own numbers", async () => {
+    const v = await visitor(ownWidgets[searchesFirst.id]!);
+    const run = await ask(v, "When does the registry office open on Tuesday, and what does the card cost?");
+    await ended(run);
+    const [a, b] = searchesFirst.pair ?? [];
+    // The case is real only when two passages of one page came.
+    expect(a && b).toBeTruthy();
+    const [done] = await sql<{ data: { message: { content: string } } }[]>`SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.completed'`;
+    expect(done!.data.message.content).toBe(`It opens on Tuesday [${a}] and costs 22,21 euro [${a}], see [[${a}]](https://comune.example/anagrafe).`);
+    const deltas = await sql<{ data: { text: string } }[]>`SELECT data FROM run_events WHERE run_id = ${run} AND type = 'message.delta' ORDER BY seq`;
+    const shown = deltas.map((d) => d.data.text).join("");
+    expect(shown).toBe(`Looking [${b}] and [${b}] and [the page](https://comune.example/anagrafe\n\n${done!.data.message.content}`);
+  }, 90_000);
 
   it("gives each page one citation in the chat, the stored answer and the preview, also a page of two sources", async () => {
     const pages = await admin("POST", "/sources", { name: "Pagine", type: "manual" }, 201);

@@ -343,8 +343,9 @@ const ADDRESS = /https?:\/\/[^\s<>()]+/u.source;
 /** Never a source number, never changed: code, link definitions, a link's target and a bare address ("…?a[7]=1"). */
 const SKIP = `${CODE}|${DEFINITION}|\\]${TARGET}|${ADDRESS}`;
 /**
- * Read as source numbers (the widget shows them), never changed: a link whose text is one ("[[1]](https://…)") and a
- * reference-style link's label ("[the form][1]", text that is not a number right before it).
+ * Read as source numbers (the widget shows them), never left out as markers are: a link whose text is one
+ * ("[[1]](https://…)") and a reference-style link's label ("[the form][1]", text that is not a number right before it).
+ * One per page changes the number (renumbered), never the address.
  */
 const KEEP = `\\[\\[\\d{1,2}\\]\\]${TARGET}|\\[(?!\\d{1,2}\\])[^\\[\\]\\n]+\\]\\[\\d{1,2}\\]`;
 const SKIPPED = new RegExp(SKIP, "gmu");
@@ -374,9 +375,24 @@ const RANGE_MOST = 10;
  * ignored, and so are code, a link written as "[2](url)", a link's target and a bare address.
  */
 export function extractCitations(answer: string, sources: SourcePassage[]): Citation[] {
-  const used = new Set<number>();
-  for (const m of answer.replace(SKIPPED, " ").matchAll(/\[(\d{1,2})\](?!\()/g)) used.add(Number(m[1]));
+  const used = new Set(citedNumbers(answer));
   return sources.filter((s) => used.has(s.index)).map(toCitation);
+}
+
+/**
+ * The source numbers `text` gives, in order, as CITATION_MARKS reads it: markers, a link's text ("[[2]](…)") and a
+ * reference-style label ("[the form][2]"); not in code, link definitions, a link's target or an address.
+ */
+function citedNumbers(text: string): number[] {
+  const numbers: number[] = [];
+  for (const m of text.matchAll(CITATION_MARKS)) {
+    if (m[1] === undefined) for (const n of m[0].matchAll(MARK_NUMBER)) numbers.push(Number(n[1]));
+    else {
+      const n = LINK_NUMBER.exec(m[1])?.[1] ?? LABEL_NUMBER.exec(m[1])?.[2];
+      if (n !== undefined) numbers.push(Number(n));
+    }
+  }
+  return numbers;
 }
 
 /** A number written as a source number would be: not 0 and no leading zero ("[0,76]" is a decimal, "[07]" a code). */
@@ -496,7 +512,7 @@ export function withoutSourceList(answer: string, sources: Pick<SourcePassage, "
   }
   if (!spans.some((s) => s.numbers)) return answer;
   const titles = new Map<number, string[]>();
-  // A number can name several passages of one page (onePerPage): each of their titles names it.
+  // A number can name several passages of one page (PageNumbers): each of their titles names it.
   for (const s of sources) titles.set(s.index, [...(titles.get(s.index) ?? []), ...[s.title, citationTitle(s), s.heading?.split(" › ").at(-1) ?? ""].map(bareText).filter((t) => t.length > 1)]);
   let cut = -1;
   /** What was taken above the list: a label, or a rule (a line of one or two words over it is a heading). */
@@ -572,86 +588,156 @@ export function pageAddress(url: string): string {
   return `${u.protocol}//${u.host}${percentEncoding(u.pathname).replace(/(?<=.)\/+$/u, "")}${percentEncoding(u.search)}${route}`;
 }
 
-/** A link whose text is a source number, or a reference-style label (KEEP): their number is never changed. */
-const KEPT_NUMBERS = new RegExp(`${SKIP}|(?<pinned>${KEEP})`, "gmu");
-/** The number such a link or label shows: the link's text ("[[2]](…)", never a number in its address), or the label ("[modulo][2]"). */
-const PINNED_NUMBER = /^\[\[(\d{1,2})\]\]|\[(\d{1,2})\]$/u;
+/**
+ * What is never a source number (SKIP) and links (KEEP), read as CITATION_MARKS reads them, with the number of a
+ * reference-style label ("[the form][2]") and of a link definition ("[2]: https://…").
+ */
+const REFERENCES = new RegExp(
+  `${CODE}|^ {0,3}\\[(?<defined>\\d{1,2})\\]:.*$|\\]${TARGET}|${ADDRESS}|\\[\\[\\d{1,2}\\]\\]${TARGET}|\\[(?!\\d{1,2}\\])[^\\[\\]\\n]+\\]\\[(?<label>\\d{1,2})\\]`,
+  "gmu",
+);
+/** The numbers of reference-style labels and of link definitions in `text`, added to `into`. */
+function readReferences(text: string, into: { labels: Set<number>; defined: Set<number> }): void {
+  for (const m of text.matchAll(REFERENCES)) {
+    if (m.groups?.label) into.labels.add(Number(m.groups.label));
+    else if (m.groups?.defined) into.defined.add(Number(m.groups.defined));
+  }
+}
+/** Numbers a reference-style label shows and a definition gives an address: the link's, never changed. */
+const pinnedOf = (refs: { labels: Set<number>; defined: Set<number> }) => new Set([...refs.labels].filter((n) => refs.defined.has(n)));
+
+type PagePassage = Pick<SourcePassage, "index" | "documentId" | "url" | "title" | "heading">;
 
 /**
- * Citations of one page as one: the same document, or the same page address (pageAddress); in a PDF, each of its
- * pages is a page (pdfPageOf). A page keeps the number it has first in the answer and that passage's row (excerpt,
- * date); its other numbers become that one in the text, and a group of markers names each number once ("[1][1]" is
- * "[1]"). Passages with different titles (two sections) give the row the title of that passage's page, without a
- * section (in a PDF: with its page). Numbers are not made 1..n again: the widget numbers them as they come, and
- * elsewhere a number still names the passage found under it. A number written in a link's text or a reference-style
- * label is never changed, so its passage keeps its own row.
+ * The number each source number stands under, as an answer is read from its start: the same document, or
+ * the same page address (pageAddress); in a PDF, each of its pages is a page (pdfPageOf). A page keeps the number the
+ * answer gives it first; a later number of that page becomes that one. A pinned number keeps its own.
  */
-function onePerPage(answer: string, found: Citation[], sources: Pick<SourcePassage, "index" | "title" | "heading">[]): { text: string; citations: Citation[]; to: Map<number, number> } {
-  const first = new Map<number, number>();
-  for (const m of answer.replace(SKIPPED, " ").matchAll(/\[(\d{1,2})\](?!\()/gu)) if (!first.has(Number(m[1]))) first.set(Number(m[1]), first.size);
-  const pinned = new Set<number>();
-  for (const m of answer.matchAll(KEPT_NUMBERS)) {
-    const n = m.groups?.pinned && PINNED_NUMBER.exec(m.groups.pinned);
-    if (n) pinned.add(Number(n[1] ?? n[2]));
-  }
-  const passage = new Map(sources.map((s) => [s.index, s]));
-  const pdfPage = (c: Citation) => pdfPageOf(passage.get(c.index)?.heading);
-  const lead = new Map<string, Citation>();
-  const to = new Map<number, number>();
-  const rows = new Map<number, Citation[]>();
-  // Read as extractCitations reads them, so every citation has its place (a number in a link's text too); any other
-  // would go last, by number.
-  const at = (n: number) => first.get(n) ?? first.size + n;
-  for (const c of [...found].sort((a, b) => at(a.index) - at(b.index))) {
-    const page = pdfPage(c) ?? "";
-    const keys = [`document\n${c.documentId}\n${page}`, ...(c.url ? [`address\n${pageAddress(c.url)}\n${page}`] : [])];
-    const same = pinned.has(c.index) ? undefined : keys.map((k) => lead.get(k)).find(Boolean);
-    if (same) {
-      to.set(c.index, same.index);
-      rows.get(same.index)!.push(c);
-      continue;
+class PageNumbers {
+  private readonly lead = new Map<string, number>();
+  /** Numbers that stand under another: their page's number. */
+  readonly to = new Map<number, number>();
+  /** Each page's number, with the numbers it stands for in the order they came. */
+  readonly rows = new Map<number, number[]>();
+  constructor(
+    private readonly passage: ReadonlyMap<number, PagePassage>,
+    readonly pinned: ReadonlySet<number>,
+  ) {}
+  see(n: number): void {
+    const s = this.passage.get(n);
+    if (!s || this.to.has(n) || this.rows.has(n)) return;
+    const page = pdfPageOf(s.heading) ?? "";
+    const keys = [`document\n${s.documentId}\n${page}`, ...(s.url ? [`address\n${pageAddress(s.url)}\n${page}`] : [])];
+    const same = this.pinned.has(n) ? undefined : keys.map((k) => this.lead.get(k)).find((x) => x !== undefined);
+    if (same !== undefined) {
+      this.to.set(n, same);
+      this.rows.get(same)!.push(n);
+      return;
     }
-    for (const k of keys) if (!lead.has(k)) lead.set(k, c);
-    rows.set(c.index, [c]);
+    for (const k of keys) if (!this.lead.has(k)) this.lead.set(k, n);
+    this.rows.set(n, [n]);
   }
-  const citations = found
-    .filter((c) => rows.has(c.index))
+}
+
+/** A link whose text is a source number ("[[2]](https://…)"), its number in group 1. */
+const LINK_NUMBER = /^\[\[(\d{1,2})\]\](?=\()/u;
+/** A reference-style label ("[modulo][2]"), its number in group 2. */
+const LABEL_NUMBER = /^(\[(?!\d{1,2}\])[^[\]\n]+\]\[)(\d{1,2})\]$/u;
+
+/**
+ * `text` with its source numbers as stored, read once as written (CITATION_MARKS): markers not in `known` left out as
+ * withKnownCitationMarks leaves them out, and each page under one number (PageNumbers, read in order, so `pages` goes
+ * on where an earlier part of the answer left it): in markers, once in a group ("[1][1]" is "[1]"), and in a link's
+ * text (its address stays). Groups that only groups going keep apart are one ("[1] ([9]) [1]" is "[1]"). A
+ * reference-style label keeps the number its definition gives it (pinned); without a definition it is rewritten as a
+ * marker is. What goes never makes the text around it read otherwise.
+ */
+function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers, order?: number[]): string {
+  for (const n of citedNumbers(text)) {
+    order?.push(n);
+    pages.see(n);
+  }
+  /** The numbers a group kept names, and where it ends, while only groups that go follow it. */
+  let chain: { named: Set<number>; end: number } | null = null;
+  return text.replace(CITATION_MARKS, (group: string, kept: string | undefined, ...rest: unknown[]) => {
+    // After the groups (the last is the named ones): where the match is, and the text.
+    const at = rest.at(-3) as number;
+    const end = at + group.length;
+    if (kept !== undefined) {
+      chain = null;
+      const link = LINK_NUMBER.exec(kept);
+      if (link) {
+        const to = pages.to.get(Number(link[1]));
+        return to === undefined ? kept : `[[${to}]]${kept.slice(link[0].length)}`;
+      }
+      const label = LABEL_NUMBER.exec(kept);
+      const to = label ? pages.to.get(Number(label[2])) : undefined;
+      return to === undefined || pages.pinned.has(Number(label![2])) ? kept : `${label![1]}${to}]`;
+    }
+    const marks = [...group.matchAll(MARK_NUMBER)];
+    const keep = marks.filter((m) => known.has(Number(m[1])));
+    // A group that keeps none goes whole, as in withoutCitationMarks.
+    if (!keep.length) {
+      if (chain?.end === at) chain.end = end;
+      return "";
+    }
+    const plain = !/^[ \t]*\(/u.test(group);
+    const joined = plain && chain?.end === at ? chain : null;
+    const named = joined?.named ?? new Set<number>();
+    let out = "";
+    marks.forEach((m, i) => {
+      const n = Number(m[1]);
+      const to = pages.to.get(n) ?? n;
+      if (!known.has(n) || named.has(to)) return;
+      // The separator right before this marker (its group's spaces, after a group it joins), unless it comes first.
+      out += named.size ? (i ? group.slice(marks[i - 1]!.index + marks[i - 1]![0].length, m.index) : group.slice(0, m.index)) : "";
+      named.add(to);
+      out += pages.to.has(n) ? `[${to}]` : m[0];
+    });
+    const last = marks.at(-1)!;
+    const tail = group.slice(last.index + last[0].length);
+    chain = plain && !tail ? { named, end } : null;
+    return joined ? out + tail : group.slice(0, marks[0]!.index) + out + tail;
+  });
+}
+
+/**
+ * The citations of an answer one per page (PageNumbers): a page keeps the row of the passage it has first (excerpt,
+ * date). Passages with different titles (two sections) give the row the title of that passage's page, without a
+ * section (in a PDF: with its page).
+ */
+function pageRows(found: Citation[], pages: PageNumbers, passage: ReadonlyMap<number, PagePassage>): Citation[] {
+  return found
+    .filter((c) => pages.rows.has(c.index))
     .map((c) => {
       const s = passage.get(c.index);
-      if (!s || rows.get(c.index)!.every((x) => x.title === c.title)) return c;
-      const page = pdfPage(c);
+      const same = (n: number) => {
+        const p = passage.get(n);
+        return !!p && citationTitle(p) === c.title;
+      };
+      if (!s || pages.rows.get(c.index)!.every(same)) return c;
+      const page = pdfPageOf(s.heading);
       const title = page === null ? s.title : citationTitle({ title: s.title, heading: pdfPageHeading(page) });
       return title === c.title ? c : { ...c, title };
     });
-  const text = answer.replace(CITATION_MARKS, (group: string, kept?: string) => {
-    if (kept !== undefined) return kept;
-    const marks = [...group.matchAll(MARK_NUMBER)];
-    const named = new Set<number>();
-    let out = group.slice(0, marks[0]!.index);
-    marks.forEach((m, i) => {
-      const n = to.get(Number(m[1])) ?? Number(m[1]);
-      if (named.has(n)) return;
-      // The separator before this marker, unless it is the group's first.
-      if (named.size) out += group.slice(marks[i - 1]!.index + marks[i - 1]![0].length, m.index);
-      named.add(n);
-      out += to.has(Number(m[1])) ? `[${n}]` : m[0];
-    });
-    const last = marks.at(-1)!;
-    return out + group.slice(last.index + last[0].length);
-  });
-  return { text, citations, to };
 }
 
 /**
  * An answer with its source numbers as stored, before a list of its sources at its end goes (citedAnswer): loose
- * numbers as markers (normalizeCitationMarks), without markers that name no passage (withKnownCitationMarks), one
- * citation per page (onePerPage: after the others go, so markers they kept apart are one group). The stream ends with
- * this text (streamedMarks).
+ * numbers as markers (normalizeCitationMarks), without markers that name no passage, one citation per page
+ * (PageNumbers, renumbered: one reading of the text as written, so what goes changes nothing around it). Numbers
+ * are not made 1..n again: the widget numbers them as they come, and elsewhere a number still names the passage found
+ * under it. The stream sends this text (streamedMarks).
  */
 export function markedAnswer(answer: string, sources: SourcePassage[]): { text: string; citations: Citation[]; to: Map<number, number> } {
   const text = normalizeCitationMarks(answer, new Set(sources.map((s) => s.index)));
   const found = extractCitations(text, sources);
-  return onePerPage(withKnownCitationMarks(text, found), found, sources);
+  const refs = { labels: new Set<number>(), defined: new Set<number>() };
+  readReferences(text, refs);
+  const passage = new Map(sources.map((s) => [s.index, s]));
+  const pages = new PageNumbers(passage, pinnedOf(refs));
+  const marked = renumbered(text, new Set(found.map((c) => c.index)), pages);
+  return { text: marked, citations: pageRows(found, pages, passage), to: pages.to };
 }
 
 /**
@@ -680,58 +766,280 @@ export function citedPassages(answer: string, sources: SourcePassage[], cite = t
 
 /** What markers, groups of them and loose numbers are written with ("[1], [2]", "([3])", "[1-3]"), spaces included. */
 const GROUP_CHAR = /[ \t[\]\d(,;、，；\-–—]/u;
-/** A link at the end of a line whose target is not closed yet ("[[2]](https://…", "[modulo](/m?a[2]"). */
-const OPEN_LINK = /!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*)?(?:[ \t]+"[^"\n]*"?)?$/u;
-/** Inline code, as CODE reads it. */
-const INLINE_CODE = /(`+)[^\n]*?\1/gu;
+/**
+ * The longest tail held back while it is inline code or a label's text not closed, a run of markers, or a marker that
+ * names no passage yet: about half a second at a model's usual pace (100 characters a second), two flushes. Longer, it
+ * goes on (see streamedMarks). A link whose target is not closed is held whole.
+ */
+const HOLD_MOST = 48;
+/** A link's target not closed yet, from its "](" ("](https://…", "](/m?a[2]=1 \"Titolo"), as TARGET reads it. */
+const OPEN_TARGET = /\]\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?$/uy;
+/** A "[" not closed yet, or a reference-style label that may still come ("[modulo", "[modulo]", "[modulo][2]"). */
+const OPEN_LABEL = /\[(?!\d{1,2}\])[^[\]\n]*(?:\](?:\[\d{0,2}\]?)?)?$/uy;
+/** The start of a web address, or of a fence ("~~" may become "~~~"). */
+const OPEN_START = /h(?:t(?:t(?:p(?:s?(?::\/{0,2})?)?)?)?)?$|~{1,2}$/u;
+/** After a "]": spaces, then a "[" or a "(" (where a run of markers can be cut). */
+const NEXT_GROUP = /[ \t]+[[(]/uy;
+/** What a cut never goes into: code, a definition, a link's target, an address (group 1), a link or a label. */
+const UNITS = new RegExp(`(${SKIP})|${KEEP}`, "gmu");
+/** A part of the answer's text that goes as written: an open fence, a label's text not closed, an address, a link definition. */
+type Inside =
+  | { kind: "fence"; fence: string; from: number }
+  | { kind: "label" }
+  | { kind: "address" }
+  | { kind: "definition" }
+  | null;
+/** How an address, a link definition and a label's text go on. */
+const ADDRESS_REST = /[^\s<>()]*/uy;
+const DEFINITION_REST = /[^\n\r\u2028\u2029]*/uy;
+const LABEL_REST = /[^[\]\n]*/uy;
+/** Stands for the character before a part read on its own, when that is no line's end: neither a space nor any mark. */
+const BEFORE = "\uE000";
+/** Read before what follows a label's text that went before ("][2]"): a label's start. */
+const LABEL_BEFORE = `[${BEFORE}`;
 
 /**
- * Where what a streamed answer has so far reads the same whatever follows ends: before a tail whose reading by
- * markedAnswer can still change. That is a run of what markers are written with at the end (the group may go on, a
- * parenthesis close it, a marker become a link; spaces before a group go with it), a link whose target is not closed
- * yet (its text may be a number that is never changed, its target holds no markers) and inline code not closed yet.
- * Each of them ends with its line, so the tail is never longer than the last line.
+ * Where inline code not closed starts on the last line of `text`, or -1: a backtick no span closes, or a span read with
+ * fewer backticks than it opens with ("``a [2] b`" may still close with "``").
  */
-function settledEnd(text: string): number {
-  let end = text.length;
-  while (end > 0 && GROUP_CHAR.test(text[end - 1]!)) end--;
+function openCode(text: string, skips: { start: number; end: number; ticks: number }[]): number {
   const lineStart = text.lastIndexOf("\n") + 1;
-  const line = text.slice(lineStart);
-  const link = OPEN_LINK.exec(line);
-  if (link) end = Math.min(end, lineStart + link.index);
-  const code = line.replace(INLINE_CODE, (m) => " ".repeat(m.length)).indexOf("`");
-  if (code >= 0) end = Math.min(end, lineStart + code);
-  return end;
+  let open = -1;
+  for (const s of skips) {
+    if (s.start < lineStart || !s.ticks) continue;
+    let run = s.start;
+    while (text[run] === "`") run++;
+    if (run - s.start > s.ticks) {
+      open = s.start;
+      break;
+    }
+  }
+  for (let at = text.indexOf("`", lineStart); at >= 0 && (open < 0 || at < open); at = text.indexOf("`", at + 1)) {
+    if (!skips.some((s) => s.start <= at && at < s.end)) return at;
+  }
+  return open;
+}
+
+/** Where a "[" on the last line of `text` opens a label that may still come (OPEN_LABEL), or -1. */
+function openLabel(text: string, skips: { start: number; end: number }[]): number {
+  for (let at = text.indexOf("[", text.lastIndexOf("\n") + 1); at >= 0; at = text.indexOf("[", at + 1)) {
+    OPEN_LABEL.lastIndex = at;
+    if (!skips.some((s) => s.start <= at && at < s.end) && OPEN_LABEL.test(text)) return at;
+  }
+  return -1;
 }
 
 /**
  * An answer's text as it streams, with its source numbers as they will be stored (markedAnswer): loose numbers as
  * markers, markers that name no passage left out, and each page under the number it has first, once in a group. So the
  * numbers shown while it is written are the final ones. `take` adds the text that came and returns what can be shown
- * now: a tail whose reading can still change (settledEnd) waits for what follows, or for `take(…, true)` at the end
- * of a step. Together the pieces are markedAnswer of the whole text, whatever the pieces were; `passages` gives the
- * passages it may cite, as a search or an answer that only quotes changes them. What it cannot know yet stays as
- * before: a list of the sources at the end is removed only when stored (citedAnswer), and a number first cited as a
- * marker, then in a link's text or a label (never changed, so not merged), shows the page's number until then.
+ * now; with `all` (the end of a step) all of it.
+ *
+ * What came is read once, part after part, where no mark can go across (PageNumbers goes on from the parts before): a
+ * tail that can still read otherwise waits for what follows. That is a run of what markers are written with (a group
+ * may go on, and a marker that goes takes the spaces before it), inline code not closed, a "[" not closed (a label may
+ * follow), a link whose target is not closed (with a number as its text), the start of an address or a fence, and a
+ * marker that names no passage (its group goes, and what follows decides how: "[1] ([9]) [1]" is "[1]"; the passages
+ * may also change). An open fence, an address or a link definition goes as written, as it comes. Together the parts are markedAnswer of the whole text, whatever the pieces were, except where the
+ * stream cannot know yet: a number a reference-style label shows and its definition make that label's own only from
+ * where both came; and a tail held longer than HOLD_MOST goes on: inline code not closed as text (if it closes later,
+ * the numbers in it show as written only at the end), a marker that names no passage as it reads then (left out), and
+ * a run of markers up to where it can be cut and read the same (a page cited on both sides of the cut shows its number
+ * twice until the end). A label's text held that long goes as written; what follows it is still read as a label's.
  */
-export function streamedMarks(passages: () => SourcePassage[]): { take(piece: string, all?: boolean): string } {
+export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_MOST): { take(piece: string, all?: boolean): string } {
   let raw = "";
-  /** How much of `raw` was shown. */
+  /** How much of `raw` was shown, and what it was inside there. */
   let done = 0;
-  /** markedAnswer of raw.slice(0, done), and the passages it was read with (a search adds some in place). */
-  let shown = { text: "", of: [] as SourcePassage[], count: 0 };
+  let inside: Inside = null;
+  const refs = { labels: new Set<number>(), defined: new Set<number>() };
+  /** Every number read so far, in order: to read the parts after it again when the passages or the pinned numbers change. */
+  const order: number[] = [];
+  let read: { of: SourcePassage[]; count: number; pinned: string; indexes: Set<number>; pages: PageNumbers } | null = null;
+  /** Where a label's text held longer than holdMost starts in `raw` (settled, for show), or -1. */
+  let longLabel = -1;
+
+  /** The passages and numbers to read with now. */
+  const reader = () => {
+    const of = passages();
+    const pinned = pinnedOf(refs);
+    const key = [...pinned].sort((a, b) => a - b).join(",");
+    if (!read || read.of !== of || read.count !== of.length || read.pinned !== key) {
+      const pages = new PageNumbers(new Map(of.map((s) => [s.index, s])), pinned);
+      for (const n of order) pages.see(n);
+      read = { of, count: of.length, pinned: key, indexes: new Set(of.map((s) => s.index)), pages };
+    }
+    return read;
+  };
+
+  /**
+   * How far, up to `end`, what `at` is inside goes as written, and whether it ends there (the text after it is read
+   * again); `lead`: it is a label's text, and what follows it is read after LABEL_BEFORE.
+   */
+  const insideEnd = (at: number, end: number): { to: number; closed: boolean; lead?: string } => {
+    if (!inside) return { to: at, closed: true };
+    switch (inside.kind) {
+      case "fence": {
+        // A closing fence may have come in part before `at`, or whole right before it.
+        const close = raw.indexOf(inside.fence, Math.max(inside.from, at - 3));
+        return close < 0 || close + 3 > end ? { to: end, closed: false } : { to: Math.max(at, close + 3), closed: true };
+      }
+      case "label": {
+        LABEL_REST.lastIndex = at;
+        const stop = at + LABEL_REST.exec(raw)![0].length;
+        if (stop >= raw.length || stop > end) return { to: Math.min(stop, end), closed: false };
+        return raw[stop] === "]" ? { to: stop, closed: false, lead: LABEL_BEFORE } : { to: stop, closed: true };
+      }
+      default: {
+        const rest = inside.kind === "address" ? ADDRESS_REST : DEFINITION_REST;
+        rest.lastIndex = at;
+        const stop = at + rest.exec(raw)![0].length;
+        return { to: Math.min(stop, end), closed: stop < raw.length && stop <= end };
+      }
+    }
+  };
+  /** The text from `at` read on its own, after what comes before it as the reader sees it. */
+  const partFrom = (at: number, end: number, lead?: string) => {
+    const before = lead ?? (at === 0 ? "" : /[\n\r\u2028\u2029]/u.test(raw[at - 1]!) ? "\n" : BEFORE);
+    const text = before + raw.slice(at, end);
+    const skips = [...text.matchAll(SKIPPED)].map((m) => ({ start: m.index, end: m.index + m[0].length, ticks: m.groups?.ticks?.length ?? 0 }));
+    return { before, text, skips };
+  };
+
+  /** How far the text reads the same whatever follows. */
+  const settled = (): number => {
+    longLabel = -1;
+    const inner = insideEnd(done, raw.length);
+    if (!inner.closed && inner.lead === undefined) return raw.length;
+    const from = inner.to;
+    const { before, text, skips } = partFrom(from, raw.length, inner.lead);
+    const skipped = (at: number) => skips.some((s) => s.start <= at && at < s.end);
+    let end = text.length;
+    const hold = (at: number, most = holdMost) => {
+      if (at >= before.length && at < end && text.length - at <= most) end = at;
+    };
+    // A link whose target is not closed, whole (a number as its text, "[[2]", is a run of markers: held below).
+    for (let at = text.indexOf("]("); at >= 0; at = text.indexOf("](", at + 1)) {
+      OPEN_TARGET.lastIndex = at;
+      if (!skipped(at) && OPEN_TARGET.test(text)) {
+        hold(at, Infinity);
+        break;
+      }
+    }
+    // Inline code not closed.
+    const code = openCode(text, skips);
+    if (code >= 0) hold(code);
+    // A "[" a label may follow; longer, its text goes as written, never what follows it ("]", "][2]").
+    const label = openLabel(text, skips);
+    if (label >= 0) {
+      const close = text.indexOf("]", label);
+      if (label >= before.length && text.length - label <= holdMost) hold(label);
+      else if (close >= 0) hold(close, Infinity);
+      if (label >= before.length && text.length - label > holdMost) longLabel = from + label - before.length;
+    }
+    // The start of an address or a fence.
+    const lineStart = text.lastIndexOf("\n") + 1;
+    const start = OPEN_START.exec(text.slice(lineStart));
+    if (start && !skipped(lineStart + start.index)) hold(lineStart + start.index);
+    // A marker that names no passage (yet).
+    const { indexes } = reader();
+    for (const m of text.matchAll(CITATION_MARKS)) {
+      if (m[1] === undefined && [...m[0].matchAll(MARK_NUMBER)].some((n) => !indexes.has(Number(n[1])))) {
+        hold(m.index);
+        break;
+      }
+    }
+    // A run of what markers are written with, before what is held, waits from where it can no longer change: its start,
+    // or after a number outside brackets. Longer than holdMost, it goes up to where it can be cut and read the same:
+    // after a "]" (outside parentheses), before spaces and a "[" or a "(". Never inside a link, a label or closed code.
+    const units = [...text.matchAll(UNITS)]
+      .filter((m) => m[1] === undefined || m.index + m[0].length < text.length)
+      .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+    const across = (at: number) => units.find((u) => u.start < at && at < u.end);
+    const ends = new Set(units.map((u) => u.end));
+    while (end > before.length) {
+      const into = across(end);
+      if (into) {
+        end = Math.max(before.length, into.start);
+        continue;
+      }
+      // A run starts after a link, a label, code or an address that ends right before it: they read the same whatever
+      // follows them, and so the run alone waits.
+      let run = end;
+      while (run > before.length && GROUP_CHAR.test(text[run - 1]!) && !ends.has(run)) run--;
+      // A run that closes a "[" can change from there: a label may follow ("[x]" + "[2-4]" reads "[x][2][3][4]").
+      const back = text[run] === "]" ? text.lastIndexOf("[", run) : -1;
+      let free = back < 0 ? run : -1;
+      const cuts: number[] = [];
+      let depth = 0;
+      let paren = false;
+      for (let i = run; i < end; i++) {
+        const c = text[i]!;
+        if (c === "[") depth++;
+        else if (c === "]") {
+          if (depth && !--depth && !paren) {
+            NEXT_GROUP.lastIndex = i + 1;
+            if (NEXT_GROUP.test(text) && NEXT_GROUP.lastIndex <= end) cuts.push(i + 1);
+          }
+        } else if (c === "(") paren = true;
+        else if (!depth && /\d/u.test(c)) {
+          free = i + 1;
+          cuts.length = 0;
+          paren = false;
+        }
+      }
+      if (free >= 0 && end - free <= holdMost) end = free;
+      else if (free < 0 && end - back <= holdMost) {
+        end = Math.max(before.length, back);
+        continue;
+      } else {
+        // What is held from there is no marker that may join the run.
+        if (end < text.length && text[end] !== "[" && text[end] !== "(") cuts.push(end);
+        const cut = cuts.find((c) => end - c <= holdMost) ?? cuts.at(-1) ?? (free >= 0 ? free : null);
+        if (cut === null) {
+          end = Math.max(before.length, back);
+          continue;
+        }
+        end = cut;
+      }
+      break;
+    }
+    return Math.max(done, from + end - before.length);
+  };
+
+  /** Reads raw[done, end) and returns it as shown; `all`: nothing more comes in this step. */
+  const show = (end: number, all: boolean): string => {
+    const inner = insideEnd(done, end);
+    const from = inner.to;
+    let out = raw.slice(done, from);
+    if (inner.closed) inside = null;
+    if (from >= end) return out;
+    const { before, text } = partFrom(from, end, inner.lead);
+    const normal = normalizeCitationMarks(text, reader().indexes);
+    readReferences(normal, refs);
+    const r = reader();
+    out += renumbered(normal, r.indexes, r.pages, order).slice(before.length);
+    inside = null;
+    // What the part ends inside: an open fence, an address or a definition goes on in the next.
+    for (const m of text.matchAll(SKIPPED)) {
+      if (m.index + m[0].length !== text.length) continue;
+      const fence = m[0].slice(0, 3);
+      if (fence === "```" || fence === "~~~") {
+        if (m[0].length < 6 || !m[0].endsWith(fence)) inside = { kind: "fence", fence, from: from + m.index - before.length + 3 };
+      } else if (m[0].startsWith("http")) inside = { kind: "address" };
+      else if (/^ {0,3}\[\d{1,2}\]:/u.test(m[0])) inside = { kind: "definition" };
+    }
+    // A label's text held longer than holdMost: what follows it is read as a label's.
+    if (!inside && !all && longLabel >= from && longLabel < end && !raw.slice(longLabel, end).includes("]")) inside = { kind: "label" };
+    return out;
+  };
+
   return {
     take(piece, all = false) {
       raw += piece;
-      const end = all ? raw.length : Math.max(done, settledEnd(raw));
-      if (end === done) return "";
-      const of = passages();
-      const before = shown.of === of && shown.count === of.length ? shown.text : markedAnswer(raw.slice(0, done), of).text;
-      const now = markedAnswer(raw.slice(0, end), of).text;
-      // The text shown so far reads otherwise now (a number in a link's text that was merged before): the rest as it
-      // came, which the final text replaces.
-      const out = now.startsWith(before) ? now.slice(before.length) : raw.slice(done, end);
-      shown = { text: now, of, count: of.length };
+      const end = all ? raw.length : settled();
+      if (end <= done) return "";
+      const out = show(end, all);
       done = end;
       return out;
     },

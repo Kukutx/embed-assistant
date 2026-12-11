@@ -163,33 +163,57 @@ describe("citations of one page", () => {
     expect(citedAnswer(only, card).text).toBe(only);
   });
 
-  it("never changes a number written as a link's text or a reference-style label: that passage keeps its row", () => {
-    for (const answer of [
-      "Si richiede [1]; il [modulo][2] costa 22,21 euro [2].\n\n[2]: https://comune.example/modulo",
-      "Si richiede [1]; vedi [[2]](https://comune.example/servizi/carta-identita) e il costo [2].",
-    ]) {
+  it("rewrites a number in a link's text, and in a label no definition gives an address, as a marker; a defined label keeps its number and its row", () => {
+    // A reference-style link whose definition gives its address: its number is the definition's, never changed.
+    const defined = "Si richiede [1]; il [modulo][2] costa 22,21 euro [2].\n\n[2]: https://comune.example/modulo";
+    expect(citedAnswer(defined, card).text).toBe(defined);
+    expect(indexes(citedAnswer(defined, card))).toEqual([1, 2]);
+    // A link whose text is a number, and a label without a definition: what the visitor sees is a marker; the address stays.
+    for (const [answer, text] of [
+      ["Si richiede [1]; vedi [[2]](https://comune.example/servizi/carta-identita?a[2]=1) e il costo [2].", "Si richiede [1]; vedi [[1]](https://comune.example/servizi/carta-identita?a[2]=1) e il costo [1]."],
+      ["Si richiede [1]; il [modulo][2] costa 22,21 euro.", "Si richiede [1]; il [modulo][1] costa 22,21 euro."],
+      ["Si richiede [1]; il [modulo][2] costa.\n\n[3]: https://comune.example/modulo", "Si richiede [1]; il [modulo][1] costa.\n\n[3]: https://comune.example/modulo"],
+    ] as const) {
       const r = citedAnswer(answer, card);
-      expect(r.text, answer).toBe(answer);
-      expect(indexes(r), answer).toEqual([1, 2]);
+      expect(r.text, answer).toBe(text);
+      expect(indexes(r), answer).toEqual([1]);
     }
     // The page's other numbers still go to the first one.
     const r = citedAnswer("Il [modulo][1] serve [2].\n\n[1]: https://comune.example/modulo", card);
     expect(r.text).toBe("Il [modulo][1] serve [1].\n\n[1]: https://comune.example/modulo");
     expect(indexes(r)).toEqual([1]);
-    // A page whose first number is only in a link's text or a label: that number leads, the others become it.
+    // A page whose first number is in a link's text or a label: that number leads, the others become it.
     const page = [1, 2, 4].map((index) => ({ ...card[0]!, index, heading: `Sezione ${index}`, content: `Testo ${index}.` }));
     const three = [...page, { ...card[2]!, index: 3 }];
     for (const [answer, text, rows] of [
       ["Vedi [[2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].", "Vedi [[2]](https://comune.example/servizi/cie) e il costo [2]. Anche [2].", [2]],
       ["Il [modulo][2] e il costo [1]; SPID [3]. Anche [4].", "Il [modulo][2] e il costo [2]; SPID [3]. Anche [2].", [2, 3]],
       ["Vedi [la scheda [2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].", "Vedi [la scheda [2]](https://comune.example/servizi/cie) e il costo [2]. Anche [2].", [2]],
-      // Later in the answer: it keeps its own row, and the page's other numbers go to its first one.
-      ["Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [4].", "Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [1].", [1, 2]],
+      // Later in the answer: the page's number, as a marker would have.
+      ["Il costo [1]. Vedi [[2]](https://comune.example/servizi/cie). Anche [4].", "Il costo [1]. Vedi [[1]](https://comune.example/servizi/cie). Anche [1].", [1]],
+      ["Il costo [1]. Il [modulo][2] serve. Anche [4].", "Il costo [1]. Il [modulo][1] serve. Anche [1].", [1]],
+      // A defined label later in the answer keeps its own number and row; the page's other numbers go to its first one.
+      ["Il costo [1]. Il [modulo][2] serve. Anche [4].\n\n[2]: https://comune.example/m", "Il costo [1]. Il [modulo][2] serve. Anche [1].\n\n[2]: https://comune.example/m", [1, 2]],
     ] as const) {
       const r = citedAnswer(answer, three);
       expect(r.text, answer).toBe(text);
       expect(indexes(r), answer).toEqual(rows);
       expect(r.citations[0]!.snippet, answer).toBe(`Testo ${rows[0]}.`);
+    }
+  });
+
+  it("reads a marker once as written: one that goes never joins the text around it into an address, a label or a definition", () => {
+    for (const [answer, text] of [
+      // A group that goes keeps apart nothing: the groups it stood between are one.
+      ["Prima [1] ([9]) [2] fine.", "Prima [1] fine."],
+      ["Prima [1] [9] [3] ([8]) [2] fine.", "Prima [1] [3] fine."],
+      // What follows a group that goes stays what it was.
+      ["Vedi https://comune.example/x [9][[2]] e [2].", "Vedi https://comune.example/x[[2]] e [2]."],
+      ["[9] [2]: vale [1].", "[2]: vale [2]."],
+      // A label that loose numbers make ("[x][2-4]" reads "[x][2][3][4]").
+      ["Vedi [x][2-4] e [1].", "Vedi [x][2][3][4] e [2]."],
+    ] as const) {
+      expect(citedAnswer(answer, card).text, answer).toBe(text);
     }
   });
 
@@ -283,6 +307,9 @@ describe("what a page's citation stands for", () => {
     expect(mustCite("Il servizio [1].", two, ["web-cie"]).passed).toBe(false);
     // A refusal cites nothing.
     expect(citedPassages("Non posso [1].", card, false)).toEqual([]);
+    // Numbers written loosely count as the markers they are stored as.
+    expect(citedPassages("Vale [1, 3].", card).map((c) => c.index)).toEqual([1, 3]);
+    expect(citedPassages("Vale [1-3].", card).map((c) => c.index)).toEqual([1, 2, 3]);
   });
 
   it("merges by the label of a link or reference, never by a number in a link's address", () => {
@@ -359,16 +386,19 @@ describe("the answer as it streams", () => {
   /** The answer cut at these places. */
   const cut = (answer: string, at: number[]) => [0, ...at, answer.length].slice(1).map((end, i, all) => answer.slice(i ? all[i - 1] : 0, end));
   /**
-   * A number the stream cannot know yet: cited as a marker first (also written loosely, "[1, 2]"), then in a link's
-   * text or a reference label, which is never changed (so its page is not merged in the end, and the marker before it
-   * keeps its number).
+   * A number the stream cannot know yet: a reference-style label's whose definition gives it an address (pinned), when
+   * the label or its definition comes after a marker of its page.
    */
   const pinnedLater = (written: string, sources: SourcePassage[] = card) => {
     const answer = normalizeCitationMarks(written, new Set(sources.map((s) => s.index)));
-    return [...answer.matchAll(/\[\[(\d{1,2})\]\]\(|\[[^\[\]\n\d][^\[\]\n]*\]\[(\d{1,2})\]/gu)].some((m) => {
-      const n = m[1] ?? m[2];
-      return new RegExp(`(?<!\\[)\\[${n}\\](?![\\](])`, "u").test(answer.slice(0, m.index));
-    });
+    return [...answer.matchAll(/\[(?!\d{1,2}\])[^[\]\n]+\]\[(\d{1,2})\]/gu)].some((m) => new RegExp(`^ {0,3}\\[${m[1]}\\]:`, "mu").test(answer));
+  };
+  /** The words of a text, whatever its numbers: without its markers (as withoutCitationMarks reads them), spaces as one. */
+  const wordsOf = (t: string, sources: SourcePassage[]) => withoutCitationMarks(normalizeCitationMarks(t, new Set(sources.map((s) => s.index)))).replace(/\s+/gu, " ");
+  /** What the stream sends with no limit to what it holds back: where it differs from `streamed`, the limit is why. */
+  const unlimited = (pieces: string[], sources: SourcePassage[]) => {
+    const marks = streamedMarks(() => sources, Infinity);
+    return pieces.map((p) => marks.take(p)).join("") + marks.take("", true);
   };
   /** Answers of these tests and others the stream must read ahead for. */
   const answers = [
@@ -385,7 +415,7 @@ describe("the answer as it streams", () => {
     "Si accede con SPID [3], [3], [4].",
     "Si richiede all'anagrafe [1]. Si accede con SPID [3]. Costa 22,21 euro [2]. La TARI [4].",
     "Non posso aiutarti su questo [1][2]. Vedi ([1], [2]) e [3].",
-    "Si richiede [1]; il [modulo][2] costa 22,21 euro [2].\n\n[2]: https://comune.example/modulo",
+    "Si richiede [1]; il [modulo][2] costa 22,21 euro [2].\n\n[3]: https://comune.example/modulo",
     "Si richiede [1]; vedi [[2]](https://comune.example/servizi/carta-identita) e il costo [2].",
     "Il [modulo][1] serve [2].\n\n[1]: https://comune.example/modulo",
     "Vedi [[2]](https://comune.example/servizi/cie) e il costo [1]. Anche [4].",
@@ -406,6 +436,26 @@ describe("the answer as it streams", () => {
     "Si richiede all'anagrafe [1]. Costa 22,21 euro [2].\n\n---\n**Fonti**\n- [2] Costi e tempi",
     "Si richiede all'anagrafe [1].\n\nFonti:\n[2] Costi e tempi",
     "Costa [2].\n\nFonti: [1], [2]",
+    // Inline code with two backticks, after a fence closed on its line; a link with a title; a comma before an image.
+    "Costa [1]. Vedi ``a [2] b`` e altro.",
+    "Costa [1].\n```\nx\n``` usa `a [2] b` e altro.",
+    'Costa [1]. Il [modulo](/m?a[2]=1 "Modulo") serve.',
+    "Costa 22 euro [9], ![foto](https://comune.example/f.png) qui.",
+    "Vedi [[2]](https://comune.example/x \"Titolo\") e [1].",
+    // A number no passage has as a link's text, its address longer than what a marker is held for.
+    "Vedi [[9]](https://comune.example/servizi/anagrafe/prenotazione-appuntamento?servizio=carta-identita) e [1].",
+    // Ends in markers.
+    "[1][2]",
+    "[1, 2]",
+    "Vedi [1][2] [3]",
+    "Vedi [1-3]",
+    "Costo 22,21 [1, 2]",
+    // Markers that go between groups, after an address, at a line's start; a label loose numbers make.
+    "Prima [1] ([9]) [2] fine.",
+    "Vedi https://comune.example/x [9][[2]] e [2].",
+    "Vedi:\n[9] [2]: vale [1].",
+    "Vedi [x][2-4] e [1].",
+    "Il [modulo][2] serve [1].\n\n[2]: https://comune.example/m",
   ];
 
   it("ends with the text that is stored, the source list the store removes apart, however the answer comes in pieces", () => {
@@ -424,30 +474,36 @@ describe("the answer as it streams", () => {
     }
   });
 
-  it("shows the page's number while it streams, and the number in the link once the link comes, when the number is in a link only later", () => {
-    const answer = "Costa [2]. Si richiede [1]. Vedi [[1]](https://comune.example/servizi/cie).";
+  it("shows a defined label's number as its page's until its definition comes, then as written (pinned later)", () => {
+    const answer = "Costa [2]. Si richiede [1]. Il [modulo][1] serve.\n\n[1]: https://comune.example/modulo";
     expect(pinnedLater(answer)).toBe(true);
-    // In one piece, or with the link in the piece of [1]: the final text.
-    const final = "Costa [2]. Si richiede [1]. Vedi [[1]](https://comune.example/servizi/cie).";
-    expect(citedAnswer(answer, card).text).toBe(final);
-    expect(streamed([answer], card)).toBe(final);
-    // The link after [1] was shown: [1] showed the page's number 2 (as both rows were one), the rest comes as written.
-    expect(streamed(cut(answer, [27]), card)).toBe("Costa [2]. Si richiede [2]. Vedi [[1]](https://comune.example/servizi/cie).");
-    // Also when that changed the length of what was shown: a group named the page once.
-    const group = "Costa [2]. Si richiede [1][2]. Vedi [[1]](https://comune.example/servizi/cie).";
-    expect(citedAnswer(group, card).text).toBe(group);
-    expect(streamed(cut(group, [group.indexOf(" Vedi")]), card)).toBe("Costa [2]. Si richiede [2]. Vedi [[1]](https://comune.example/servizi/cie).");
+    // The definition makes 1 the link's own number: never merged.
+    expect(citedAnswer(answer, card).text).toBe(answer);
+    expect(streamed([answer], card)).toBe(answer);
+    // Shown before the definition came: [1] and the label showed the page's number 2.
+    expect(streamed(cut(answer, [answer.indexOf("\n\n")]), card)).toBe("Costa [2]. Si richiede [2]. Il [modulo][2] serve.\n\n[1]: https://comune.example/modulo");
+    // A link whose text is a number reads as a marker: nothing to wait for.
+    const link = "Costa [2]. Si richiede [1]. Vedi [[1]](https://comune.example/servizi/cie).";
+    const shown = "Costa [2]. Si richiede [2]. Vedi [[2]](https://comune.example/servizi/cie).";
+    expect(pinnedLater(link)).toBe(false);
+    expect(citedAnswer(link, card).text).toBe(shown);
+    for (let i = 1; i < link.length; i++) expect(streamed(cut(link, [i]), card), String(i)).toBe(shown);
   });
 
   it("follows the passages it may cite as they change", () => {
     let sources: SourcePassage[] = [card[0]!];
     const marks = streamedMarks(() => sources);
+    // [2] names no passage yet: held, not left out.
     expect(marks.take("Si richiede [1]. Costa [2] ")).toBe("Si richiede [1]. Costa");
-    // A search found passage 2, of the same page as 1 (added in place), then the passages the answer quotes came.
+    // A search found passage 2, of the same page as 1 (added in place, the same array), then the passages the answer quotes came.
     sources.push(card[1]!);
-    expect(marks.take("e SPID [3]. ")).toBe(" [1] e SPID.");
+    expect(marks.take("e SPID [3]. ")).toBe(" [1] e SPID");
     sources = card.slice(0, 3);
-    expect(marks.take("TARI [3].", true)).toBe(" TARI [3].");
+    expect(marks.take("TARI [3].", true)).toBe(" [3]. TARI [3].");
+    expect(citedAnswer("Si richiede [1]. Costa [2] e SPID [3]. TARI [3].", sources).text).toBe("Si richiede [1]. Costa [1] e SPID [3]. TARI [3].");
+    // Held no longer than HOLD_MOST: a number that names nothing then is left out as it reads.
+    const late = streamedMarks(() => [card[0]!]);
+    expect(late.take(`Costa [2] ${"e ancora ".repeat(6)}`)).toBe(`Costa ${"e ancora ".repeat(6)}`.slice(0, -1));
   });
 
   it("never merges different pages and ends with the stored text over random answers in random pieces", () => {
@@ -490,13 +546,153 @@ describe("the answer as it streams", () => {
       for (let k = 0; k < 8; k++) {
         const at = [...new Set(Array.from({ length: next(8) }, () => 1 + next(Math.max(1, answer.length - 1))))].sort((a, b) => a - b).filter((x) => x < answer.length);
         const got = streamed(cut(answer, at), sources);
+        // Never a word lost or doubled.
+        expect(wordsOf(got, sources), `${answer} | ${at}\n${got}\n${want}`).toBe(wordsOf(want, sources));
         if (got === want) continue;
-        // Only where the stream cannot know yet.
+        // Only where the stream held back as much as it may (HOLD_MOST): with no limit, the stored text.
         diverged++;
-        expect(pinnedLater(answer, sources), `${answer} | ${at}\n${got}\n${want}`).toBe(true);
+        expect(unlimited(cut(answer, at), sources), `${answer} | ${at}\n${got}\n${want}`).toBe(want);
       }
     }
-    // Rare: most answers have no number cited first as a marker and later in a link's text or a label.
-    expect(diverged).toBeLessThan(12000 / 100);
+    // Rare: a run of markers longer than HOLD_MOST cut where a page's number is on both sides.
+    expect(diverged).toBeLessThan(12000 / 200);
+  });
+
+  it("over wider random answers (titles, backticks, images, definitions, labels), differs from the stored text only where it held back as much as it may", () => {
+    let seed = 1031;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const docs: [string, string | null, string | null][] = [
+      ["d1", "https://comune.example/a", null],
+      ["d2", "https://comune.example/a/", "Orari"],
+      ["d3", "https://comune.example/a#x", null],
+      ["d4", null, "Page 2"],
+      ["d4", null, "Page 3"],
+      ["d5", "https://comune.example/b", null],
+    ];
+    const words = [
+      "Apre", "alle", "8:30", "costa", "22,21", "euro.", "(vedi", "vedi)", "\n", "\r\n", "\n\n", "`a [1]`", "``b [2]``", "`", "```\nx [2]\n```", "~~~\ny [1]\n~~~",
+      "[modulo](https://comune.example/m[2])", '[modulo](/m?a[3]=1 "titolo [2]")', "![img](https://comune.example/i.png)", "https://comune.example/?p[3]=1",
+      "[[2]](https://comune.example/x)", "[[1]]", "[modulo][3]", "[modulo][2]", "[1, 2]", "[2-4]", "[ 1 ]", "[18, 65]", "[1]:", "[2]: https://comune.example/def",
+      "\n[1]: https://comune.example/def\n", "\n[2]: https://comune.example/def\n", "Fonti:", "[la scheda [2]](https://comune.example/s)", "**[1]**", "[1]**", ",", ".", "、", "；",
+      "-", "—", "(", ")", "[", "]", "\n\nFonti:\n[1] Pagina d1\n[2] Pagina d2", "| a | [1] |", "2020-2024", "[x]", "[ ]",
+    ];
+    const seps = ["", " ", ", ", "; ", "、", " - ", "\t"];
+    const count = { diverged: 0, pinned: 0, words: 0 };
+    for (let i = 0; i < 3000; i++) {
+      const sources: SourcePassage[] = Array.from({ length: 1 + next(6) }, (_, k) => {
+        const [documentId, url, heading] = docs[next(docs.length)]!;
+        return { index: k + 1, documentId, url, title: `Pagina ${documentId}`, heading, content: `Testo ${k + 1}.` };
+      });
+      const parts: string[] = [];
+      for (let k = 0, n = 1 + next(12); k < n; k++) {
+        if (next(2)) parts.push(words[next(words.length)]!);
+        else {
+          const group = Array.from({ length: 1 + next(3) }, (_, j) => (j ? seps[next(seps.length)] : "") + `[${1 + next(8)}]`).join("");
+          parts.push(next(4) ? group : `(${group})`);
+        }
+      }
+      const answer = parts.join(next(3) ? " " : "");
+      const want = markedAnswer(answer, sources).text;
+      for (let k = 0; k < 8; k++) {
+        const at = [...new Set(Array.from({ length: next(10) }, () => 1 + next(Math.max(1, answer.length - 1))))].sort((a, b) => a - b).filter((x) => x < answer.length);
+        const pieces = cut(answer, at);
+        const got = streamed(pieces, sources);
+        if (got === want) continue;
+        count.diverged++;
+        if (pinnedLater(answer, sources)) {
+          count.pinned++;
+          continue;
+        }
+        const whole = unlimited(pieces, sources);
+        expect(whole, `${answer} | ${at}\n${got}\n${want}`).toBe(want);
+        // Words read otherwise only where inline code held that long closes later (its numbers show as written at the end).
+        if (wordsOf(got, sources) !== wordsOf(want, sources)) count.words++;
+      }
+    }
+    expect(count.diverged).toBeLessThan(24000 / 100);
+    expect(count.words).toBeLessThan(24000 / 1000);
+  });
+});
+
+describe("what the stream holds back, and how long", () => {
+  /** The answer in pieces of `size` characters. */
+  const chunks = (answer: string, size: number) => answer.match(new RegExp(`[\\s\\S]{1,${size}}`, "gu")) ?? [];
+  const streamed = (pieces: string[], sources: SourcePassage[] = card, holdMost?: number) => {
+    const marks = streamedMarks(() => sources, holdMost);
+    return pieces.map((p) => marks.take(p)).join("") + marks.take("", true);
+  };
+  /** How many characters that came the stream held back at most, for an answer whose text it never changes. */
+  const lagOf = (answer: string, size: number) => {
+    const marks = streamedMarks(() => card);
+    let came = 0;
+    let shown = 0;
+    let most = 0;
+    for (const piece of chunks(answer, size)) {
+      came += piece.length;
+      shown += marks.take(piece).length;
+      most = Math.max(most, came - shown);
+    }
+    return most;
+  };
+
+  it("holds back a backtick no span closes HOLD_MOST characters at most, and numbers outside brackets not at all", () => {
+    const tick = "Premi il tasto `Invio e poi compila tutti i campi del modulo con i tuoi dati anagrafici, la residenza e il codice fiscale, quindi conferma.\nFine.";
+    expect(lagOf(tick, 4)).toBeLessThanOrEqual(48 + 4);
+    const hours = "Gli orari: 8-12, 14-16, 8-12, 14-16, 8-12, 14-16, 8-12, 14-16, 8-12 il sabato chiuso.";
+    expect(lagOf(hours, 3)).toBeLessThanOrEqual(3 + 3);
+    // A link whose target is not closed is held whole.
+    const link = `Prenota qui: [Prenota l'appuntamento all'anagrafe](https://comune.example/servizi/anagrafe/prenotazione?servizio=carta-identita&sede=centro) e porta un documento.`;
+    expect(lagOf(link, 4)).toBeGreaterThan(100);
+    for (const answer of [tick, hours, link]) expect(streamed(chunks(answer, 4)), answer).toBe(markedAnswer(answer, card).text);
+  });
+
+  it("holds a run of markers after a label, a link or code alone: what comes before it goes at once", () => {
+    const marks = streamedMarks(() => card);
+    expect(marks.take("Il [modulo][2] [1]")).toBe("Il [modulo][2]");
+    expect(marks.take(" e [[1]](https://comune.example/m) [1]")).toBe(" [2] e [[2]](https://comune.example/m)");
+    expect(marks.take(" e `x` [2]")).toBe(" [2] e `x`");
+    expect(marks.take(" fine.", true)).toBe(" [2] fine.");
+  });
+
+  it("shows inline code open longer than HOLD_MOST as text: if it closes on its line, its numbers show as written only at the end", () => {
+    const answer = `Vedi \`${"x".repeat(60)} [1, 2] [9]\` e [2].`;
+    const pieces = chunks(answer, 4);
+    const want = markedAnswer(answer, card).text;
+    expect(want).toBe(`Vedi \`${"x".repeat(60)} [1, 2] [9]\` e [2].`);
+    // While it streams, read as markers: one page, and [9] names none.
+    expect(streamed(pieces)).toBe(`Vedi \`${"x".repeat(60)} [1]\` e [1].`);
+    expect(streamed(pieces, card, Infinity)).toBe(want);
+  });
+
+  it("cuts a run of markers longer than HOLD_MOST between two markers: a page on both sides shows its number twice until the end", () => {
+    const answer = `Vedi ${"[1] [3] ".repeat(8)}fine.`;
+    const want = markedAnswer(answer, card).text;
+    expect(want).toBe("Vedi [1] [3] fine.");
+    const got = streamed(chunks(answer, 4));
+    expect(got).not.toBe(want);
+    expect(withoutCitationMarks(got)).toBe(withoutCitationMarks(want));
+    expect(streamed(chunks(answer, 4), card, Infinity)).toBe(want);
+  });
+
+  it("reads a label's text held longer than HOLD_MOST as written, and what follows it still as a label's", () => {
+    const long = "modulo di richiesta della carta ".repeat(3).trim();
+    for (const answer of [`Il [${long}][9] serve [1].`, `Si richiede [1]. Il [${long}][2] serve.`, `Si richiede [1]. Il [${long}] [2] serve.`, `Il [${long}](https://comune.example/m) serve [1].`]) {
+      const want = markedAnswer(answer, card).text;
+      for (const size of [1, 3, 4, 7, 40]) expect(streamed(chunks(answer, size)), `${answer} | ${size}`).toBe(want);
+    }
+  });
+
+  it("takes each piece in a time that does not grow with the answer before it", () => {
+    const many: SourcePassage[] = Array.from({ length: 24 }, (_, i) => ({ index: i + 1, documentId: `d${i % 6}`, url: `https://comune.example/p${i % 6}`, title: "T", heading: `S${i}`, content: "x" }));
+    const unit = "Il servizio si richiede all'ufficio [3] e costa 22,21 euro [7][9]; vedi [il modulo](https://comune.example/moduli/cie?x=1) e `codice`. ";
+    const answer = unit.repeat(Math.ceil(32_000 / unit.length)).slice(0, 32_000);
+    const started = performance.now();
+    const got = streamed(chunks(answer, 4), many);
+    // Read again from its start at every piece, it took seconds (16,000 characters: 1.7 s); once, some tens of ms.
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(got).toBe(markedAnswer(answer, many).text);
   });
 });
