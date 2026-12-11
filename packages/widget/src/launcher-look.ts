@@ -29,6 +29,10 @@ const SHADOW = "var(--ga-launcher-shadow,0 6px 24px rgba(0,0,0,.18),0 2px 6px rg
 const CARD_SHADOW = "0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1)";
 const ACCENT_BG = "var(--ga-launcher-bg,var(--ga-accent))";
 const ACCENT_FG = "var(--ga-launcher-fg,var(--ga-accent-text))";
+// The ring of a picture button, inside its size (an image draws it as its own border and padding): the button keeps
+// the page's offsets, and the focus ring outside it stays distinct from it. The halo is the loader's focus ring.
+const RING = "inset 0 0 0 2px var(--ga-accent),inset 0 0 0 4px var(--ga-bg,#fff)";
+const HALO = "0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)";
 
 /** The rules of the styles (`size`: the rule of a size besides 56 px); the button keeps the loader's rules, these win by specificity (`:host` first). */
 function lookCss(side: string, size: string): string {
@@ -44,19 +48,20 @@ font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(1
 :host .ga-l-pill .ga-look-icon svg,:host .ga-l-pill .ga-look-img{width:22px;height:22px}
 :host .ga-l-pill:not(.ga-pill)[aria-expanded=false]::after,:host .ga-l-capsule:not(.ga-pill)[aria-expanded=false]::after{content:attr(data-ga-name)}
 :host .ga-l-pill::after,:host .ga-l-capsule::after{overflow:hidden;text-overflow:ellipsis}
-:host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:0 0 0 3px var(--ga-bg,#fff),0 0 0 5px var(--ga-accent),${SHADOW}}
-:host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{width:100%;height:100%;border-radius:50%;object-fit:cover;background:var(--ga-bg,#fff)}
+:host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:${RING},${SHADOW}}
+:host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:100%;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
+object-fit:cover;background:var(--ga-bg,#fff)}
 :host([data-ga-scheme=dark]) .ga-l-avatar .ga-look-img,:host([data-ga-scheme=dark]) .ga-l-capsule .ga-look-img{background:var(--ga-surface,#25272c)}
 :host .ga-l-capsule.ga-launcher{width:auto;height:var(--ga-launcher-size,56px);max-width:calc(100vw - 40px);padding:0;display:flex;flex-direction:${dir};align-items:center;gap:12px;
 background:none;border:0;box-shadow:none;border-radius:calc(var(--ga-launcher-size,56px)/2);color:var(--ga-fg,#16181d)}
-:host .ga-l-capsule>.ga-look-img,:host .ga-l-capsule>.ga-look-icon{flex:none;box-sizing:border-box;width:var(--ga-launcher-size,56px);height:var(--ga-launcher-size,56px);border-radius:50%;
-border:var(--ga-launcher-border,none);box-shadow:0 0 0 3px var(--ga-bg,#fff),0 0 0 5px var(--ga-accent),${SHADOW}}
-:host .ga-l-capsule>.ga-look-icon{background:${ACCENT_BG};color:${ACCENT_FG}}
+:host .ga-l-capsule>.ga-look-img,:host .ga-l-capsule>.ga-look-icon{flex:none;box-sizing:border-box;width:var(--ga-launcher-size,56px);height:var(--ga-launcher-size,56px);border-radius:50%;box-shadow:${SHADOW}}
+:host .ga-l-capsule>.ga-look-icon{border:var(--ga-launcher-border,none);background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${RING},${SHADOW}}
 :host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule:not(.ga-pill)::after{min-width:0;padding:11px 16px;border-radius:var(--ga-launcher-pill-radius,26px);
 background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:${CARD_SHADOW};font:600 15px/1.2 ${FONT};white-space:nowrap}
 :host([data-ga-scheme=dark]) .ga-l-capsule .ga-launcher-label,:host([data-ga-scheme=dark]) .ga-l-capsule::after{background:var(--ga-surface,#25272c);color:var(--ga-fg,#ececee)}
 :host .ga-l-capsule.ga-hint-on .ga-launcher-label,:host .ga-l-capsule.ga-hint-on::after{display:none}
-:host .ga-l-capsule:focus-visible,:host .ga-l-avatar:focus-visible{box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)}
+:host .ga-l-capsule:focus-visible{box-shadow:${HALO}}
+:host .ga-l-avatar:focus-visible{box-shadow:${RING},${HALO}}
 :host .ga-l-capsule[aria-expanded=true]{width:var(--ga-launcher-size,56px);display:grid;place-items:center;border-radius:50%;background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${SHADOW}}
 :host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + var(--ga-launcher-size,56px) + 12px);bottom:calc(var(--ga-offset-y,20px) + var(--ga-launcher-size,56px)/2);
 transform:translateY(50%);align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
