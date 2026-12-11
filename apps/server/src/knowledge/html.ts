@@ -79,11 +79,11 @@ function readPage(root: HTMLElement, html: string, baseUrl: string): ExtractedPa
   const main = contentRoot(root, html);
   removeAll(selectInside(main, DROP));
   dropPageIndexes(main, baseUrl);
-  const out: string[] = [];
+  const out = new Written();
   walk(main, out, ctx);
   // A run of spaces is matched from its start only: tried from each of its spaces, a long run took quadratic time.
   const text = out
-    .join("")
+    .text()
     .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
@@ -414,7 +414,7 @@ const BLOCK_INSIDE = "p,div,section,article,ul,ol,li,table,tr,blockquote,dl,dt,d
 const LINK_LABEL_MAX = 100;
 
 /** Appends the node's text to `out`; returns how many headings it holds. */
-function walk(node: Node, out: string[], ctx: LinkContext): number {
+function walk(node: Node, out: Written, ctx: LinkContext): number {
   if (node.nodeType === NodeType.TEXT_NODE) {
     out.push(node.text.replace(/\s+/g, " "));
     return 0;
@@ -427,7 +427,7 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
     const text = plain(el.text);
     // An empty heading is not a heading (a "#####" line would stay in the text).
     if (!text) return 0;
-    out.push(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
+    out.heading(`\n\n${"#".repeat(Number(h[1]))} ${text}\n\n`);
     // The address of a link in the heading (a card's page, a file) goes on a line of its own under it.
     if (!ctx.inLink) {
       const lines = selectInside(el, "a").flatMap((a) => {
@@ -450,9 +450,9 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
   }
   const target = tag === "a" && !ctx.inLink ? linkTarget(el, ctx) : null;
   if (target && !el.querySelector(BLOCK_INSIDE)) {
-    const inner: string[] = [];
+    const inner = new Written();
     for (const child of el.childNodes) walk(child, inner, { ...ctx, inLink: true });
-    const raw = inner.join("");
+    const raw = inner.text();
     const text = raw.replace(/\s+/g, " ").trim();
     // Spaces at its edges stay outside the brackets.
     out.push(text ? `${/^\s/.test(raw) ? " " : ""}${asLink(text, target)}${/\s$/.test(raw) ? " " : ""}` : /\s/.test(raw) ? " " : "");
@@ -462,11 +462,11 @@ function walk(node: Node, out: string[], ctx: LinkContext): number {
   const block = /^(p|div|section|article|ul|ol|table|tr|blockquote|dl|dt|dd|figure|main)$/.test(tag);
   if (block) out.push("\n\n");
   if (tag === "td" || tag === "th") out.push(" | ");
-  const inner: string[] = [];
+  const start = out.pieces.length;
   let headings = 0;
   const within = target ? { ...ctx, inLink: true } : ctx;
-  for (const child of el.childNodes) headings += walk(child, inner, within);
-  out.push(headings === 1 ? kickerAfterHeading(inner.join("")) : inner.join(""));
+  for (const child of el.childNodes) headings += walk(child, out, within);
+  if (headings === 1) out.kickerAfterHeading(start);
   if (block) out.push("\n\n");
   if (target) {
     // A link around blocks (a card): its address after them, named by its heading or its short text.
@@ -971,13 +971,305 @@ const KICKER_MAX = 80;
  * moves to just after it. A link's address does not count in its length.
  */
 export function kickerAfterHeading(text: string): string {
-  const m = /\n#{1,6} [^\n]*\n/.exec(text);
+  const m = HEADING_LINE.exec(text);
   if (!m || m.index === 0) return text;
-  const before = text.slice(0, m.index);
+  const label = kickerLabel(text.slice(0, m.index));
+  return label === null ? text : `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
+}
+
+/** The first line that reads as a heading. */
+const HEADING_LINE = /\n#{1,6} [^\n]*\n/;
+
+/** The label that `before` (the text before the heading line) holds, or null when it is no label. */
+function kickerLabel(before: string): string | null {
   const label = before.trim();
   const shown = withoutLinkTargets(label);
-  if (!label || shown.length > KICKER_MAX || /[.!?。！？]\s/.test(`${shown} `) || label.includes("\n#")) return text;
-  return `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
+  return !label || shown.length > KICKER_MAX || /[.!?。！？]\s/.test(`${shown} `) || label.includes("\n#") ? null : label;
+}
+
+/** How a target's munch that enters the word ends: at a ")" of the word (then the length of the rest), or not. */
+interface Entry {
+  /** It ends at a ")" of the word. */
+  closes: boolean;
+  /** It took no character of the word (the ")" is the word's first). */
+  empty: boolean;
+  /** withoutLinkTargets' length of the word after that ")". */
+  after: number;
+}
+
+const FAIL: Entry = { closes: false, empty: true, after: 0 };
+
+/**
+ * `withoutLinkTargets(word).length` for a word (text without spaces) that grows at its start, in time proportional to
+ * what is added. A target is `](` then characters other than parentheses and spaces or `(…)` groups of them, then `)`:
+ * where it can end depends only on where it enters the word, so the word keeps three ways in.
+ */
+class WordShown {
+  length = 0;
+  private first = "";
+  /** Entering the word outside a group, inside a group, and outside a group at its second character. */
+  private atStart: Entry = FAIL;
+  private inGroup: { closes: boolean; then: Entry } = { closes: false, then: FAIL };
+  private atSecond: Entry = FAIL;
+
+  add(x: string): void {
+    const n = x.length;
+    if (!n) return;
+    // The next parenthesis at or after each position (n: none in x).
+    const paren = new Int32Array(n + 1);
+    paren[n] = n;
+    for (let q = n - 1; q >= 0; q--) paren[q] = x[q] === "(" || x[q] === ")" ? q : paren[q + 1]!;
+    // Where the munch from each position ends: a ")" in x (its index), -1 failing, n entering the word.
+    // `took[q]`: it took a character before ending.
+    const end = new Int32Array(n + 1);
+    const took = new Uint8Array(n + 1);
+    end[n] = n;
+    for (let q = n - 1; q >= 0; q--) {
+      const c = x[q];
+      if (c === ")") end[q] = q;
+      else if (c === "(") {
+        const g = paren[q + 1]!;
+        if (g === n) {
+          // The group goes on into the word.
+          end[q] = this.inGroup.closes ? n + 1 : -1;
+          took[q] = 1;
+        } else if (x[g] === ")") {
+          end[q] = end[g + 1]!;
+          took[q] = 1;
+        } else end[q] = -1;
+      } else {
+        end[q] = end[q + 1]!;
+        took[q] = 1;
+      }
+    }
+    // The munch from q: where it ends and the length after it, or null when it ends at no ")".
+    const munch = (q: number): { inX: number } | { after: number } | null => {
+      if (q === n + 1) return this.atSecond.closes && !this.atSecond.empty ? { after: this.atSecond.after } : null;
+      const e = end[q]!;
+      if (e === -1) return null;
+      if (e === n) return this.atStart.closes && (took[q] || !this.atStart.empty) ? { after: this.atStart.after } : null;
+      if (e === n + 1) return this.inGroup.then.closes ? { after: this.inGroup.then.after } : null;
+      return took[q] ? { inX: e } : null;
+    };
+    // Length from position i on: the replace scan of x, then the word.
+    const from = (i: number): number => {
+      let kept = 0;
+      for (let q = i; q < n; ) {
+        if (x[q] === "]" && (q + 1 < n ? x[q + 1] === "(" : this.first === "(")) {
+          const m = munch(q + 2);
+          if (m) {
+            kept++;
+            if ("after" in m) return kept + m.after;
+            q = m.inX + 1;
+            continue;
+          }
+        }
+        kept++;
+        q++;
+      }
+      return kept + this.length;
+    };
+    const entry = (q: number, before: boolean): Entry => {
+      // `before`: the munch already took characters ahead of x.
+      if (q === n) return this.atStart.closes ? { ...this.atStart, empty: this.atStart.empty && !before } : FAIL;
+      const e = end[q]!;
+      if (e === -1) return FAIL;
+      if (e === n) return this.atStart.closes ? { closes: true, empty: false, after: this.atStart.after } : FAIL;
+      if (e === n + 1) return this.inGroup.then.closes ? { closes: true, empty: false, after: this.inGroup.then.after } : FAIL;
+      return { closes: true, empty: !took[q] && !before, after: from(e + 1) };
+    };
+    const g = paren[0]!;
+    const inGroup = g === n ? this.inGroup : x[g] === ")" ? { closes: true, then: entry(g + 1, true) } : { closes: false, then: FAIL };
+    const atSecond = n >= 2 ? entry(1, false) : this.atStart.closes && !this.atStart.empty ? this.atStart : FAIL;
+    const atStart = entry(0, false);
+    this.length = from(0);
+    this.atStart = atStart;
+    this.inGroup = inGroup;
+    this.atSecond = atSecond;
+    this.first = x[0]!;
+  }
+}
+
+/**
+ * `kickerLabel(text) !== null` for a text that grows at its start, in time proportional to what is added: the label is
+ * its first word, then the rest (from the first space on), which a link target never runs into.
+ */
+class LabelCheck {
+  /** No visible character yet. */
+  private blank = true;
+  /** The spaces in front of the label. */
+  private spaces = "";
+  private word = new WordShown();
+  /** withoutLinkTargets' length of the rest. */
+  private rest = 0;
+  /** A sentence end or a line that starts with "#" in the label. */
+  private sentence = false;
+  private first = "";
+
+  get isLabel(): boolean {
+    return !this.blank && !this.sentence && this.word.length + this.rest <= KICKER_MAX;
+  }
+
+  add(x: string): void {
+    const visible = x.search(/\S/);
+    if (visible === -1) {
+      this.spaces = x + this.spaces;
+      return;
+    }
+    let body = x.slice(visible);
+    if (this.blank) {
+      body = body.trimEnd();
+      this.sentence = /[.!?。！？]\s/.test(`${body} `) || body.includes("\n#");
+    } else {
+      const joint = body + this.spaces + this.first;
+      this.sentence ||= /[.!?。！？]\s/.test(joint) || joint.includes("\n#");
+    }
+    const firstSpace = body.search(/\s/);
+    if (this.blank) {
+      if (firstSpace !== -1) this.rest = withoutLinkTargets(body.slice(firstSpace)).length;
+    } else if (firstSpace === -1 && !this.spaces) {
+      // It joins the first word.
+      this.word.add(body);
+    } else {
+      const lastWord = /\S*$/.exec(body)!.index;
+      const joins = !this.spaces && lastWord < body.length;
+      const middle = firstSpace === -1 ? "" : body.slice(firstSpace, joins ? lastWord : body.length);
+      if (joins) this.word.add(body.slice(lastWord));
+      this.rest += withoutLinkTargets(middle).length + (joins ? 0 : this.spaces.length) + this.word.length;
+    }
+    if (this.blank || firstSpace !== -1 || this.spaces) {
+      this.word = new WordShown();
+      this.word.add(firstSpace === -1 ? body : body.slice(0, firstSpace));
+    }
+    this.blank = false;
+    this.first = body[0]!;
+    this.spaces = x.slice(0, visible);
+  }
+}
+
+/** A place in `Written`: a piece and an offset in it. */
+type Place = [piece: number, offset: number];
+
+/** The single heading of the element just read and the text before its line, kept as the reader goes up. */
+interface Section {
+  /** The piece where the element's text starts. */
+  start: number;
+  /** The text from there to the heading line, the first 7 characters from there, and of the line. */
+  before: string;
+  head: string;
+  lineHead: string;
+  /** Where the line starts, and just after its line end. */
+  line: Place;
+  end: Place;
+  /** The pieces from here to the line's are emptied. */
+  emptied: number;
+  /** Whether `before` is a label. */
+  check: LabelCheck;
+}
+
+/**
+ * Text in pieces, as the page is read. Moving a label after a heading (`kickerAfterHeading`, for each element that holds
+ * one heading) works on the text before the heading line only, so that nested elements do not join and copy the text
+ * again at each level: the pieces before the line are emptied and the label is put at the line's end by `text()`.
+ */
+class Written {
+  readonly pieces: string[] = [];
+  /** Characters dropped from the start of a piece (made when first needed: a link's text is written apart too). */
+  private cut: Map<number, number> | null = null;
+  /** Labels to put in a piece at an offset, the one moved last first. */
+  private labels: Map<number, Map<number, string[]>> | null = null;
+  private section: Section | null = null;
+
+  push(s: string): void {
+    this.pieces.push(s);
+  }
+
+  /** A heading's text: `\n\n## Title\n\n`. */
+  heading(s: string): void {
+    const at = this.pieces.length;
+    this.pieces.push(s);
+    // The line is s without its first and last "\n".
+    const check = new LabelCheck();
+    check.add("\n");
+    this.section = { start: at, before: "\n", head: s.slice(0, 7), lineHead: s.slice(1, Math.min(8, s.length - 1)), line: [at, 1], end: [at, s.length - 1], emptied: at, check };
+  }
+
+  /** `kickerAfterHeading` on the text from piece `start` on, which holds one heading. */
+  kickerAfterHeading(start: number): void {
+    const s = this.section!;
+    const region = this.pieces.slice(start, s.start).join("");
+    if (region) {
+      const at = region.concat(s.head).search(/\n#{1,6} /);
+      if (at !== -1 && at < region.length) {
+        // A line that reads as a heading comes before: it is the line now.
+        const nl = region.indexOf("\n", at + 1);
+        const inBefore = nl === -1 ? s.before.indexOf("\n") : -1;
+        const lineLength = nl !== -1 ? nl + 1 - at : region.length - at + (inBefore !== -1 ? inBefore + 1 : s.before.length + 1);
+        s.lineHead = region.slice(at, at + 7).concat(s.head).slice(0, Math.min(7, lineLength));
+        s.end = nl !== -1 ? this.after(start, nl) : inBefore !== -1 ? this.after(s.start, inBefore) : [s.line[0], s.line[1] + 1];
+        s.line = this.place(start, at);
+        s.emptied = s.line[0];
+        s.before = region.slice(0, at);
+        s.check = new LabelCheck();
+        s.check.add(s.before);
+      } else {
+        s.before = region.concat(s.before);
+        s.check.add(region);
+      }
+      s.head = region.concat(s.head).slice(0, 7);
+    }
+    s.start = start;
+    if (!s.check.isLabel) return;
+    const label = s.before.trim();
+    for (let i = start; i < s.emptied; i++) this.pieces[i] = "";
+    if (s.line[1]) (this.cut ??= new Map()).set(s.line[0], s.line[1]);
+    this.labels ??= new Map();
+    let at = this.labels.get(s.end[0]);
+    if (!at) this.labels.set(s.end[0], (at = new Map()));
+    let here = at.get(s.end[1]);
+    if (!here) at.set(s.end[1], (here = []));
+    here.push(label);
+    s.emptied = start;
+    s.before = "";
+    s.check = new LabelCheck();
+    s.head = (s.lineHead.length < 7 ? `${s.lineHead}\n${label}\n\n` : s.lineHead).slice(0, 7);
+  }
+
+  /** The place of character `i` of the text from piece `from` on (before any label put in it). */
+  private place(from: number, i: number): Place {
+    for (let p = from, n = 0; ; p++) {
+      const skip = this.cut?.get(p) ?? 0;
+      const length = this.pieces[p]!.length - skip;
+      if (i < n + length) return [p, skip + i - n];
+      n += length;
+    }
+  }
+
+  /** The place just after that character. */
+  private after(from: number, i: number): Place {
+    const [p, offset] = this.place(from, i);
+    return [p, offset + 1];
+  }
+
+  text(): string {
+    const { cut, labels } = this;
+    if (!labels) return this.pieces.join("");
+    return this.pieces
+      .map((piece, i) => {
+        let from = cut?.get(i) ?? 0;
+        const at = labels.get(i);
+        if (!at) return from ? piece.slice(from) : piece;
+        let s = "";
+        for (const offset of [...at.keys()].sort((a, b) => a - b)) {
+          s += piece.slice(from, offset);
+          const moved = at.get(offset)!;
+          for (let j = moved.length - 1; j >= 0; j--) s += `\n${moved[j]}\n\n`;
+          from = offset;
+        }
+        return s + piece.slice(from);
+      })
+      .join("");
+  }
 }
 
 function resolve(href: string, base: string): string | null {

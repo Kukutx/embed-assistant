@@ -234,6 +234,28 @@ describe("page reader", () => {
     expect(chunks[0]!.content).not.toContain("Scuola");
   });
 
+  it("moves each label above a heading after it, from every element around the heading", () => {
+    const read = (body: string) => extractPage(`<main>${body}</main>`, `${site}/p`).text;
+    // One label for each level, the outer one last.
+    expect(read(`<section>Area<div>News<div>Today<h3>Title</h3><p>Text.</p></div></div></section>`)).toBe("### Title\n\nArea\n\nNews\n\nToday\n\nText.");
+    expect(read(`<div>One<div>Two<h2>A</h2><p>Text.</p></div></div>`)).toBe("## A\n\nOne\n\nTwo\n\nText.");
+    // A text line that reads as a heading comes first for the outer element: the label goes after that line.
+    expect(read(`<div>Label<p>## Pseudo</p><div>Inner<h2>Title</h2><p>Text.</p></div></div>`)).toBe("## Pseudo\n\nLabel\n\n## Title\n\nInner\n\nText.");
+    expect(read(`<div>Label<br># Pseudo <b>open<div>Inner<h2>Title</h2><p>Text.</p></div></b></div>`)).toBe("# Pseudo open\n\nLabel\n\n## Title\n\nInner\n\nText.");
+    expect(read(`<div>Label<br><b>## X. Y<br>Z<h2>T</h2></b></div>`)).toBe("## X. Y\n\nLabel\n\nZ\n\n## T");
+    // Text before the label that stays: the heading line follows it as it did.
+    expect(read(`<p>It is. So<span>Label<h2>T</h2></span></p>`)).toBe("It is. So\n## T\n\nLabel");
+    // A sentence is no label, from any level.
+    expect(read(`<div>It matters. Read it<div>Two<h2>A</h2><p>Text.</p></div></div>`)).toBe("It matters. Read it\n\n## A\n\nTwo\n\nText.");
+    expect(read(`<a href="/news/1"><div>News<div>Today<h3>Card title</h3><p>Text.</p></div></div></a>`)).toBe(`### Card title\n\nNews\n\nToday\n\nText.\n\n[Card title](${site}/news/1)`);
+    // A link target's address does not count in a label's length: text in front can make a long word one.
+    const w = "w".repeat(100);
+    expect(read(`<div>a]<b>(${w})<h2>T</h2></b></div>`)).toBe(`## T\n\na](${w})`);
+    expect(read(`<div>x ](<b>${w})<h2>T</h2></b></div>`)).toBe(`## T\n\nx ](${w})`);
+    expect(read(`<div>](a(b<b>c)${w})<h2>T</h2></b></div>`)).toBe(`## T\n\n](a(bc)${w})`);
+    expect(read(`<div>x. ](<b>${w})<h2>T</h2></b></div>`)).toBe(`x. ](${w})\n\n## T`);
+  });
+
   it("names a block link by its text only when that is short", () => {
     const long = "Testo lungo ".repeat(10).trim();
     const { text } = extractPage(`<main><h1>T</h1><a href="/a"><div><p>Modulistica</p></div></a><a href="/b"><div><p>${long}</p></div></a></main>`, `${site}/p`);
@@ -498,6 +520,17 @@ describe("reading time", () => {
     let text = "";
     expect(ms(() => (text = extractPage(html, `${site}/p`).text))).toBeLessThan(2000);
     expect(text).toBe("Testo.");
+  });
+
+  it("reads text under a deep chain of elements", () => {
+    // Each element around the heading checks for a label above it.
+    let text = "";
+    expect(ms(() => (text = extractPage(page(`${"<div>".repeat(1000)}${"x ".repeat(4_000_000)}<h2>T</h2>${"</div>".repeat(1000)}`), `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.endsWith("x\n\n## T")).toBe(true);
+    // A first word that a link target before it could take away, under a chain of inline elements with a letter each.
+    const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
+    expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
+    expect(text.endsWith("w)\n\n## T")).toBe(true);
   });
 
   it("reads a long run of spaces with no line end after it", () => {
