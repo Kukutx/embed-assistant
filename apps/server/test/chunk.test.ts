@@ -153,6 +153,30 @@ describe("chunkText on large documents", () => {
   });
 });
 
+describe("chunkText on long paragraphs of many links", () => {
+  it("cuts them in time proportional to their length, by words and by sentences", () => {
+    // A piece's length is kept as words and sentences are added to it. Measuring the whole piece again at each one
+    // took about 25 times longer on a paragraph of short links (2 MB by words: about 3-5 s against 0.15 s; 3 MB by
+    // sentences: about 4 s against 0.2 s): 2 s leaves room for a slower machine.
+    for (const [unit, length] of [["[](b) ", 2_000_000], ["[](b). ", 3_000_000]] as const) {
+      const text = unit.repeat(length / unit.length);
+      let fastest = Infinity;
+      let passages: string[] = [];
+      // The fastest of two runs: a pause of a busy machine hits one run, not both.
+      for (let i = 0; i < 2 && fastest >= 2000; i++) {
+        const t = performance.now();
+        passages = chunkText(text, "T").map((c) => c.content);
+        fastest = Math.min(fastest, performance.now() - t);
+      }
+      expect(fastest, unit).toBeLessThan(2000);
+      // Cut at spaces only, each passage one piece of the paragraph, filled up to the length of a passage but the last.
+      expect(passages.join(" ")).toBe(text.trim());
+      for (const p of passages) expect(p.length).toBeLessThanOrEqual(1100);
+      for (const p of passages.slice(0, -1)) expect(p.length).toBeGreaterThan(1090);
+    }
+  }, 60_000);
+});
+
 describe("chunkText headings without text", () => {
   const passages = (text: string, title = "Doc") => chunkText(text, title).map((c) => [c.heading, c.content]);
   /** No passage is its own heading alone. */

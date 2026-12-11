@@ -166,27 +166,36 @@ function splitLong(p: string): string[] {
   const size = (s: string) => restore(s).length;
   const out: string[] = [];
   let buf = "";
+  // size(buf), kept as buf grows: each piece added holds whole stand-ins, so the sizes add up.
+  let bufSize = 0;
+  const add = (s: string, n: number) => {
+    buf += s;
+    bufSize += n;
+  };
   const flush = () => {
     if (buf.trim()) out.push(restore(buf.trim()));
     buf = "";
+    bufSize = 0;
   };
   // A sentence ends at . ! ? followed by a space or the end (not inside 1.250,00, art.5, an e-mail or an address), or at
   // a CJK mark; marks with nothing before them are a piece of their own, so no text is lost.
   for (const s of masked.match(/(?:[^.!?。！？]|[.!?](?!\s|$))+(?:[.!?]+(?=\s|$)|[。！？]+)?\s*|[.!?。！？]+\s*/g) ?? [masked]) {
-    if (buf && size(buf) + size(s) > TARGET) flush();
-    if (size(s) <= MAX) {
-      buf += s;
+    const sentence = size(s);
+    if (buf && bufSize + sentence > TARGET) flush();
+    if (sentence <= MAX) {
+      add(s, sentence);
       continue;
     }
     // A sentence longer than MAX: word by word (a link is one word), cut at the spaces.
     for (const w of s.match(/\uE000\d+\uE001|\s+|[^\s\uE000]+/g) ?? []) {
-      if (buf && size(buf) + size(w) > TARGET && !/^\s+$/.test(w)) flush();
+      const word = size(w);
+      if (buf && bufSize + word > TARGET && !/^\s+$/.test(w)) flush();
       if (!w.startsWith("\uE000") && w.trim() && w.length > TARGET) {
         flush();
         for (let i = 0; i < w.length; i += TARGET) out.push(w.slice(i, i + TARGET));
         continue;
       }
-      if (buf || w.trim()) buf += w;
+      if (buf || w.trim()) add(w, word);
     }
   }
   flush();
