@@ -129,8 +129,8 @@ function pageDates(html: string, meta: (sel: string) => string): { published: st
   let modified = firstDate(MODIFIED_META.map(meta));
   if (!published || !modified) {
     // Script bodies are not kept by the parser, so JSON-LD is read from the raw HTML.
-    for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
-      const found = jsonLdDates(m[1]!);
+    for (const body of jsonLdBlocks(html)) {
+      const found = jsonLdDates(body);
       if (!found.published && !found.modified) continue;
       // The first block that describes the page wins; later blocks are other entities.
       published ??= found.published;
@@ -139,6 +139,37 @@ function pageDates(html: string, meta: (sel: string) => string): { published: st
     }
   }
   return { published, modified: modified && modified !== published ? modified : null };
+}
+
+/**
+ * The bodies of `<script … type="application/ld+json" …>` blocks in order, tags in any case: what the tag holds up
+ * to its first `>`, then up to the first `</script>`. A scan, linear in the page: a pattern that backtracks took
+ * quadratic time on scripts left unclosed or tags without an end.
+ */
+function* jsonLdBlocks(html: string): Generator<string> {
+  const open = /<script\b/gi;
+  const type = /type\s*=\s*["']?application\/ld\+json/gi;
+  const close = /<\/script>/gi;
+  // The end of the tag and the next `type=` from it on, kept while the next tags start before them.
+  let end = -1;
+  let typeAt = -1;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const from = open.lastIndex;
+    if (end < from) end = html.indexOf(">", from);
+    // Without an end here, no later tag has one either.
+    if (end === -1) return;
+    if (typeAt < from) {
+      type.lastIndex = from;
+      typeAt = type.exec(html)?.index ?? Infinity;
+    }
+    if (typeAt >= end) continue;
+    close.lastIndex = end + 1;
+    const found = close.exec(html);
+    // Nor has a later block a `</script>`.
+    if (!found) return;
+    yield html.slice(end + 1, found.index);
+    open.lastIndex = close.lastIndex;
+  }
 }
 
 /** schema.org types that describe a page's own content (not the site, publisher or author). */

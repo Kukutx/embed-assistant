@@ -38,6 +38,12 @@ describe("dates the model can reason with", () => {
       "https://example.com/news/5",
     );
     expect(qualified).toMatchObject({ published: "2021-05-02" });
+    // Tags in any case, the type among other attributes; a block without dates and a script of another type come first.
+    const blocks = extractPage(
+      `<html><head><SCRIPT id="a" TYPE='application/ld+json'>{"@type":"WebSite"}</SCRIPT><script type="text/plain">{"@type":"Article","datePublished":"2019-01-01"}</script><script async type=application/ld+json data-b>{"@type":"Article","datePublished":"2021-06-07"}</Script></head><body><p>x</p></body></html>`,
+      "https://example.com/news/6",
+    );
+    expect(blocks).toMatchObject({ published: "2021-06-07" });
 
     const none = extractPage(`<html><head><meta name="date" content="yesterday"></head><body><p>Hello</p></body></html>`, "https://example.com/");
     expect(none).toMatchObject({ published: null, modified: null });

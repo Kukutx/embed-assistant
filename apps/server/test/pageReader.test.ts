@@ -461,6 +461,14 @@ describe("reading time", () => {
     expect(text).toBe("a b");
   });
 
+  it("reads JSON-LD scripts left unclosed, and script tags without an end", () => {
+    for (const html of [page('<script type="application/ld+json">{}'.repeat(40000)), page("<script ".repeat(60000))]) {
+      let published: string | null = "";
+      expect(ms(() => ({ published } = extractPage(html, `${site}/p`)))).toBeLessThan(2000);
+      expect(published).toBeNull();
+    }
+  });
+
   it("reads a malformed sitemap", () => {
     // Spaces with no </loc> after them; many <loc> never closed, as text or as CDATA.
     for (const xml of [`<urlset><loc>${" ".repeat(6000)}x</lo`, `<urlset>${"<loc>a".repeat(200000)}`, `<urlset>${"<loc><![CDATA[a]]".repeat(60000)}</loc></urlset>`]) {
