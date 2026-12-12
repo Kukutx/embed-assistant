@@ -1259,6 +1259,35 @@ describe("two tabs of one browser, and the pointer that answers (1.0.47)", () =>
       await tick(50);
       expect(!!w.button(HO.yes)).toBe(true);
     });
+
+    // A «No» never replaces a «Sì» that was taken: a person was asked.
+    async function waitingAfterYes() {
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      const s = server({ conversation: conv(), messages: [question, offer] });
+      const w = tab();
+      await until(() => w.button(HO.yes) && s.follows.length === 1);
+      return { s, w };
+    }
+
+    it("this tab's Yes was taken, then another tab keeps No for the same offer: the line stays Yes, and Yes is kept again", async () => {
+      const { w } = await waitingAfterYes();
+      w.button(HO.yes)!.click();
+      await until(() => w.$(".ga-handoff") && !w.waitBar().hidden);
+      keptElsewhere(["nmsg_a"]);
+      await tick(80);
+      expect({ waiting: !w.waitBar().hidden, line: line(w), kept: localStorage.getItem(KEY) }).toEqual({ waiting: true, line: IT.offerYes, kept: JSON.stringify(["ymsg_a"]) });
+    });
+
+    it("No pressed here just after another tab kept its taken Yes (its event not here yet): Yes stays kept and shows", async () => {
+      const { s, w } = await waitingAfterYes();
+      localStorage.setItem(KEY, JSON.stringify(["ymsg_a"]));
+      w.button(HO.no)!.click();
+      answersKept();
+      s.update(waitingNow());
+      await until(() => !w.waitBar().hidden);
+      await tick(80);
+      expect({ kept: localStorage.getItem(KEY), line: line(w) }).toEqual({ kept: JSON.stringify(["ymsg_a"]), line: IT.offerYes });
+    });
   });
 
   // The focus once the card goes: the input after a mouse, the conversation after a finger or a pen (no keyboard opens).
