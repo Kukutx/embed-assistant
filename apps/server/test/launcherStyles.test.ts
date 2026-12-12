@@ -56,6 +56,12 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
     const r = await json(req("POST", "/v1/admin/widgets", { assistantId, name: "Site", allowedOrigins: [SITE], ...extra }), status);
     return status === 201 ? r.widget : r;
   };
+  /** A widget paused with `mode`: "notice" (the button stays, no hint) or "hide" (no button). */
+  const paused = async (extra: Record<string, unknown>, mode: "notice" | "hide") => {
+    const w = await widget(extra);
+    await json(req("POST", `/v1/admin/widgets/${w.id}/pause`, { mode }), 200);
+    return w;
+  };
 
   beforeAll(async () => {
     sql = createSql(DB!, 5);
@@ -125,9 +131,23 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
       ["the hint on hover without a hint message in any language", { defaultLocale: "it", theme: { teaserOnHover: true }, texts: { en: { launcherLabel: "Help" } } }],
       ["a rotating hint without a question", { theme: { teaserMode: "rotate", teaser: "Ciao!" } }],
       ["a rotating hint whose questions no quote answers yet", { assistantId: asking, theme: { teaserMode: "rotate", teaser: "Ciao!" } }],
+      // A language version without its own button text shows the main one: the pill has a text in every language.
+      ["the pill with a main text and a version without its own", { defaultLocale: "it", theme: { launcherStyle: "pill", launcherLabel: "Chiedi a noi" }, texts: { en: { teaser: "Hello!" } } }],
     ] as const) {
       const w = await widget(extra);
       const cfg = JSON.parse(await configText(w.id));
+      expect(cfg, what).not.toHaveProperty("launcherLook");
+      for (const k of NEW) expect(cfg.theme, what).not.toHaveProperty(k);
+    }
+    // Paused, no hint shows: the hint's settings change nothing (with a notice), and hidden, nothing does.
+    for (const [what, extra, mode] of [
+      ["the hint on hover, paused with a notice", { theme: { teaserOnHover: true, teaser: "Ciao!" } }, "notice"],
+      ["a rotating hint with questions, paused with a notice", { assistantId: asking, theme: { teaserMode: "rotate", teaser: "Ciao!" } }, "notice"],
+      ["the size 64, paused and hidden", { theme: { launcherSize: 64, launcherStyle: "avatar-capsule", teaserOnHover: true, teaser: "Ciao!" } }, "hide"],
+    ] as const) {
+      const w = await paused(extra, mode);
+      const cfg = await answering(async () => JSON.parse(await configText(w.id)));
+      expect(cfg.paused, what).toEqual({ mode });
       expect(cfg, what).not.toHaveProperty("launcherLook");
       for (const k of NEW) expect(cfg.theme, what).not.toHaveProperty(k);
     }
@@ -159,6 +179,12 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
       expect(cfg.launcherLook, what).toBe(true);
       for (const [k, v] of Object.entries(extra.theme)) if (NEW.includes(k)) expect(cfg.theme[k], what).toEqual(v);
     }
+    // Paused with a notice, the button keeps its look; only the hint's settings are left out.
+    const notice = await paused({ assistantId: asking, theme: { launcherSize: 64, launcherStyle: "avatar", iconUrl: "https://cdn.example.org/still.png", teaserMode: "rotate", teaserOnHover: true, teaser: "Ciao!" } }, "notice");
+    const kept = await answering(async () => JSON.parse(await configText(notice.id)));
+    expect(kept.launcherLook).toBe(true);
+    expect(kept.theme).toMatchObject({ launcherSize: 64, launcherStyle: "avatar" });
+    for (const k of ["teaserMode", "teaserOnHover"]) expect(kept.theme).not.toHaveProperty(k);
     // A value that changes nothing beside one that does is still left out.
     const w = await widget({ theme: { launcherSize: 64, teaserMode: "rotate", teaserOnHover: true, launcherStyle: "pill", launcherLabel: "Aiuto" } });
     const cfg = JSON.parse(await configText(w.id));

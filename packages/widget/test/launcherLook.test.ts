@@ -885,6 +885,42 @@ describe("after the review of 1.0.47", () => {
     expect(text().querySelector(".ga-now")!.textContent).toBe("Orari?");
   });
 
+  it("a page's own button text makes it round or a pill as before, whatever the other languages hold", async () => {
+    // Round saved, without a text in the visitor's language (another language has one): the page's text makes a pill.
+    await load({ launcherStyle: "icon", launcherSize: 64 }, { texts: { de: { launcherLabel: "Fragen" } } }, { "data-launcher-label": "Chiedi a noi" });
+    expect(launcher().classList.contains("ga-l-pill")).toBe(true);
+    expect(launcher().classList.contains("ga-pill")).toBe(true);
+    api().destroy();
+    // A pill saved with a text, another language empty: the page that empties the text gets the round button.
+    g.MAiAConfig = { launcherLabel: "" };
+    await load({ launcherStyle: "pill", launcherLabel: "Chiedi a noi", launcherSize: 64 }, { texts: { de: { launcherLabel: "" } } });
+    expect(launcher().classList.contains("ga-l-icon")).toBe(true);
+    expect(launcher().classList.contains("ga-pill")).toBe(false);
+    api().destroy();
+    g.MAiAConfig = undefined;
+    // Without the page's text the saved choice holds: round with a saved text names the button only.
+    await load({ launcherStyle: "icon", launcherLabel: "Chiedi a noi", launcherSize: 64 });
+    expect(launcher().classList.contains("ga-l-icon")).toBe(true);
+  });
+
+  it("a picture fitted in the circle keeps its corners: it is not rounded, the button draws the white circle and the ring", async () => {
+    for (const style of ["avatar", "avatar-capsule"]) {
+      lookMode = "hold";
+      await load({ launcherStyle: style, iconUrl: STILL, launcherLabel: "Chiedi a noi" });
+      const img = launcher().querySelector("img")!;
+      Object.defineProperties(img, { naturalWidth: { value: 80 }, naturalHeight: { value: 96 }, complete: { value: true } });
+      release();
+      await settle();
+      expect(img.classList.contains("ga-fit"), style).toBe(true);
+      expect(launcher().classList.contains("ga-l-fit"), style).toBe(true);
+      const sheet = lookSheet();
+      expect(sheet, style).toMatch(/\.ga-look-img\.ga-fit \{[^}]*border-radius: ?0(px)?[;\s}]/);
+      expect(sheet, style).toMatch(/\.ga-l-avatar\.ga-l-fit:not\(\[aria-expanded=["']?true["']?\]\) \{[^}]*background: ?(#fff|rgb\(255, 255, 255\))/);
+      expect(sheet, style).toMatch(/\.ga-l-capsule\.ga-l-fit:not\(\[aria-expanded=["']?true["']?\]\)::before \{[^}]*border-radius: ?50%/);
+      api().destroy();
+    }
+  });
+
   it("a picture that is not square shows whole inside the circle; a square one fills it", async () => {
     for (const [w, h, fitted] of [
       [80, 96, "0.768"],

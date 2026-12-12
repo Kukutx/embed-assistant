@@ -62,7 +62,10 @@ font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(1
 :host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:${RING},${SHADOW}}
 :host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:auto;aspect-ratio:1;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
 object-fit:cover;background:var(--ga-bg,#fff)}
-:host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{object-fit:contain;background:#fff;padding:calc((${SIZE} - 4px - var(--ga-fit)*(${SIZE} - 8px))/2)}
+:host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{position:relative;object-fit:contain;border:0;border-radius:0;background:none;box-shadow:none;
+padding:calc((${SIZE} - var(--ga-fit)*(${SIZE} - 8px))/2)}
+:host .ga-l-avatar.ga-l-fit:not([aria-expanded=true]){background:#fff}
+:host .ga-l-capsule.ga-l-fit:not([aria-expanded=true])::before{content:"";position:absolute;top:0;${side}:0;width:${SIZE};height:${SIZE};border-radius:50%;background:#fff;box-shadow:${RING},${SHADOW}}
 :host([data-ga-scheme=dark]) .ga-l-avatar .ga-look-img:not(.ga-fit),:host([data-ga-scheme=dark]) .ga-l-capsule .ga-look-img:not(.ga-fit){background:var(--ga-surface,#25272c)}
 :host .ga-l-capsule.ga-launcher{width:auto;height:${SIZE};max-width:calc(100vw - 40px);padding:0;display:flex;flex-direction:${dir};align-items:center;gap:12px;
 background:none;border:0;box-shadow:none;border-radius:calc(${SIZE}/2);color:var(--ga-fg,#16181d);white-space:normal}
@@ -81,7 +84,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hi
 .ga-line.ga-now{visibility:visible;animation:ga-line-in .25s ease-out}
 @keyframes ga-line-in{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.ga-line.ga-now{animation:none}}
-@media (forced-colors:active){:host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule::after{border:1px solid CanvasText}}`;
+@media (forced-colors:active){:host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule::after,:host .ga-l-capsule::before{border:1px solid CanvasText}}`;
 }
 
 type Theme = PublicWidgetConfig["theme"] & { launcherLabel?: string | null; teaser?: string | null };
@@ -94,9 +97,12 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   // The language the loader chose (the host's lang), and the theme with its texts, as the loader shows them.
   const lang = (root.host as HTMLElement).lang;
   const t: Theme = { ...cfg.theme, ...((cfg.texts || {}) as Record<string, object>)[lang] };
-  const label = (options.launcherLabel ?? t.launcherLabel ?? "").trim();
-  // Absent: as before 1.0.47, a pill when there is a label.
-  const style = t.launcherStyle ?? (label ? "pill" : "icon");
+  const saved = (t.launcherLabel ?? "").trim();
+  const label = (options.launcherLabel ?? saved).trim();
+  // Absent: as before 1.0.47, a pill when there is a label. A pill with a saved text in this language, or round without
+  // one, is what the button is anyway: counted as absent, so a page's own text decides as before, whatever other
+  // languages hold (the server leaves them out when every language agrees).
+  const style = (t.launcherStyle != (saved ? "pill" : "icon") && t.launcherStyle) || (label ? "pill" : "icon");
   const capsule = style == "avatar-capsule";
   const side = (options.position ?? t.position) == "bottom-left" ? "left" : "right";
   const size = SIZES.includes(t.launcherSize ?? 0) ? `:host([data-m-ai-a]){--ga-launcher-size:${t.launcherSize}px}` : "";
@@ -146,7 +152,11 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   const delay = Math.max(0, Math.min(120, options.teaserDelay ?? t.teaserDelay ?? 8)) * 1000;
 
   // ------------------------------------------------------------ pictures
-  /** A picture that is not square shows whole inside the round button, on white; a square one fills it. */
+  /**
+   * A picture that is not square shows whole inside the round button, on white; a square one fills it. A round picture
+   * would cut the corners of the one fitted in it: that one stays square, and the button (beside the text, a disc
+   * under it) draws the white circle and the ring.
+   */
   const fitted = new WeakSet<HTMLImageElement>();
   function fit(img: HTMLImageElement) {
     if (fitted.has(img)) return;
@@ -157,6 +167,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       const m = Math.min(w, h) / Math.max(w, h);
       // Its diagonal on the circle inside the ring.
       if (m < 0.95) img.classList.add("ga-fit"), img.style.setProperty("--ga-fit", (1 / Math.hypot(1, m)).toFixed(3));
+      launcher.classList.toggle("ga-l-fit", m < 0.95);
     };
     if (img.complete) go();
     else img.addEventListener("load", go, { once: true });
@@ -369,6 +380,20 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       remember();
     }, delay);
 
+  // The focus given back to the button: by the chat closed from the keyboard (app.ts close(), right after its event),
+  // and by a hint closed from the keyboard with the focus in it (its ×, Esc), which would drop it to the page. The
+  // visitor is leaving, not asking for the greeting.
+  let back = false;
+  const give = () => {
+    back = true;
+    launcher.focus();
+    back = false;
+  };
+  // A hint's × (the loader's too) pressed without a pointer: Enter, Space, a screen reader.
+  root.addEventListener("click", (e) => {
+    if (!(e as MouseEvent).detail && (e.target as Element).closest?.(".ga-teaser-close")) give();
+  });
+
   // The pointer on the button plays the moving image (the visitor's own action) and, with hover, shows the greeting;
   // so does keyboard focus. A touch is a tap, not a hover: it opens the chat.
   if (movingUrl || hover) {
@@ -386,9 +411,6 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     });
   }
   if (hover) {
-    // The chat closed from the keyboard gives the focus back to the button (app.ts close(), right after its event):
-    // the visitor is leaving the chat, not asking for the greeting.
-    let back = false;
     api.on("close", () => {
       back = true;
       queueMicrotask(() => (back = false));
@@ -415,8 +437,11 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       "keydown",
       (e) => {
         if (e.key != "Escape" || !shown) return;
-        if (e.composedPath().includes(root.host)) end();
-        else if (shown == "hover") hide();
+        if (e.composedPath().includes(root.host)) {
+          const inside = focusIn;
+          end();
+          if (inside) give();
+        } else if (shown == "hover") hide();
       },
       true,
     );

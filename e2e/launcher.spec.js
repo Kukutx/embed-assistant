@@ -512,6 +512,34 @@ for (const how of ["the keyboard", "the mouse"])
     }
   });
 
+test("a hint closed from the keyboard gives the focus to the button, without the greeting", async ({ request, context }) => {
+  const pictures = await buttonPictures(context);
+  const rotating = await town.widget(request, { teaserMode: "rotate", teaserOnHover: true, teaser: "Questions about the registry office?", teaserDelay: 0 });
+  // The picture with text, the hint once: the loader's own hint.
+  const single = await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town", iconUrl: pictures.still, teaser: "Hi, how can I help you today?", teaserDelay: 0 });
+  for (const [how, w, key, inside] of [
+    ["Enter on the ×", rotating, "Enter", ".ga-teaser-close"],
+    ["Esc on a line", rotating, "Escape", ".ga-teaser-text"],
+    ["Enter on the loader's ×", single, "Enter", ".ga-teaser-close"],
+  ]) {
+    // Each in a tab of its own: the rotation shows on a tab's first page.
+    const tab = await context.newPage();
+    await tab.goto(`/demo?widget=${w.id}`);
+    await expect(hint(tab)).toBeVisible();
+    await tab.locator(inside).focus();
+    await tab.keyboard.press(key);
+    await expect(hint(tab), how).toHaveCount(0);
+    await expect
+      .poll(() => tab.evaluate(() => document.activeElement?.matches("[data-m-ai-a]") && document.activeElement.shadowRoot.activeElement?.classList.contains("ga-launcher")), { message: how })
+      .toBe(true);
+    for (const wait of [300, 1200]) {
+      await tab.waitForTimeout(wait);
+      await expect(hint(tab), `${how}: no greeting`).toHaveCount(0);
+    }
+    await tab.close();
+  }
+});
+
 for (const [screen, viewport] of [
   ["desktop", { width: 1920, height: 1080 }],
   ["laptop", { width: 1366, height: 768 }],
@@ -598,14 +626,17 @@ test("a picture that is not square shows whole inside the circle; a square one f
   await page.route("https://images.example.test/crest.svg", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 96"><path d="M0 0h80v60L40 96 0 60z" fill="#b8860b"/></svg>' }),
   );
-  for (const [url, fit, size, preset] of [
+  for (const [url, fit, size, preset, style = "avatar"] of [
     ["https://images.example.test/crest.svg", "contain", 72],
     ["https://images.example.test/crest.svg", "contain", 64],
     // The institutional button has a border of its own: the frame is its inside, square too.
     ["https://images.example.test/crest.svg", "contain", 72, "institutional"],
+    ["https://images.example.test/crest.svg", "contain", 72, undefined, "avatar-capsule"],
     [pictures.still, "cover", 72],
   ]) {
-    const w = await town.widget(request, { launcherStyle: "avatar", launcherSize: size, iconUrl: url, ...(preset ? { preset } : {}) });
+    const w = await town.widget(request, {
+      launcherStyle: style, launcherSize: size, iconUrl: url, ...(preset ? { preset } : {}), ...(style === "avatar-capsule" ? { launcherLabel: "Ask the town" } : {}),
+    });
     await page.goto(`/demo?widget=${w.id}`);
     const img = launcher(page).locator("img");
     await expect(img).toHaveCSS("object-fit", fit);
@@ -618,17 +649,57 @@ test("a picture that is not square shows whole inside the circle; a square one f
     expect(frame.y + frame.height).toBeLessThanOrEqual(button.y + button.height + 0.5);
     if (fit === "contain") {
       // Its corners inside the circle within the ring: the drawn picture's diagonal is at most the inner circle's.
-      const [w2, h2] = await img.evaluate((i) => {
+      const [w2, h2, clip] = await img.evaluate((i) => {
         const s = getComputedStyle(i);
+        const edge = parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
         const inner = i.clientWidth - 2 * parseFloat(s.paddingLeft);
         const r = i.naturalWidth / i.naturalHeight;
-        return r < 1 ? [inner * r, inner] : [inner, inner / r];
+        // The picture's own clip: its content edge, rounded by its radius less its border and padding.
+        const radius = s.borderTopLeftRadius.endsWith("%") ? (parseFloat(s.borderTopLeftRadius) / 100) * i.offsetWidth : parseFloat(s.borderTopLeftRadius);
+        const clip = { half: inner / 2, round: Math.max(0, Math.min(radius, i.offsetWidth / 2) - edge) };
+        return [...(r < 1 ? [inner * r, inner] : [inner, inner / r]), clip];
       });
       // As large as that allows: its corners on the inner circle.
       // (Within the institutional button's border the frame is 4 px smaller, the picture with it.)
       const inner = frame.width - 8;
       expect(Math.hypot(w2, h2)).toBeLessThanOrEqual(inner + 0.5);
       if (!preset) expect(Math.hypot(w2, h2)).toBeGreaterThanOrEqual(inner - 1);
+      // Nothing of it cut: its corners inside its own clip as well.
+      const straight = clip.half - clip.round;
+      const out = Math.hypot(Math.max(0, w2 / 2 - straight), Math.max(0, h2 / 2 - straight)) - clip.round;
+      expect(out, `${style} ${size} ${preset}: corners cut`).toBeLessThanOrEqual(0.5);
+      // As drawn: the crest's pixels, and the colours at the frame's top middle 1 px (the ring) and 3 px in (white).
+      const drawn = async () => {
+        const shot = await page.screenshot({ clip: frame });
+        return page.evaluate(async ([src, width]) => {
+          const im = new Image();
+          im.src = src;
+          await im.decode();
+          const cv = Object.assign(document.createElement("canvas"), { width: im.width, height: im.height });
+          const cx = cv.getContext("2d");
+          cx.drawImage(im, 0, 0);
+          const d = cx.getImageData(0, 0, im.width, im.height).data;
+          let n = 0;
+          for (let k = 0; k < d.length; k += 4) if (d[k] > 150 && d[k] < 215 && d[k + 1] > 100 && d[k + 1] < 160 && d[k + 2] < 60) n++;
+          const at = (y) => {
+            const k = 4 * (Math.round(y * (im.width / width)) * im.width + Math.floor(im.width / 2));
+            return [d[k], d[k + 1], d[k + 2]];
+          };
+          return { gold: n, ring: at(1), inside: at(3) };
+        }, [`data:image/png;base64,${shot.toString("base64")}`, frame.width]);
+      };
+      const shown = await drawn();
+      // Nothing cut: as many of the crest's pixels as with every rounding of the picture taken off.
+      await img.evaluate((i) => (i.style.borderRadius = "0"));
+      expect(shown.gold, `${style} ${size} ${preset}: pixels cut`).toBeGreaterThanOrEqual(0.99 * (await drawn()).gold);
+      // On white within the ring in the accent colour: drawn by the button, or beside the text by a disc under the picture.
+      const [bg, round, accent] = await launcher(page).evaluate((l, capsule) => {
+        const s = getComputedStyle(l, capsule ? "::before" : null);
+        return [s.backgroundColor, s.borderTopLeftRadius, (s.boxShadow.match(/rgb\((\d+), (\d+), (\d+)\)[^,]*inset/) || []).slice(1).map(Number)];
+      }, style === "avatar-capsule");
+      expect([bg, round, accent.length]).toEqual(["rgb(255, 255, 255)", "50%", 3]);
+      for (const [k, v] of shown.ring.entries()) expect(Math.abs(v - accent[k]), `${style} ${preset}: the ring ${shown.ring}`).toBeLessThanOrEqual(24);
+      for (const v of shown.inside) expect(v, `${style} ${preset}: white inside ${shown.inside}`).toBeGreaterThanOrEqual(240);
     }
   }
 });

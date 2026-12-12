@@ -716,9 +716,13 @@ function widgetLook(f, t, assistantsList) {
     const image = (choice === "brand" && logo) || choice === "url";
     const picture = (size) => {
       if (choice === "brand" && logo) {
-        // A logo that is not square shows whole in a round picture, as in the widget.
+        // A logo that is not square shows whole inside the ring, its corners on the inner circle, as in the widget.
         const img = h("img", { src: logo, alt: "", width: size, height: size });
-        img.onload = () => img.classList.toggle("fit", Math.min(img.naturalWidth, img.naturalHeight) / Math.max(img.naturalWidth, img.naturalHeight) < 0.95);
+        img.onload = () => {
+          const m = Math.min(img.naturalWidth, img.naturalHeight) / Math.max(img.naturalWidth, img.naturalHeight);
+          img.classList.toggle("fit", m < 0.95);
+          img.style.setProperty("--wl-fit", (1 / Math.hypot(1, m)).toFixed(3));
+        };
         return img;
       }
       const span = h("span", { class: "wl-icon" });

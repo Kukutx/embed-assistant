@@ -89,7 +89,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       // hint has questions to show when a visitor may ask (not signed-in only) and a language lists one now (the lists
       // hold only those of the answer mode).
       const asks = widget.access !== "signed-in" && [lists.main, ...Object.values(lists.texts)].some((v) => !!v.suggestions?.some((q) => q.trim()));
-      const look = launcherLookOf(await publicTheme(widget), lists.texts, asks);
+      const look = launcherLookOf(await publicTheme(widget), lists.texts, asks, pause?.mode ?? null);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
