@@ -1143,7 +1143,7 @@ describe.skipIf(!DB)("masking in runs (postgres)", () => {
 
   it("gives models no detail from the page, older files or the team once masking is on", async () => {
     const src = await admin("POST", "/sources", { name: "Servizi", type: "manual" }, 201);
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "Carta d'identità", content: "La carta d'identità si richiede all'anagrafe su appuntamento." }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Carta d'identità", content: "Ufficio anagrafe, telefono +39 06 1234 5678: la carta d'identità si richiede su appuntamento." }, 200);
     const handoff = { enabled: true, message: "Il team ti risponderà qui.", url: null, label: null };
     const v = await visitor("Pratiche", { sourceIds: [src.id], queryRewrite: true, followUps: true, handoff, redactPii: false });
 
@@ -1165,7 +1165,11 @@ describe.skipIf(!DB)("masking in runs (postgres)", () => {
     await event(await ask(v.token, v.conv, { content: "E adesso cosa devo fare?", context }), "run.completed");
     const run = rec.seen.slice(from);
     const all = run.map((r) => JSON.stringify(r));
-    expect(all.length).toBeGreaterThanOrEqual(3); // query rewriting, the answer, suggestions
+    // Query rewriting, the answer, suggestions: the rewritten query («Ufficio: +39 06 1234 5678») finds the passage.
+    const [searched] = await sql<{ source_count: number }[]>`SELECT source_count FROM runs WHERE conversation_id = ${v.conv} ORDER BY created_at DESC LIMIT 1`;
+    expect(searched!.source_count).toBeGreaterThan(0);
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    expect(run.some((r) => (r.system ?? "").startsWith("You suggest follow-up"))).toBe(true);
     for (const r of all) expect(r).not.toMatch(PERSONAL);
     const answer = run.find((r) => JSON.stringify(r.messages).includes("<page_context>"))!;
     const prompt = JSON.stringify(answer.messages);
