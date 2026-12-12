@@ -301,8 +301,8 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     const r = await ask(A, token, conv, "Una risposta lunga");
     const evs = await events(B, token, r.run.id);
     expectWellFormed(evs);
-    const delta = evs.find((e) => e.type === "message.delta")!;
-    expect(delta.data.text).toHaveLength("lungo ".length * 1500);
+    // The space at the end waits for what follows it (a marker after it would take it along), so it comes last.
+    expect(evs.filter((e) => e.type === "message.delta").map((e) => e.data.text)).toEqual(["lungo ".repeat(1500).trimEnd(), " "]);
   });
 
   it("sends the first words at once, and words that wait shortly after", async () => {
@@ -312,8 +312,9 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     const r = await ask(A, token, conv, "Ciao");
     const evs = await events(A, token, r.run.id);
     const deltas = evs.filter((e) => e.type === "message.delta");
-    // "parte " came 20 ms after "Prima ": not sent with it, nor held until the model went on 600 ms later.
-    expect(deltas.map((e) => e.data.text)).toEqual(["Prima ", "parte ", "e fine."]);
+    // "parte " came 20 ms after "Prima ": not sent with it, nor held until the model went on 600 ms later. A space at
+    // the end waits for what follows it (a marker after it would take it along).
+    expect(deltas.map((e) => e.data.text)).toEqual(["Prima", " parte", " e fine."]);
     const at = (e: Ev) => Date.parse(e.ts);
     expect(at(deltas[1]!) - at(deltas[0]!)).toBeLessThan(400);
     expect(at(deltas[2]!) - at(deltas[1]!)).toBeGreaterThan(300);
