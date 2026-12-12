@@ -4,6 +4,7 @@
  * Parsers load lazily so the server starts fast and only pays for what it uses.
  */
 import { toStorableText } from "@m-ai-a/protocol";
+import { pdfPageHeading } from "./chunk.js";
 import { bomEncoding, decodeText } from "./decode.js";
 import { cutHtml, extractPage, NO_BASE_URL, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
@@ -166,7 +167,7 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits, sign
   const title = r.title?.trim() ? r.title.trim().slice(0, 500) : titleOf("", name);
   // Page markers become headings, so citations can point people to the right page.
   const numbered = pages.map((p, i) => ({ p, n: i + 1 })).filter((x) => x.p);
-  const body = r.totalPages > 1 ? numbered.map((x) => `## Page ${x.n}\n\n${x.p}`).join("\n\n") : numbered[0]!.p;
+  const body = r.totalPages > 1 ? numbered.map((x) => `## ${pdfPageHeading(x.n)}\n\n${x.p}`).join("\n\n") : numbered[0]!.p;
   return { title, text: body, ...(r.totalPages > pages.length ? { truncated: true } : {}) };
 }
 
