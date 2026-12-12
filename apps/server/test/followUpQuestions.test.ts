@@ -156,7 +156,7 @@ describe("follow-up questions: the line as the visitor reads it", () => {
   });
 
   it("removes a stray quote, and keeps quotes that belong to the question", () => {
-    for (const line of ['"Quanto costa la tessera?', 'Quanto costa la tessera?"', "“Quanto costa la tessera?", "Quanto costa la tessera?”"])
+    for (const line of ['"Quanto costa la tessera?', 'Quanto costa la tessera?"', "“Quanto costa la tessera?", "Quanto costa la tessera?”", '"Quanto costa la tessera?”', '“Quanto costa la tessera?"'])
       expect(plainFollowUp(line), line).toBe("Quanto costa la tessera?");
     expect(plainFollowUp("'Quanto costa l'abbonamento?")).toBe("Quanto costa l'abbonamento?");
     expect(plainFollowUp("Quanto costa l'abbonamento?'")).toBe("Quanto costa l'abbonamento?");

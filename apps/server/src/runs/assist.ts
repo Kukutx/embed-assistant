@@ -199,7 +199,7 @@ export function isQuestionLine(line: string, question: string): boolean {
 }
 
 /** Quotes and brackets a model may put around a whole question. */
-const WRAPPERS = ['""', "''", "“”", "„“", "‚‘", "‘’", "«»", "»«", "‹›", "「」", "『』", "（）", "()"];
+const WRAPPERS = ['""', "''", "“”", '"”', '“"', "„“", "‚‘", "‘’", "«»", "»«", "‹›", "「」", "『』", "（）", "()"];
 
 /**
  * A line of the model's reply as the visitor reads it: without invisible formatting characters (the joiners Persian
