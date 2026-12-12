@@ -99,7 +99,8 @@ describe.skipIf(!DB)("final review fixes (postgres)", () => {
     }
     const handoff = { enabled: true, message: "A person will join.", url: null, label: null };
     for (const [site, alias] of [["main", "standard"], ["quotes", "quotes"]] as const) {
-      const a = await admin("POST", "/assistants", { name: `Help ${site}`, modelAlias: alias, handoff, followUps: false, queryRewrite: false }, 201);
+      // The typed request on "quotes" is handed over at once (1.0.47 `confirm: false`); asking first: handoffConfirm.test.ts.
+      const a = await admin("POST", "/assistants", { name: `Help ${site}`, modelAlias: alias, handoff: { ...handoff, confirm: site === "main" }, followUps: false, queryRewrite: false }, 201);
       sites[site] = (await admin("POST", "/widgets", { assistantId: a.id, name: site, allowedOrigins: [ORIGIN] }, 201)).widget.id;
     }
     await admin("POST", "/webhooks", { url: "https://helpdesk.example/hook", events: ["handoff.requested"] }, 201);

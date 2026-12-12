@@ -369,10 +369,16 @@ function mergeLines(a, b) {
 /** An assistant's answer without text whose run (its trace) handed the conversation to a person: the visitor saw only the handoff message. */
 export const handedOver = (m, trace) => m.role === "assistant" && !m.author && m.status === "complete" && !m.content.trim() && !!trace?.handoff;
 
-/** "Correct this answer" for an assistant reply, with the visitor question before it; none for one that only handed over (its run's trace). */
+/** The assistant offered the visitor a person (the card with Yes and No, 1.0.47): not an answer. */
+export const offeredPerson = (m) => m.role === "assistant" && !m.author && !!m.handoffProposed;
+
+/**
+ * "Correct this answer" for an assistant reply, with the visitor question before it; none for one that only handed over
+ * (its run's trace), nor for an offer of a person.
+ */
 export function correctButton(msgs, i, assistantId, trace) {
   const m = msgs[i];
-  if (m.role !== "assistant" || m.author || m.status !== "complete" || handedOver(m, trace) || !allowed("knowledge:write")) return null;
+  if (m.role !== "assistant" || m.author || m.status !== "complete" || handedOver(m, trace) || offeredPerson(m) || !allowed("knowledge:write")) return null;
   const question = msgs.slice(0, i).reverse().find((x) => x.role === "user")?.content ?? "";
   return h("button", {
     class: "btn small",

@@ -312,7 +312,10 @@ describe.skipIf(!DB)("a private assistant's helper alias that can no longer be c
     // `fast` and `judge`: trusted connections by a name that resolves to this machine, refused once resolved (nothing listens there).
     const gpu = await call("POST", "/v1/admin/model-connections", { origin: false, body: { name: "GPU helper", provider: "openai-compatible", baseUrl: "http://localhost:8869/v1", model: "m", aliases: ["fast"], trustedPrivate: true } });
     await call("POST", "/v1/admin/model-connections", { origin: false, body: { name: "GPU judge", provider: "openai-compatible", baseUrl: "http://localhost:8868/v1", model: "m", aliases: ["judge"], trustedPrivate: true } });
-    const a = await call("POST", "/v1/admin/assistants", { origin: false, body: { name: "Private", modelAlias: "private", queryRewrite: true, followUps: true, guardrails: { blockedTopics: ["medical diagnosis"] } } });
+    // A page the first question finds, so that follow-up questions are asked for too.
+    const src = await call("POST", "/v1/admin/sources", { origin: false, body: { name: "Registry", type: "manual" } });
+    await call("PUT", `/v1/admin/sources/${src.id}/documents`, { origin: false, body: { title: "Divorce", content: "# Divorce\n\nFor a divorce, bring your tax code to the registry office." } });
+    const a = await call("POST", "/v1/admin/assistants", { origin: false, body: { name: "Private", sourceIds: [src.id], modelAlias: "private", queryRewrite: true, followUps: true, guardrails: { blockedTopics: ["medical diagnosis"] } } });
     const w = await call("POST", "/v1/admin/widgets", { origin: false, body: { assistantId: a.id, name: "Site", allowedOrigins: [ORIGIN] } });
     const token = (await call("POST", "/v1/sessions", { body: { widgetId: w.widget.id, anonymousId: "visitor-abcdefghijklmnop" } })).token;
     const conv = (await call("POST", "/v1/conversations", { token, body: {} })).id;
@@ -325,7 +328,10 @@ describe.skipIf(!DB)("a private assistant's helper alias that can no longer be c
       }
       expect(status).toBe("completed");
     }
-    // The helper calls that found `standard` behind `fast` were skipped; the trusted model got the rest.
+    // The helper calls that found `standard` behind `fast` were skipped, the follow-up questions after the answer
+    // from the divorce page among them; the trusted model got the rest.
+    const [first] = await sql<{ source_count: number }[]>`SELECT source_count FROM runs WHERE conversation_id = ${conv} ORDER BY created_at LIMIT 1`;
+    expect(first!.source_count).toBeGreaterThan(0);
     expect(cloud.seen).toEqual([]);
     expect(trusted.seen.length).toBeGreaterThan(1);
     const problems = async (alias: string) =>

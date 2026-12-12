@@ -15,7 +15,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { mostPrivate, PRIVACY_CLASSES, type PrivacyClass } from "../models/location.js";
 import { forModel } from "../runs/visitorText.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
-import { unansweredRun } from "./unanswered.js";
+import { countedRun, unansweredRun } from "./unanswered.js";
 
 /** Distinct questions the model groups (the most frequent); the rest count only in totals. */
 export const MAX_MODEL_QUESTIONS = 300;
@@ -106,7 +106,8 @@ const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * The questions of the period; masked when their assistant masks personal data, and marked with how
- * far they may go: by the alias the run used and the assistant's alias now, whichever is stricter.
+ * far they may go: by the alias the run used and the assistant's alias now, whichever is stricter. A request answered
+ * only with the offer of a person (1.0.47) is no question; a handoff counts for the question before it.
  */
 export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegistry): Promise<{ questions: QuestionStat[]; aliases: string[] }> {
   const rows = await sql<{ question: string; conversation_id: string; unanswered: boolean; downvoted: boolean; handoff: boolean; model_alias: string | null; run_alias: string | null; redact_pii: boolean | null }[]>`
@@ -115,6 +116,7 @@ export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegi
       coalesce(a.feedback = 'down', false) AS downvoted,
       (cv.handoff_at IS NOT NULL AND r.id = (
         SELECT r2.id FROM runs r2 WHERE r2.conversation_id = cv.id AND r2.created_at <= cv.handoff_at
+          AND NOT EXISTS (SELECT 1 FROM handoff_proposals p WHERE p.message_id = r2.assistant_message_id AND p.offer_only)
         ORDER BY r2.created_at DESC LIMIT 1)) AS handoff
     FROM runs r
     JOIN messages q ON q.id = r.user_message_id
@@ -122,7 +124,7 @@ export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegi
     LEFT JOIN messages a ON a.id = r.assistant_message_id
     LEFT JOIN assistants a2 ON a2.id = cv.assistant_id AND a2.tenant_id = cv.tenant_id
     WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to}
-      AND r.guardrail IS NULL AND r.status = 'completed'
+      AND r.guardrail IS NULL AND r.status = 'completed' AND ${countedRun(sql)}
       ${r.assistant_id ? sql`AND cv.assistant_id = ${r.assistant_id}` : sql``}
     ORDER BY r.created_at DESC LIMIT ${MAX_ROWS}`;
   const byText = new Map<string, QuestionStat>();
@@ -343,15 +345,15 @@ async function summaryOf(sql: Sql, r: ReportRow): Promise<NonNullable<TopicRepor
   const [x] = await sql<{ conversations: number; questions: number; engaged: number; resolved: number; handoffs: number; up: number; down: number }[]>`
     WITH c AS (
       SELECT cv.id, cv.handoff_at,
-        EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
+        EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}) AS engaged,
         EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
-        coalesce((SELECT ${unansweredRun(sql)} FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'
+        coalesce((SELECT ${unansweredRun(sql)} FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}
                   ORDER BY r.created_at DESC LIMIT 1), false) AS gap
       FROM conversations cv
       WHERE cv.tenant_id = ${r.tenant_id} AND cv.created_at >= ${r.period_from} AND cv.created_at < ${r.period_to} ${scope})
     SELECT count(*)::int AS conversations,
       (SELECT count(*)::int FROM runs r JOIN conversations cv ON cv.id = r.conversation_id
-        WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to} ${scope}) AS questions,
+        WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to} AND ${countedRun(sql)} ${scope}) AS questions,
       count(*) FILTER (WHERE engaged)::int AS engaged,
       count(*) FILTER (WHERE engaged AND handoff_at IS NULL AND NOT down AND NOT gap)::int AS resolved,
       count(*) FILTER (WHERE handoff_at IS NOT NULL)::int AS handoffs,

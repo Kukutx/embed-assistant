@@ -1137,7 +1137,7 @@ describe.skipIf(!DB)("after a pause no model call goes on to another deployment 
       guarded: { followUps: false, queryRewrite: false, guardrails: { moderation: true } },
       rewritten: { followUps: false, queryRewrite: true, sourceIds: [source.id] },
       both: { followUps: false, queryRewrite: true, sourceIds: [source.id], guardrails: { moderation: true } },
-      followUps: { followUps: true, queryRewrite: false },
+      followUps: { followUps: true, queryRewrite: false, sourceIds: [source.id] },
       handoff: { followUps: false, queryRewrite: false, handoff: { enabled: true, message: "A person will join.", url: null, label: null } },
     };
     for (const [name, settings] of Object.entries(assistants) as [keyof typeof widget, object][]) {

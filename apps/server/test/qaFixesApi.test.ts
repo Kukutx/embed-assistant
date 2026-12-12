@@ -42,8 +42,11 @@ class TextModel implements ChatModel {
   readonly model = "rec";
   readonly vision = true;
   suggestMs = 0;
+  /** Follow-up suggestion calls started. */
+  suggestCalls = 0;
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     if (isSuggestion(req)) {
+      this.suggestCalls++;
       for (let waited = 0; waited < this.suggestMs; waited += 50) {
         if (req.signal.aborted) throw req.signal.reason;
         await sleep(50);
@@ -269,7 +272,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     }
     const src = await admin("POST", "/sources", { name: "Servizi", type: "manual" }, 201);
     await admin("PUT", `/sources/${src.id}/documents`, { title: "Carta d'identità", content: "# Carta d'identità\n\nLa carta d'identità si richiede all'anagrafe su appuntamento." }, 200);
-    const handoff = { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null };
+    // Handed over without asking first (1.0.47 `confirm: false`), as the handoff tests here expect; asking first: handoffConfirm.test.ts.
+    const handoff = { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null, confirm: false };
     const setups: Record<string, Record<string, unknown>> = {
       main: { modelAlias: "standard", followUps: true, redactPii: true },
       budget: { modelAlias: "standard", followUps: false },
@@ -531,7 +535,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     it("counts the helper calls' tokens in the run", async () => {
       const token = await session("main");
       const conv = await conversation(token);
-      const runId = await ask(token, conv, "How do I get an identity card?");
+      const runId = await ask(token, conv, "Come richiedo la carta d'identità?");
       const events = await runEvents(token, runId);
       expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { usage: { inputTokens: 20, outputTokens: 40 } } });
       expect(events.find((e) => e.type === "message.suggestions")?.data.suggestions).toEqual(["How long does it take?", "What does it cost?"]);
@@ -545,7 +549,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       try {
         const token = await session("main");
         const conv = await conversation(token);
-        const first = await ask(token, conv, "How do I get an identity card?");
+        const first = await ask(token, conv, "Come richiedo la carta d'identità?");
         let answer: Record<string, any> | undefined;
         for (let i = 0; i < 100 && answer?.status !== "complete"; i++) {
           answer = (await messagesOf(token, conv)).find((m) => m.role === "assistant");
@@ -558,8 +562,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
         await settle(token, second);
         const all = await messagesOf(token, conv);
         expect(all.map((m) => [m.role, m.status, m.content])).toEqual([
-          ["user", "complete", "How do I get an identity card?"],
-          ["assistant", "complete", "Answer to: How do I get an identity card?"],
+          ["user", "complete", "Come richiedo la carta d'identità?"],
+          ["assistant", "complete", "Answer to: Come richiedo la carta d'identità?"],
           ["user", "complete", "And how much does it cost?"],
           ["assistant", "complete", "Answer to: And how much does it cost?"],
         ]);
@@ -574,13 +578,17 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       try {
         const token = await session("main");
         const conv = await conversation(token);
-        const runId = await ask(token, conv, "How do I get an identity card?");
+        const calls = model.suggestCalls;
+        const runId = await ask(token, conv, "Come richiedo la carta d'identità?");
         let before: Record<string, any> | undefined;
         for (let i = 0; i < 100 && before?.status !== "complete"; i++) {
           before = (await messagesOf(token, conv)).find((m) => m.role === "assistant");
           if (before?.status !== "complete") await sleep(20);
         }
-        expect(before).toMatchObject({ status: "complete", content: "Answer to: How do I get an identity card?" });
+        expect(before).toMatchObject({ status: "complete", content: "Answer to: Come richiedo la carta d'identità?" });
+        // Stopped while the suggestions are being written (they take 3 s here).
+        for (let i = 0; i < 100 && model.suggestCalls === calls; i++) await sleep(20);
+        expect(model.suggestCalls).toBe(calls + 1);
         await json(req("POST", `/v1/runs/${runId}/cancel`, { token }), 202);
         await settle(token, runId);
         expect((await messagesOf(token, conv))[1]).toEqual(before);
@@ -882,7 +890,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
   });
 
   it("tells the model of a one-off answer the hand-off text in the visitor's language", async () => {
-    const a = await admin("POST", "/assistants", { name: "Hand-off", modelAlias: "handing", handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null } }, 201);
+    const a = await admin("POST", "/assistants", { name: "Hand-off", modelAlias: "handing", handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null, confirm: false } }, 201);
     const assistant = (await getAssistant(sql, tenantId, a.id))!;
     const done = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId, assistant, question: "Vorrei parlare con una persona dell'ufficio, per favore", access: ["public"] });
     expect(done.handoff).toBe(true);
@@ -893,7 +901,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
   it("tells the model after a handoff that the visitor sees the confirmation, and to go on in the question's language", async () => {
     const question = "我看不懂意大利语，可以和工作人员说话吗？";
     const url = "https://www.comune.example/contatti";
-    const a = await admin("POST", "/assistants", { name: "Repeating", modelAlias: "repeating", followUps: false, handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url, label: null } }, 201);
+    const a = await admin("POST", "/assistants", { name: "Repeating", modelAlias: "repeating", followUps: false, handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url, label: null, confirm: false } }, 201);
     const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Repeating", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201);
     sites.repeating = { assistantId: a.id, widgetId: w.widget.id, secret: w.identitySecret };
     const token = await session("repeating");
@@ -923,7 +931,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     const zh = "我们已把你的请求转给市民服务办公室，会在一个工作日内回复你。";
     const en = "We passed your request to the public relations office: we will reply within one working day.";
     const chinese = "我看不懂意大利语，可以和工作人员说话吗？";
-    const handoff = (messages?: Record<string, string>) => ({ enabled: true, message: main, url: null, label: null, ...(messages ? { messages } : {}) });
+    // The handoff message is what a handoff shows: handed over without asking first (1.0.47 `confirm: false`).
+    const handoff = (messages?: Record<string, string>) => ({ enabled: true, message: main, url: null, label: null, confirm: false, ...(messages ? { messages } : {}) });
     /** A run's event of this type as stored, not as streamed. */
     const storedEvent = async (runId: string, type: string) =>
       (await sql<{ data: { data: Record<string, unknown> } }[]>`SELECT data FROM run_events WHERE run_id = ${runId} AND type = ${type}`)[0]?.data;
@@ -1039,6 +1048,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
         lang: "it",
         lead: { text: texts("zh").handoffOriginal, lang: "zh" },
         requestedAt: expect.any(String),
+        // The wait's limit (1.0.47).
+        expiresAt: expect.any(String),
       });
     });
 

@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, handoffOf, insertMessage, recordProposal, styleOf, toMessage, VISITOR_WAITING, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve, type SearchModels } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -28,8 +28,9 @@ import {
   clientTool,
   handoffEventData,
   handoffResult,
-  handoffToolDef,
+  handoffToolFor,
   HANDOFF_TOOL,
+  proposalResult,
   maskedArgumentRefusal,
   SEARCH_TOOL,
   searchToolDef,
@@ -38,7 +39,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, handoffForeign, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, handoffForeign, handoffMessage, languageOf, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { addUsageOfDeletedRun } from "../lib/usageLedger.js";
@@ -363,6 +364,8 @@ export class RunExecutor {
     models: ModelRegistry,
     onSearch: (q: string) => Promise<string>,
     onHandoff: (reason: string) => Promise<string>,
+    /** The tool offers a person (the card) instead of handing over (1.0.47). */
+    confirm: boolean,
   ): Promise<Map<string, RunTool>> {
     const a = job.assistant;
     const tools = new Map<string, RunTool>();
@@ -378,7 +381,7 @@ export class RunExecutor {
     }
     if (a.handoff.enabled) {
       tools.set(HANDOFF_TOOL, {
-        def: handoffToolDef,
+        def: handoffToolFor(confirm),
         title: "Contacting the team",
         kind: "builtin",
         confirm: false,
@@ -535,11 +538,37 @@ export class RunExecutor {
       const terms = new TermMatcher(g.blockedTerms);
       const termHit = terms.find(job.userMessage.content) !== null;
       let handedOff = false;
+      // Ask the visitor before passing them to a person (1.0.47): the run offers one (handoff.proposed, the card) and
+      // the visitor's "yes" asks for them; nothing reaches the team before. Not while they already wait for one: asking
+      // again then keeps their place and reminds the team, as without asking first (there is nothing to confirm). That
+      // is read here for the prompt and the tool, and decided again on the locked conversation when the run hands over
+      // or offers a person: the visitor may have asked (the person button) or stopped waiting meanwhile.
+      const askFirst = a.handoff.enabled && handoffOf(a.handoff).confirm!;
+      const confirm =
+        askFirst && !(await sql`SELECT 1 FROM conversations WHERE tenant_id = ${job.tenantId} AND id = ${job.conversationId} AND ${sql.unsafe(VISITOR_WAITING)}`).length;
+      /** The offer of a person this answer makes, with the request's reason (one per answer). */
+      const offer: { proposal: { reason: string | null } | null } = { proposal: null };
+      const propose = async (reason: string | null): Promise<void> => {
+        if (offer.proposal || !assistantMsg) return;
+        offer.proposal = { reason };
+        // Stored before the client hears of it: "yes" works from the card's first moment, also if the run fails later.
+        await recordProposal(sql, { tenantId: job.tenantId, conversationId: job.conversationId, messageId: assistantMsg.id, reason });
+        // The card's texts in the visitor's language (a language the server has texts for).
+        const card = messages(spoken.language).handoffCard;
+        await send("handoff.proposed", { messageId: assistantMsg.id, question: card.question, line: card.line, yes: card.yes, no: card.no, lang: spoken.language });
+      };
       const onHandoff = async (reason: string): Promise<string> => {
-        const r = await requestHandoff(
-          { sql, models, log: this.log },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
-        );
+        const asked = { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant" as const, subject: job.subject, context: job.context ?? null, language: spoken };
+        // Asking first, nothing reaches the team before «Sì»: an open request on the locked conversation (the visitor
+        // waits now, also when they pressed the person button while this answer was written) is only reminded. Without
+        // one (none, or it ended meanwhile: cancelled, at the limit, closed) the visitor is offered a person instead.
+        const r = askFirst
+          ? await requestHandoff({ sql, models, log: this.log, bus: this.bus }, { ...asked, onlyOpen: true })
+          : await requestHandoff({ sql, models, log: this.log, bus: this.bus }, asked);
+        if (!r) {
+          await propose(reason || null);
+          return proposalResult(answerIn);
+        }
         if (!handedOff) {
           handedOff = true;
           await send("handoff.requested", handoffEventData(r));
@@ -547,22 +576,26 @@ export class RunExecutor {
         return handoffResult(r, answerIn, handoffForeign(a, spoken, r.message));
       };
 
-      // A message that only asks for a person is handed over at once, as the handoff tool would hand it over: no
-      // safety check, search or model call (see onlyAsksForPerson). Not with a blocked term (refused below), with
-      // attachments (a model reads them), or when the handoff message is in another language than the visitor's
-      // (the model tells them in theirs that the team was notified).
-      if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !handoffForeign(a, spoken, handoffMessage(a, spoken))) {
+      // A message that only asks for a person is handled at once, as the handoff tool would handle it: no safety check,
+      // search or model call (see onlyAsksForPerson). Asking first, the visitor is offered a person (the card; no
+      // tokens) unless their request is open then (it is reminded), else handed over. Not with a blocked term (refused
+      // below), with attachments (a model reads them), or when the card or the handoff message would be in another
+      // language than the visitor's (the model writes in theirs). Asking first, the card may be shown, also to a visitor
+      // who waited when the run started (when their request ended meanwhile).
+      const foreign = (askFirst && spoken.found !== null && languageOf(spoken.found) !== spoken.language) || (!confirm && handoffForeign(a, spoken, handoffMessage(a, spoken)));
+      if (!termHit && a.handoff.enabled && !job.userMessage.attachments?.length && onlyAsksForPerson(job.userMessage.content) && !foreign) {
         await this.endIfPaused(job);
         assistantMsg = await this.beginAnswer(job);
         await send("message.started", { messageId: assistantMsg.id });
         await onHandoff(visitor.question.slice(0, 500));
-        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null));
+        const answer = toMessage(await finishMessage(sql, job.tenantId, assistantMsg.id, "", [], "complete", null, offer.proposal && { ...offer.proposal, only: true }));
         answered = true;
         // No model was asked (answerMode null): the client's start screen stays as it is.
         await send("message.completed", { message: answer, answerMode: null });
         stopHeartbeat();
         this.finishTimings(job, timings, builtin, firstTokenMs, started);
-        // Only the summary written for the team, if any, used tokens. A request for a person is no question without an answer.
+        // Only the summary written for the team, if any, used tokens (none for an offer). A request for a person is no
+        // question without an answer; an offer alone is no answer either (offer_only: Insights leave it out).
         const total = withHelpers(usage, timings);
         const [done] = await sql`
           UPDATE runs SET status = 'completed', finished_at = now(), input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens},
@@ -665,7 +698,7 @@ export class RunExecutor {
         }
         return withAnswerLanguage(found, answerIn);
       };
-      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
+      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff, confirm);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
       if (playbooks.length && !tools.has(PLAYBOOK_TOOL)) {
         tools.set(PLAYBOOK_TOOL, {
@@ -706,6 +739,7 @@ export class RunExecutor {
         tools: tools.size
           ? { search: tools.has(SEARCH_TOOL), handoff: tools.has(HANDOFF_TOOL), actions: [...tools.values()].some((t) => t.kind !== "builtin") }
           : undefined,
+        handoffConfirm: confirm,
         memory: memory !== undefined,
         style: styleOf(a),
         playbooks,
@@ -863,7 +897,9 @@ export class RunExecutor {
       const noFit = !!mode && !citations.length && sources.length > 0;
       if (noFit) sources.length = 0;
       // Whether Insights counts it as a question without an answer (stored with the run's completion below).
-      const unanswered = unansweredAnswer({
+      // An offer of a person with no text is no answer: neither a question without one (offer_only, with the answer).
+      const proposalOnly = !!offer.proposal && !text.trim();
+      const unanswered = !proposalOnly && unansweredAnswer({
         passages: sources.length,
         earlier: Math.min(turn?.earlierOnly ?? 0, sources.length),
         cited: citations.length,
@@ -873,7 +909,7 @@ export class RunExecutor {
         searched: toolLog.some((x) => x.name === SEARCH_TOOL),
         otherMaterial: toolLog.some((x) => x.name !== SEARCH_TOOL && x.name !== HANDOFF_TOOL) || !!files?.length || attached.length > 0 || !!memory?.length,
       });
-      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
+      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode, offer.proposal && { ...offer.proposal, only: proposalOnly });
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
@@ -883,7 +919,7 @@ export class RunExecutor {
       await send("message.completed", { message: answer, answerMode });
 
       // Paused while the answer was written: it stays complete, and no model is asked for follow-up questions.
-      if (a.follow_ups && !refused && !handedOff && !guardrail && !(await widgetPausedNow(sql, job.tenantId, job.widgetId))) {
+      if (a.follow_ups && !refused && !handedOff && !offer.proposal && !guardrail && !(await widgetPausedNow(sql, job.tenantId, job.widgetId))) {
         // Paused while they are asked for: none (the answer stays complete, the run completes).
         const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal, beforeFailover }).catch((err: unknown) => {
           if (err instanceof WidgetPaused) return [];

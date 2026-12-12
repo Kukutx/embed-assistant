@@ -2,13 +2,13 @@
  * The conversation and its answers: loading it, asking a question and streaming the answer, stopping it,
  * approvals and the page's own tools. No DOM: what the visitor sees goes through ChatView.
  */
-import type { ClientToolDef, Conversation, PageContext, RunEvent } from "@m-ai-a/protocol";
+import type { ClientToolDef, Conversation, PageContext, PublicWidgetConfig, RunEvent } from "@m-ai-a/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
 import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
-import { Human } from "./human.js";
+import { cardTexts, Human } from "./human.js";
 import { fromMessage, handoffOf, localMessage, quotesOnly, writtenBy, type Handoff, type Part, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
@@ -67,8 +67,8 @@ export interface ChatView {
   ackVersion(): string | null;
   /** Asks for the acknowledgement; `details`: the notice the server sent with its refusal. */
   askAck(details?: unknown): void;
-  /** A person on the team wrote (an unread badge while the panel is closed). */
-  unread(): void;
+  /** A person on the team wrote, or nobody joined in time (`text`, read out): an unread badge while the panel is closed. */
+  unread(text?: string): void;
   /**
    * Files the server did not take: back in the tray with the reason, and the question back in the box.
    * `off`: files cannot be attached in this chat at all.
@@ -82,8 +82,11 @@ export interface ChatDeps {
   client: Client;
   /** The host page: events, embed options, registered tools. */
   ctx: Pick<MountContext, "emit" | "options" | "tools">;
-  /** The texts in force (read at use time: they change when the config arrives), and how answers are written now. */
-  env: { t: Strings; answers?: "quotes" | "model" };
+  /**
+   * The texts in force (read at use time: they change when the config arrives), and how answers are written now; the
+   * settings and the language in use, once known.
+   */
+  env: { t: Strings; answers?: "quotes" | "model"; cfg?: PublicWidgetConfig | null; lang?: string };
   /** Resolves once the widget's settings are loaded. */
   ready(): Promise<void>;
   view: ChatView;
@@ -151,6 +154,8 @@ interface Note {
   m?: 1;
   /** The event it comes from: kept once, also when two tabs see it. */
   k?: string;
+  /** The office's contacts follow its text (a wait that ended at its limit, 1.0.47). */
+  x?: 1;
 }
 
 /** A refused upload: the files go back to the tray. */
@@ -394,10 +399,14 @@ export class ChatController {
     this.running = null;
   }
 
-  /** A message at the end (the one before it loses its follow-up questions). Notices are kept in the browser (`key`: see Note.k). */
+  /**
+   * A message at the end (the one before it loses its follow-up questions; an offer of a person open before a question or
+   * an answer closes). Notices are kept in the browser (`key`: see Note.k), but for the person button's own card.
+   */
   append(vm: ViewMessage, key?: string) {
     const prev = this.messages.at(-1);
-    if (vm.role === "notice") this.keepNote({ a: this.anchor(), t: vm.content || undefined, h: vm.handoff ?? undefined, k: key });
+    if (vm.role === "notice" && !vm.proposal) this.keepNote({ a: this.anchor(), t: vm.content || undefined, h: vm.handoff ?? undefined, k: key, x: vm.contacts ? 1 : undefined });
+    if (vm.role !== "notice") this.human.closeOffers();
     this.messages.push(vm);
     if (prev?.suggestions.length) this.d.view.changed(prev);
     this.d.view.added(vm);
@@ -884,6 +893,10 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
+        // An offer of a person (1.0.47), also one whose event this page did not see: open while it is the conversation's
+        // latest and nobody was asked for since it began (by the server's times, known now; not while the visitor waits).
+        if (m.handoffProposed) vm.proposal ??= { open: true };
+        if (vm.proposal?.open) vm.proposal.open = this.human.offered(vm);
         // How answers are written now, as the server says; older servers say it only through the message (the default).
         if (vm.status === "complete") this.answered(vm, replay, e.data.answerMode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
@@ -960,6 +973,19 @@ export class ChatController {
         if (this.messages.at(-1) !== vm) break;
         vm.suggestions = e.data.suggestions.slice(0, 4);
         break;
+      case "handoff.proposed": {
+        // The assistant offers a person (1.0.47): nothing was sent to the team; the card asks the visitor. Its step is no
+        // step of its own ("Contacting the team" would say what did not happen). It does not take the focus.
+        const { messageId, ...texts } = e.data;
+        vm.id ??= messageId;
+        vm.tools = vm.tools.filter((x) => x.title !== this.d.env.t.stepHandoff);
+        const open = this.human.offered(vm);
+        vm.proposal = { open, texts };
+        // The focus stays where the visitor types; the question is read out once, after the answer's words while they are
+        // written (answered(): one announcement, two in a row would cut each other off).
+        if (open && !replay && vm.status !== "streaming") view.announce(texts.question);
+        break;
+      }
       case "handoff.requested": {
         const { human } = this;
         vm.handoff = handoffOf(e.data);
@@ -984,8 +1010,10 @@ export class ChatController {
   private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = writtenBy(vm)) {
     if (!replay) {
       if (mode) this.d.env.answers = mode;
-      // No text (e.g. only a request for a person): its notice is read out on its own.
-      if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
+      // No text (e.g. only a request for a person): its notice is read out on its own. An open offer's question follows.
+      const said = vm.content ? `${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}` : "";
+      const ask = vm.proposal?.open ? cardTexts(this.d.env, vm.proposal.texts)?.question : "";
+      if (said || ask) this.d.view.announce([said, ask].filter(Boolean).join(" "));
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });
     }
     this.d.view.busy();
@@ -1093,6 +1121,19 @@ export class ChatController {
     return null;
   }
 
+  /** A notice with this key is kept for the current conversation (see Note.k). */
+  noted(key: string): boolean {
+    return !!this.conversationId && (this.notes()[this.conversationId] ?? []).some((n) => n.k === key);
+  }
+
+  /** Keeps the last message, a notice put there while the conversation loads, under `key`. */
+  noteLast(key: string) {
+    const vm = this.messages.at(-1);
+    const before = this.messages.slice(0, -1);
+    const a = [...before].reverse().find((m) => m.id)?.id ?? null;
+    if (vm?.role === "notice") this.keepNote({ a, t: vm.content || undefined, k: key, x: vm.contacts ? 1 : undefined });
+  }
+
   private notes(): Record<string, Note[]> {
     try {
       const v: unknown = JSON.parse(this.d.client.get("notices") ?? "{}");
@@ -1129,7 +1170,7 @@ export class ChatController {
       }
       let i = at + 1;
       while (i < list.length && list[i]!.role === "notice") i++;
-      list.splice(i, 0, localMessage("notice", typeof n.t === "string" ? n.t : "", n.h ? { handoff: n.h } : undefined));
+      list.splice(i, 0, localMessage("notice", typeof n.t === "string" ? n.t : "", { ...(n.h ? { handoff: n.h } : {}), ...(n.x ? { contacts: true } : {}) }));
     }
     return list;
   }
