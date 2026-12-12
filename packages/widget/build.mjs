@@ -259,7 +259,7 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader, same budgets (2026-12-12, 1.0.47; measured 19,754 / 8,436 B, 221 / 101 B more than 19,533 / 8,335): the hook
 // that fetches the button styles and moving hints when the server marks the config (`launcherLook`), for 3 s at most,
 // the name of that file (a second hash, counted as above), and no hint while paused or opened at load. Their code is
-// that file (launcher.<hash>.js, 14,430 / 5,985 B), with its own budget: 15 KB (was 14 KB for 12,710 B before the
+// that file (launcher.<hash>.js, 13,736 / 5,774 B), with its own budget: 15 KB (was 14 KB for 12,710 B before the
 // review's fixes). Only widgets that use the styles fetch it, so it costs a default widget nothing.
 const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024, look: 15 * 1024 };
 const HASH_GZIP = 8;
