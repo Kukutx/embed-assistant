@@ -2243,6 +2243,8 @@ describe("the AI notice", () => {
     expect([...live.querySelectorAll("span")].map((s) => [s.getAttribute("lang"), s.textContent])).toEqual([
       ["zh", `${lead} `],
       ["it", `${text} `],
+      // Then that the visitor waits, as the strip says (1.0.47).
+      [null, `${IT.handoffWaiting}. `],
     ]);
   });
 

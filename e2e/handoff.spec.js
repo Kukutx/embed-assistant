@@ -41,6 +41,10 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
     await panel.getByRole("button", { name: NO }).click();
     await expect(card).toHaveCount(0);
     await expect(panel.locator(".ga-system", { hasText: SAID_NO })).toHaveCount(2);
+    // Answered with the mouse: what the visitor types next goes into the input (after a tap no keyboard would open).
+    await page.keyboard.type("Orari dell'anagrafe");
+    await expect(panel.getByRole("textbox")).toHaveValue("Orari dell'anagrafe");
+    await panel.getByRole("textbox").fill("");
     // Pressed again, the button shows the same card; Tab reaches both answers.
     await person.click();
     await expect(card).toBeFocused();
@@ -54,6 +58,10 @@ test("the person button asks first: Escape and No send nothing, Yes asks; the wa
     await expect(card).toHaveCount(0);
     await expect(panel.locator(".ga-system", { hasText: SAID_YES })).toHaveCount(1);
     expect(sent).toEqual([{}]);
+    // The visitor writes on while waiting, as the strip invites: nothing typed is lost after the click.
+    await page.keyboard.type("Quali documenti servono?");
+    await expect(panel.getByRole("textbox")).toHaveValue("Quali documenti servono?");
+    await panel.getByRole("textbox").fill("");
     // The strip says it, with what the visitor can do meanwhile; the header does not repeat it.
     const strip = panel.locator(".ga-wait");
     await expect(strip).toContainText("In attesa di un operatore");
@@ -331,11 +339,12 @@ test("asked again some minutes after a hand-back, the wait ends while no page is
     await panel.getByRole("button", { name: YES }).click();
     await expect(panel.locator(".ga-wait")).toBeVisible();
     const id = await w.conversation(page);
-    // A person takes it and hands it back: the visitor no longer waits and may ask again.
+    // A person takes it and hands it back: the request stays in the team's queue (as 1.0.46 says), the visitor sees no wait
+    // and may ask again.
     await w.admin("POST", `/conversations/${id}/assign`, { displayName: "Maria Rossi" });
     await expect(panel.locator(".ga-system").last()).toHaveText("Ti risponde Maria Rossi");
     await w.admin("POST", `/conversations/${id}/release`, { resolve: false });
-    await expect(panel.locator(".ga-system").last()).toHaveText("Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.");
+    await expect(panel.locator(".ga-system").last()).toHaveText("Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.");
     await expect(panel.locator(".ga-wait")).toBeHidden();
     await expect(person).not.toHaveAttribute("aria-disabled", "true");
     // The request 11 minutes and the hand-back 10 minutes before the visitor asks again (as time passing would).

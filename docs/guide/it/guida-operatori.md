@@ -59,7 +59,7 @@ Scrivi nel campo di risposta oppure premi **Bozza con l'IA** (vedi [più avanti]
 1. Scrivi un messaggio di chiusura: che cosa hai fatto, che cosa succede adesso, a chi rivolgersi se serve altro.
 2. Premi **Segna come risolta**. La richiesta esce dall'elenco (la ritrovi in **Risolte**), l'assistente torna a rispondere al visitatore e il visitatore legge «La tua richiesta è stata chiusa. Puoi continuare a fare domande all'assistente virtuale.»
 
-Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il visitatore legge «Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.»), ma la richiesta torna in **In attesa**, perché un collega possa riprenderla più tardi; il visitatore non aspetta più e può chiedere di nuovo un operatore. Usalo solo quando qualcun altro deve proseguire. Sotto i pulsanti, la pagina ricorda la differenza.
+Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il visitatore legge «Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.»), ma la richiesta torna in **In attesa**, perché un collega possa riprenderla più tardi; il visitatore non aspetta più e può chiedere di nuovo un operatore. Usalo solo quando qualcun altro deve proseguire. Sotto i pulsanti, la pagina ricorda la differenza.
 
 ## La bozza con l'IA
 
@@ -84,7 +84,7 @@ Anche **Restituisci all'assistente** fa tornare a rispondere l'assistente (il vi
 | Prendi in carico | «Ti risponde [nome]». Il campo di scrittura diventa «Scrivi a [nome]…» (con un nome lungo: «Scrivi all'operatore…»). |
 | Invii una risposta | Il tuo messaggio, subito, con il tuo nome. Se ha la chat chiusa, o è passato a un'altra pagina del sito, sul pulsante della chat compare un pallino rosso con il numero dei nuovi messaggi. |
 | Segni come risolta | «La tua richiesta è stata chiusa. Puoi continuare a fare domande all'assistente virtuale.» L'assistente risponde al suo messaggio successivo. |
-| Restituisci all'assistente | «Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.» L'assistente risponde al suo messaggio successivo; la richiesta resta in **In attesa**, dove tu o un collega potete ancora prenderla in carico, ma il visitatore non vede più l'attesa e può chiedere di nuovo un operatore. |
+| Restituisci all'assistente | «Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.» L'assistente risponde al suo messaggio successivo; la richiesta resta in **In attesa**, dove tu o un collega potete ancora prenderla in carico, ma il visitatore non vede più l'attesa e può chiedere di nuovo un operatore. |
 | Segni come risolta **senza aver scritto nulla** | Lo stesso messaggio: smette di aspettare, ma non riceve risposta da una persona. Quando puoi, scrivi prima di chiudere. |
 
 Se il visitatore ha chiuso la pagina, potrebbe vedere la tua risposta la volta successiva che apre la chat con lo stesso browser, ma solo se la conversazione era stata conservata lì. Non contarci: per le cose importanti, indica nella risposta dove può proseguire.

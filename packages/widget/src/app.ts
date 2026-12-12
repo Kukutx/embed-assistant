@@ -95,8 +95,9 @@ class App {
   private mediaDark = window.matchMedia?.("(prefers-color-scheme: dark)");
   private mediaFull = window.matchMedia?.(FULLSCREEN);
   private mediaCoarse = window.matchMedia?.("(pointer: coarse)");
-  /** The last input was a pointer (mouse, touch), not the keyboard. */
+  /** The last input was a pointer (mouse, touch), not the keyboard; `touchInput`: a finger or a pen, not a mouse. */
   private pointerInput = false;
+  private touchInput = false;
   /** The next open() is the automatic one at page load: it must not move focus. */
   private autoOpen: boolean;
   /** Marker of the history entry pushed while the full-screen chat is open. */
@@ -846,8 +847,15 @@ class App {
 
     // events
     // Pointer or keyboard: decides where focus goes when the panel closes.
-    ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
-    ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
+    ctx.root.addEventListener(
+      "pointerdown",
+      (e) => {
+        this.pointerInput = true;
+        this.touchInput = (e as PointerEvent).pointerType !== "mouse";
+      },
+      true,
+    );
+    ctx.root.addEventListener("keydown", () => (this.pointerInput = this.touchInput = false), true);
     window.addEventListener("popstate", this.onPopState);
     window.addEventListener("storage", this.onStorage);
     document.addEventListener("visibilitychange", this.onVisibility);
@@ -1362,10 +1370,10 @@ class App {
     }
   }
 
-  /** Asks for a person (`proposalId`: the assistant's offer accepted); a failure shows. True when asked. */
-  private async ask(proposalId?: string): Promise<boolean> {
+  /** Asks for a person (`offer`: the card answered Yes); a failure shows. True when asked. */
+  private async ask(offer?: ViewMessage): Promise<boolean> {
     try {
-      return await this.chat.human.request(proposalId);
+      return await this.chat.human.request(offer);
     } catch (err) {
       // Paused, and no conversation to ask in yet (the server takes a request in one already started).
       if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
@@ -1384,8 +1392,9 @@ class App {
     if (!yes) return this.chat.human.decline(vm);
     p.busy = true;
     this.list.update(vm);
-    const asked = await this.ask(vm.role === "notice" ? undefined : (vm.id ?? undefined));
-    // Asked: the card was closed with the request (human.ts); else its buttons again.
+    const asked = await this.ask(vm);
+    // Asked: the card became its line (human.ts). Not asked: an open card has its buttons again; one closed meanwhile
+    // (a question sent, a person joined) stays closed and nothing was answered: the person button asks.
     p.busy = false;
     if (!asked) this.list.update(vm);
     this.syncHandoff();
@@ -1404,7 +1413,7 @@ class App {
     if (had)
       requestAnimationFrame(() => {
         if (root.activeElement) return;
-        if (this.pointerInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
+        if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
         else this.composer.focus();
       });
   }

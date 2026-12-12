@@ -59,7 +59,7 @@ Write in the box, or press **Draft with AI** (see [below](#the-ai-draft)). Send 
 1. Write a closing message: what you did, what happens next, where to go if they need more.
 2. Press **Resolve**. The request leaves the Inbox (you find it under **Resolved**), the assistant answers this visitor again, and the visitor reads "Your request has been closed. You can keep asking the assistant."
 
-**Hand back to assistant** also lets the assistant answer again (the visitor reads "The assistant is answering again. If you still want to talk to a person, you can ask again."), but the request goes back to **Waiting**, so that a colleague can pick it up later; the visitor no longer waits and can ask for a person again. Use it only when someone else must follow up. The Inbox reminds you of the difference under the buttons.
+**Hand back to assistant** also lets the assistant answer again (the visitor reads "The assistant is answering again. Your request is still in the queue: a person can still reply here."), but the request goes back to **Waiting**, so that a colleague can pick it up later; the visitor no longer waits and can ask for a person again. Use it only when someone else must follow up. The Inbox reminds you of the difference under the buttons.
 
 ## The AI draft
 
@@ -84,7 +84,7 @@ Write in the box, or press **Draft with AI** (see [below](#the-ai-draft)). Send 
 | You take over | "[name] joined the conversation". Then "You're talking to [name]", and the box says "Message [name]…" (with a long name: "Write to the support team…"). |
 | You send a reply | Your message, at once, with your name. If their chat is closed, or they moved to another page of the site, a red badge with the number of new messages shows on the chat button. |
 | You resolve | "Your request has been closed. You can keep asking the assistant." The assistant answers their next message. |
-| You hand back to the assistant | "The assistant is answering again. If you still want to talk to a person, you can ask again." The assistant answers their next message; the request waits in **Waiting**, where you or a colleague can still take it over, but the visitor no longer sees a wait and can ask for a person again. |
+| You hand back to the assistant | "The assistant is answering again. Your request is still in the queue: a person can still reply here." The assistant answers their next message; the request waits in **Waiting**, where you or a colleague can still take it over, but the visitor no longer sees a wait and can ask for a person again. |
 | You resolve **without having written** | The same message: they stop waiting, but get no answer from a person. Write before resolving whenever you can. |
 
 If the visitor closed the page, they may see your reply the next time they open the chat on the same browser, but only if the conversation was kept there. Do not count on it: for anything important, tell them in your reply where to follow up.

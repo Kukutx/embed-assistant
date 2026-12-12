@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "AI 的回答可能有误，重要信息请核实。",
   quotesOnly: "此回答直接列出来源中的相关内容，没有总结。",
   personUnread: "工作人员发来了新消息",
-  handoffReleased: "已切换回 AI 助手。如果您仍想与工作人员交谈，可以再次请求。",
+  handoffReleased: "已切换回 AI 助手。您的请求仍在排队，工作人员仍可在这里回复您。",
   handoffReleasedPaused: "AI 助手暂时停用。您的请求仍在排队，工作人员仍可在这里回复您。",
   handoffLeft: "工作人员已离开对话。",
   handoffClosedPaused: "您的人工服务请求已结束。",

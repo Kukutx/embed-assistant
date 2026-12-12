@@ -700,6 +700,146 @@ describe("the server's state and clock, the focus, the lines of an answered card
     await until(() => w.root.activeElement === w.$(".ga-input"));
   });
 
+  it("the server answers Yes just after the waiting card is drawn (before the next frame): the focus goes on to the input", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    const s = server({
+      conversation: conv(),
+      messages: [question, message("msg_a", "assistant", iso(-MIN), { content: "Posso passarti a un operatore.", handoffProposed: true })],
+      route: (path, method) =>
+        path === "/v1/conversations/conv_1/handoff" && method === "POST"
+          ? held.then(() => json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) }))
+          : undefined,
+    });
+    const w = tab();
+    await until(() => w.button(HO.yes));
+    // Answered as soon as the waiting card is in the page: its focus must be back on Yes already, to be handed on.
+    const watcher = new MutationObserver(() => {
+      if (w.button(HO.yes)?.getAttribute("aria-disabled") !== "true") return;
+      watcher.disconnect();
+      release();
+    });
+    watcher.observe(w.root, { subtree: true, childList: true, attributes: true });
+    w.button(HO.yes)!.focus();
+    w.button(HO.yes)!.click();
+    await until(() => w.$(".ga-handoff"));
+    await tick(80);
+    expect(s.handoffs()).toHaveLength(1);
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
+  });
+
+  describe("Yes, and the request fails: nobody was asked", () => {
+    const failed = (status: number) => json({ error: { code: status === 429 ? "rate_limited" : "internal", message: "no" } }, status);
+    const answer: [string, Json][] = [
+      ["run.started", {}],
+      ["message.started", { messageId: "msg_b" }],
+      ["message.completed", { message: message("msg_b", "assistant", OLD, { content: "Ecco la risposta." }) }],
+      ["run.completed", { usage: null }],
+    ];
+    /** The request held until `release`, then failing with `status`. */
+    function failing(status: number, messages: Json[]) {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const store = memoryStorage(STORED);
+      vi.stubGlobal("localStorage", store);
+      const s = server({
+        conversation: conv(),
+        runs: [answer],
+        messages,
+        route: (path, method) => (path === "/v1/conversations/conv_1/handoff" && method === "POST" ? held.then(() => failed(status)) : undefined),
+      });
+      return { s, store, release };
+    }
+
+    for (const status of [500, 429]) {
+      it(`the assistant's offer, a question sent while Yes is sent (${status}): no line saying the visitor asked, nothing kept, the person button asks`, async () => {
+        const { s, store, release } = failing(status, [question, message("msg_a", "assistant", iso(-MIN), { content: "Posso passarti a un operatore.", handoffProposed: true })]);
+        const w = tab();
+        await until(() => w.button(HO.yes));
+        w.button(HO.yes)!.click();
+        await until(() => s.handoffs().length === 1);
+        w.type("Un'altra domanda");
+        await until(() => s.sent.some((r) => r.path === "/v1/conversations/conv_1/runs"));
+        release();
+        await until(() => w.$(".ga-banner"));
+        await tick(80);
+        expect(w.notices()).not.toContain(IT.offerYes);
+        expect(store.getItem("m-ai-a:wgt_1:offers")).toBeNull();
+        // The offer went by with the question: the person button asks again, with its card.
+        expect(w.card()).toBeNull();
+        expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
+        w.person()!.click();
+        await until(() => w.button(HO.yes));
+        expect(s.handoffs()).toHaveLength(1);
+      });
+    }
+
+    it("the person button's card, a question sent while Yes is sent: no line saying the visitor asked, also after a reload", async () => {
+      const { s, release } = failing(500, [question]);
+      let w = tab();
+      await until(() => w.person()?.hidden === false && s.follows.length === 1);
+      w.person()!.click();
+      await until(() => w.button(HO.yes));
+      w.button(HO.yes)!.click();
+      await until(() => s.handoffs().length === 1);
+      w.type("Un'altra domanda");
+      await until(() => s.sent.some((r) => r.path === "/v1/conversations/conv_1/runs"));
+      release();
+      await until(() => w.$(".ga-banner"));
+      await tick(80);
+      expect(w.notices()).not.toContain(IT.offerYes);
+      w = reload();
+      await until(() => s.follows.length >= 2);
+      await tick(80);
+      expect(w.notices()).not.toContain(IT.offerYes);
+      w.person()!.click();
+      await until(() => w.button(HO.yes));
+    });
+
+    it("a control: taken instead of failing, the line says the visitor asked and is kept, also for a card a question closed", async () => {
+      const store = memoryStorage(STORED);
+      vi.stubGlobal("localStorage", store);
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const s = server({
+        conversation: conv(),
+        runs: [answer],
+        messages: [question, message("msg_a", "assistant", iso(-MIN), { handoffProposed: true })],
+        route: (path, method) =>
+          path === "/v1/conversations/conv_1/handoff" && method === "POST"
+            ? held.then(() => json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) }))
+            : undefined,
+      });
+      const w = tab();
+      await until(() => w.button(HO.yes));
+      w.button(HO.yes)!.click();
+      await until(() => s.handoffs().length === 1);
+      w.type("Un'altra domanda");
+      await until(() => s.sent.some((r) => r.path === "/v1/conversations/conv_1/runs") && !w.card());
+      release();
+      await until(() => w.$(".ga-handoff"));
+      await tick(80);
+      expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
+      expect(store.getItem("m-ai-a:wgt_1:offers")).toBe(JSON.stringify(["ymsg_a"]));
+    });
+
+    it("nothing else meanwhile: the card's buttons again, the focus on Yes, nothing kept", async () => {
+      const { s, store, release } = failing(500, [question, message("msg_a", "assistant", iso(-MIN), { content: "Posso passarti a un operatore.", handoffProposed: true })]);
+      const w = tab();
+      await until(() => w.button(HO.yes));
+      w.button(HO.yes)!.focus();
+      w.button(HO.yes)!.click();
+      await until(() => s.handoffs().length === 1 && w.button(HO.yes)?.getAttribute("aria-disabled") === "true");
+      release();
+      await until(() => w.$(".ga-banner"));
+      await tick(80);
+      expect(w.button(HO.yes)!.getAttribute("aria-disabled")).toBeNull();
+      expect(w.root.activeElement).toBe(w.button(HO.yes));
+      expect(store.getItem("m-ai-a:wgt_1:offers")).toBeNull();
+    });
+  });
+
   it("the person button's card answered: one line of the answer, kept after a reload, as for the assistant's offer", async () => {
     const s = server({ conversation: conv(), messages: [question] });
     vi.stubGlobal("localStorage", memoryStorage(STORED));
@@ -848,7 +988,7 @@ describe("the server's state and clock, the focus, the lines of an answered card
     await until(() => w.root.activeElement === w.$(".ga-wait button"));
   });
 
-  it("long contacts break only after . @ / and -; the handoff message's link shows the same short text", async () => {
+  it("long contacts break only after . @ / and -; the handoff message's link has the contacts' name for that page", async () => {
     const page = "https://www.comune.sanmartinobuonalbergo.example.it/amministrazione-trasparente/uffici/contatti";
     const email = "ufficio.relazioni.pubblico@comune.sanmartinobuonalbergo.example.it";
     const s = server({
@@ -870,13 +1010,16 @@ describe("the server's state and clock, the focus, the lines of an answered card
     await until(() => w.button(HO.yes));
     w.button(HO.yes)!.click();
     await until(() => w.$(".ga-handoff:not(.ga-busy) a"));
-    expect(w.$(".ga-handoff:not(.ga-busy) a")!.textContent).toContain("www.comune.sanmartinobuonalbergo.example.it");
-    expect(w.$(".ga-handoff:not(.ga-busy) a")!.textContent).not.toContain("contatti");
+    // One link, one name: as at the limit, not its site's name nor its address.
+    const a = w.$<HTMLAnchorElement>(".ga-handoff:not(.ga-busy) a")!;
+    expect(a.getAttribute("href")).toBe(page);
+    expect(a.firstChild!.textContent).toBe(IT.contactPage);
+    expect(a.textContent).not.toContain("www.");
   });
 });
 
 describe("the model's offer answered (1.0.47)", () => {
-  it("Yes: the visitor's answer under the assistant's words, also after a reload", async () => {
+  it("Yes: the visitor's answer in a row after the whole message (its author line, copy and rating), also after a reload; read out with the wait", async () => {
     const said = "Per questa pratica posso metterti in contatto con l'ufficio.";
     const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: said, citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
     const asked = { id: "msg_u1", conversationId: "conv_1", role: "user", content: "Orari dell'anagrafe", citations: [], status: "complete", feedback: null, createdAt: iso(-2000) };
@@ -893,16 +1036,25 @@ describe("the model's offer answered (1.0.47)", () => {
     });
     let w = tab();
     await until(() => w.$(".ga-suggestion"));
+    listen(w);
     w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => w.button(HO.yes));
     w.button(HO.yes)!.click();
     await until(() => s.handoffs().length === 1 && !w.card());
     expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
+    // Not between the words and their author line: last, after copy and rating.
+    const order = () => [...w.$(".ga-msg-assistant")!.children].map((c) => c.className).slice(-3);
+    expect(order()).toEqual(["ga-meta", "ga-actions", "ga-system"]);
+    // The request's message, then that the visitor waits, in one announcement.
+    await until(() => w.said.some((x) => x.includes("Un operatore ti risponderà qui.")));
+    await tick(80);
+    expect(w.said.filter((x) => x.includes("Un operatore ti risponderà qui."))).toEqual([`Un operatore ti risponderà qui. ${IT.handoffWaiting}. `]);
     s.state.conversation = conv({ handoffRequestedAt: iso(0), handoffWaitingSince: iso(0), handoffExpiresAt: iso(179_000) });
     for (const handle of mounted.splice(0)) handle.destroy();
     document.body.replaceChildren();
     w = tab();
     await until(() => w.$(".ga-msg-assistant .ga-system"));
     expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
+    expect(order()).toEqual(["ga-meta", "ga-actions", "ga-system"]);
   });
 });

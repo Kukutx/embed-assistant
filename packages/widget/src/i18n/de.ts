@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "KI-Antworten können Fehler enthalten. Prüfen Sie wichtige Informationen.",
   quotesOnly: "Diese Antwort zeigt Auszüge aus den Quellen, ohne Zusammenfassung.",
   personUnread: "Neue Nachricht vom Team",
-  handoffReleased: "Der Assistent antwortet wieder. Wenn Sie weiterhin mit dem Team sprechen möchten, können Sie erneut danach fragen.",
+  handoffReleased: "Der Assistent antwortet wieder. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
   handoffReleasedPaused: "Der Assistent ist vorübergehend pausiert. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
   handoffLeft: "Die Ansprechperson hat das Gespräch verlassen.",
   handoffClosedPaused: "Ihre Anfrage wurde abgeschlossen.",

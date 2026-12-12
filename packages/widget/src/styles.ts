@@ -329,6 +329,8 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-handoff a{max-width:100%;color:var(--ga-accent-link);overflow-wrap:anywhere}
 .ga-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ga-system{text-align:center;color:var(--ga-muted);font-size:var(--ga-font-size-xs);margin:4px 0}
+/* The visitor's answer to an offer under the assistant's words: a row of its own, spaced as a notice between messages. */
+.ga-msg>.ga-system:not(:first-child){margin-top:22px}
 /* an offer of a person (1.0.47): the question, what happens, Yes and No */
 .ga-propose{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--ga-border);border-radius:var(--ga-radius-md);padding:12px 14px;margin:6px 0;background:var(--ga-surface-2)}
 .ga-propose:focus-visible{outline:2px solid var(--ga-focus);outline-offset:2px}

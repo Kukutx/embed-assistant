@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "Les réponses de l’IA peuvent contenir des erreurs. Vérifiez les informations importantes.",
   quotesOnly: "Cette réponse présente des extraits des sources, sans résumé.",
   personUnread: "Nouveau message d’un conseiller",
-  handoffReleased: "L’assistant vous répond de nouveau. Si vous souhaitez toujours parler à un conseiller, vous pouvez le redemander.",
+  handoffReleased: "L’assistant vous répond de nouveau. Votre demande reste en file d’attente : un conseiller peut encore vous répondre ici.",
   handoffReleasedPaused: "L’assistant est en pause pour le moment. Votre demande reste en file d’attente : un conseiller peut encore vous répondre ici.",
   handoffLeft: "Le conseiller a quitté la conversation.",
   handoffClosedPaused: "Votre demande a été clôturée.",

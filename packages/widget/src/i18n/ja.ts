@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "AI の回答には誤りが含まれることがあります。重要な情報はご確認ください。",
   quotesOnly: "この回答は出典の該当箇所をそのまま示しています（要約はありません）。",
   personUnread: "担当者から新しいメッセージがあります",
-  handoffReleased: "アシスタントが再び回答します。担当者と話したい場合は、もう一度リクエストできます。",
+  handoffReleased: "アシスタントが再び回答します。お問い合わせは引き続き受付中で、担当者がここで返信することもあります。",
   handoffReleasedPaused: "アシスタントは現在一時停止中です。お問い合わせは引き続き受付中で、担当者がここで返信することもあります。",
   handoffLeft: "担当者が会話から退出しました。",
   handoffClosedPaused: "お問い合わせは終了しました。",

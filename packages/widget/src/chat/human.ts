@@ -386,14 +386,13 @@ export class Human {
   }
 
   /**
-   * An offer answered (`said`; Yes while it is being sent) or gone by. The visitor's answer stays as a line, kept in this
-   * browser so a reload shows it and offers it no more: in the person button's card's place, or in the assistant's card
-   * (a card gone by shows its question). The person button's card gone by goes.
+   * An offer answered (`said`: No, or Yes once a person was asked) or gone by. The visitor's answer stays as a line, kept
+   * in this browser so a reload shows it and offers it no more: in the person button's card's place, or in the
+   * assistant's card (a card gone by shows its question). The person button's card gone by goes.
    */
   closeOffer(vm: ViewMessage, said?: "y" | "n") {
     const p = vm.proposal;
     if (!p) return;
-    said ??= p.busy ? "y" : undefined;
     if (said && vm.id) this.d.client.set("offers", JSON.stringify([...this.answers().filter((x) => x.slice(1) !== vm.id), said + vm.id].slice(-ANSWERS_KEPT)));
     if (vm.role === "notice") {
       this.chat.remove(vm);
@@ -532,10 +531,10 @@ export class Human {
   }
 
   /**
-   * The visitor asks for a person, once the privacy notice is acknowledged; `proposalId`: the assistant's offer they
-   * accept (1.0.47). True when asked; rejects when the request fails.
+   * The visitor asks for a person, once the privacy notice is acknowledged; `offer`: the card they answered Yes (1.0.47;
+   * the assistant's is sent by its id). True when asked; rejects when the request fails.
    */
-  async request(proposalId?: string): Promise<boolean> {
+  async request(offer?: ViewMessage): Promise<boolean> {
     const { chat } = this;
     const { client, ctx, view } = this.d;
     await this.d.ready();
@@ -548,17 +547,19 @@ export class Human {
     // A new chat started meanwhile (also while the acknowledgement is sent): nobody is asked, nothing is shown in it.
     const left = () => chat.conversationId !== conversationId;
     if (left()) return false;
-    const r = await chat.withAck(conversationId, async () => (left() ? null : client.handoff(conversationId, proposalId)));
+    const r = await chat.withAck(conversationId, async () => (left() ? null : client.handoff(conversationId, offer?.role === "notice" ? undefined : (offer?.id ?? undefined))));
     if (!r) return false;
     // A person was asked for: the page hears it, also when the visitor opened another chat meanwhile (then nothing shows there).
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
     if (left()) return true;
-    // The offer answered: its card goes (the person button's) or stays without buttons, before the request's notice.
+    // Asked: the card answered Yes becomes its line, also when something closed it while the request was sent (only now,
+    // a request that failed asked nobody); other offers go by. Before the request's notice.
+    if (offer) this.closeOffer(offer, "y");
     this.closeOffers();
     const handoff = handoffOf(r);
     chat.append(localMessage("notice", "", { handoff }));
-    // As the box shows it: each part in its language.
-    view.announce(handoffParts(handoff));
+    // As the box shows it, each part in its language, then that the visitor waits (the strip's first line).
+    view.announce(this.mode === "human" ? handoffParts(handoff) : [...handoffParts(handoff), { text: `${this.d.env.t.handoffWaiting}.` }]);
     this.asked(r);
     this.follow(conversationId);
     return true;

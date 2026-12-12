@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "Le risposte sono generate dall'intelligenza artificiale e possono contenere errori. Verifica le informazioni importanti.",
   quotesOnly: "Questa risposta riporta i passaggi delle fonti, senza un riepilogo.",
   personUnread: "Nuovo messaggio dall'operatore",
-  handoffReleased: "Ora ti risponde di nuovo l'assistente virtuale. Se vuoi ancora parlare con un operatore, puoi chiederlo di nuovo.",
+  handoffReleased: "Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.",
   handoffReleasedPaused: "L'assistente virtuale è sospeso per il momento. La tua richiesta resta in coda: un operatore può ancora risponderti qui.",
   handoffLeft: "L'operatore ha lasciato la conversazione.",
   handoffClosedPaused: "La tua richiesta è stata chiusa.",

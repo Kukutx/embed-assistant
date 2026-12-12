@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "As respostas da IA podem conter erros. Verifique as informações importantes.",
   quotesOnly: "Esta resposta mostra trechos das fontes, sem um resumo.",
   personUnread: "Nova mensagem de um atendente",
-  handoffReleased: "O assistente voltou a responder. Se ainda quiser falar com um atendente, você pode pedir novamente.",
+  handoffReleased: "O assistente voltou a responder. Sua solicitação continua na fila: um atendente ainda pode responder aqui.",
   handoffReleasedPaused: "O assistente está em pausa por enquanto. Sua solicitação continua na fila: um atendente ainda pode responder aqui.",
   handoffLeft: "O atendente saiu da conversa.",
   handoffClosedPaused: "Sua solicitação foi encerrada.",

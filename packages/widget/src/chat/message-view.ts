@@ -219,8 +219,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
   // An offer of a person with the assistant's words (1.0.47): the card after them, before the line under the message; once
-  // answered, the visitor's answer (one gone by leaves the words alone).
+  // answered, the visitor's answer in a row of its own after the whole message (one gone by leaves the words alone).
   const offer = (vm.proposal?.open || vm.proposal?.said) && done ? proposalCard(d, vm, kept) : null;
+  const answered = offer && !vm.proposal!.open ? offer : null;
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
   const content = h("div", { class: `ga-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ga-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
@@ -236,7 +237,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
   // Never an empty box: a failed answer with no text shows only the error, a step under way (an approval card) only itself.
   if (content.firstChild) wrap.appendChild(content);
-  if (offer) wrap.appendChild(offer);
+  if (offer && !answered) wrap.appendChild(offer);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
@@ -278,6 +279,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     }
     wrap.appendChild(box);
   }
+  if (answered) wrap.appendChild(answered);
 }
 
 /** The answer's sources, numbered as cited in the text. */
@@ -325,14 +327,12 @@ function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
     ...parts.map((p, i) => h("span", { class: i < parts.length - 1 ? "ga-handoff-lead" : undefined, lang: p.lang, text: p.text })),
   );
   const href = ho.url ? webUrl(ho.url) : null;
-  if (href) box.appendChild(link(t, href, "inline", {}, ...site(href)));
+  // Named as the contacts at the limit name it: one link, one name.
+  if (href) box.appendChild(link(t, href, "inline", {}, t.contactPage));
   return box;
 }
 
-/**
- * A link's short text: its site's name (an address of mailto: by itself), breaking over lines only after . @ / and -
- * (the same in the handoff message and the contacts).
- */
+/** A link's short text: its site's name (an address of mailto: by itself), breaking over lines only after . @ / and -. */
 const site = (href: string) => ((u) => breakable(u.host || u.pathname))(new URL(href));
 
 /** A contact's text, breaking over lines only after . @ / and - (never inside a word). */

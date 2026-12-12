@@ -128,7 +128,7 @@ export default {
   disclaimerDefault: "AI answers can be wrong. Check important information.",
   quotesOnly: "This answer shows passages from the sources, without a summary.",
   personUnread: "New message from an operator",
-  handoffReleased: "The assistant is answering again. If you still want to talk to a person, you can ask again.",
+  handoffReleased: "The assistant is answering again. Your request is still in the queue: a person can still reply here.",
   handoffReleasedPaused: "The assistant is paused for now. Your request is still in the queue: a person can still reply here.",
   handoffLeft: "The operator left the conversation.",
   handoffClosedPaused: "Your request has been closed.",
