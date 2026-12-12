@@ -408,6 +408,14 @@ export class Human {
     for (const m of [...this.chat.messages]) if (m.proposal?.open) this.closeOffer(m);
   }
 
+  /**
+   * Another tab kept an answer: an offer answered there shows that answer here too, open or gone by meanwhile (that tab's
+   * wait may come first). An offer nobody answered keeps what it shows.
+   */
+  answersKept() {
+    for (const m of this.chat.messages) if (m.proposal && !m.proposal.said && this.said(m)) this.closeOffer(m);
+  }
+
   /** A new conversation: the assistant answers, nobody asked for. */
   reset() {
     this.unfollow();

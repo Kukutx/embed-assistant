@@ -583,8 +583,9 @@ class App {
 
   /** A hidden page does not look at the chat (see Human.look). */
   private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
-  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows. */
+  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows; so do offers answered there. */
   private readonly onStorage = (e: StorageEvent) => {
+    if (e.key === this.client.key("offers")) this.chat.human.answersKept();
     if (e.key !== this.client.key("privacyAck")) return;
     this.ack.render();
     this.searchAck.render();
@@ -1370,14 +1371,15 @@ class App {
     }
   }
 
-  /** Asks for a person (`offer`: the card answered Yes); a failure shows. True when asked. */
+  /** Asks for a person (`offer`: the card answered Yes); a failure shows, unless the visitor waits by now. True when asked. */
   private async ask(offer?: ViewMessage): Promise<boolean> {
     try {
       return await this.chat.human.request(offer);
     } catch (err) {
       // Paused, and no conversation to ask in yet (the server takes a request in one already started).
       if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
-      else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      // Asked in another tab meanwhile: nothing to try again.
+      else if (!this.chat.ackRefused(err) && !this.chat.human.pending) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
       return false;
     }
   }
