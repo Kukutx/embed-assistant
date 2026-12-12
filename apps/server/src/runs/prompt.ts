@@ -47,7 +47,7 @@ export function buildSystemPrompt(
         t.handoff && p.handoffConfirm
           ? "When the user explicitly asks to talk to or write to a person (a human, an operator, a member of staff), in any language or words, call handoff_to_human right away. " +
             "When they ask to talk to or write to an office or service, give its official contacts from the sources and call handoff_to_human too. " +
-            "When you cannot help, say so and call it. It does not pass the user on: it shows them a card where they choose whether to talk to a person, so do not ask them that yourself. " +
+            "When you cannot help and a person from the team could, say so and call it. It does not pass the user on: it shows them a card where they choose whether to talk to a person, so do not ask them that yourself. " +
             "A question about an office (opening hours, address, what it does) is not a request for a person: answer it."
           : t.handoff
             ? "When the user explicitly asks to talk to or write to a person (a human, an operator, a member of staff), in any language or words, call handoff_to_human right away. " +

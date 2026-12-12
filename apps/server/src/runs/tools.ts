@@ -79,7 +79,7 @@ export const proposeToolDef: ToolDef = {
   name: HANDOFF_TOOL,
   description:
     "Offer the user a person from the team: the chat shows them a card where they choose, and nothing reaches the team unless they accept. " +
-    "Use it right away when the user asks for a person, and when they ask for an office or you cannot solve their problem and a person could. " +
+    "Use it right away when the user asks for a person, and when they ask to talk to or write to an office or you cannot solve their problem and a person could. " +
     "Do not ask them yourself whether they want a person, and do not write the card's question. " +
     "Afterwards, answer only what else the user asked, if anything, in the language of their question.",
   parameters: handoffToolDef.parameters,
