@@ -104,6 +104,8 @@ class App {
   private historyMark: string | null = null;
   /** View changes when the banner was shown: it goes away on the next one. */
   private bannerMoves = -1;
+  /** The banner of a request for a person that failed: it goes once the visitor waits (asked in another tab). */
+  private declare failed?: HTMLElement;
   /** Counts access checks, so only the latest one decides the view. */
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
@@ -583,8 +585,9 @@ class App {
 
   /** A hidden page does not look at the chat (see Human.look). */
   private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
-  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows. */
+  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows; so do offers answered there. */
   private readonly onStorage = (e: StorageEvent) => {
+    if (e.key === this.client.key("offers")) this.chat.human.answersKept();
     if (e.key !== this.client.key("privacyAck")) return;
     this.ack.render();
     this.searchAck.render();
@@ -1069,8 +1072,10 @@ class App {
     const { human } = this.chat;
     const requested = human.pending || human.mode === "human";
     label(this.handoffBtn, requested ? t.handoffRequested : this.env.cfg?.handoff?.label || t.talkToHuman);
-    if (requested) this.handoffBtn.setAttribute("aria-disabled", "true");
-    else this.handoffBtn.removeAttribute("aria-disabled");
+    if (requested) {
+      this.handoffBtn.setAttribute("aria-disabled", "true");
+      this.failed?.remove();
+    } else this.handoffBtn.removeAttribute("aria-disabled");
     this.syncSubtitle();
     this.syncWait();
   }
@@ -1370,14 +1375,15 @@ class App {
     }
   }
 
-  /** Asks for a person (`offer`: the card answered Yes); a failure shows. True when asked. */
+  /** Asks for a person (`offer`: the card answered Yes); a failure shows, unless the visitor waits by now. True when asked. */
   private async ask(offer?: ViewMessage): Promise<boolean> {
     try {
       return await this.chat.human.request(offer);
     } catch (err) {
       // Paused, and no conversation to ask in yet (the server takes a request in one already started).
       if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
-      else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      // Asked in another tab meanwhile: nothing to try again.
+      else if (!this.chat.ackRefused(err) && !this.chat.human.pending) this.failed = this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
       return false;
     }
   }
@@ -1402,20 +1408,21 @@ class App {
 
   /**
    * A message drawn again or removed (`change`) that had the focus and lost it (a card answered or gone by): the focus stays
-   * in the panel, on the input, or after a tap on the conversation (no keyboard opens over it). Checked once the message is
-   * drawn, which puts the focus back where it was in a card still open.
+   * in the panel, on the input, or after a tap on the conversation (no keyboard opens over it). At once for a message
+   * removed (keys typed right after the click go into the input), else once the message is drawn, which puts the focus
+   * back where it was in a card still open.
    */
   private keepFocus(change: () => void) {
     const root = this.ctx.root;
     // A widget taken off the page (destroy) keeps nothing.
     const had = !!this.panel?.isConnected && this.panel.contains(root.activeElement);
     change();
-    if (had)
-      requestAnimationFrame(() => {
-        if (root.activeElement) return;
-        if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
-        else this.composer.focus();
-      });
+    const back = () => {
+      if (root.activeElement) return;
+      if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
+      else this.composer.focus();
+    };
+    if (had) back(), requestAnimationFrame(back);
   }
 
   /** An error or notice above the composer (in every view), announced at once. */
@@ -1430,6 +1437,7 @@ class App {
     });
     this.bannerMoves = this.nav.moves;
     this.bannerSlot.replaceChildren(banner);
+    return banner;
   }
 
   private clearBanner() {
