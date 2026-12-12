@@ -42,8 +42,11 @@ class TextModel implements ChatModel {
   readonly model = "rec";
   readonly vision = true;
   suggestMs = 0;
+  /** Follow-up suggestion calls started. */
+  suggestCalls = 0;
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     if (isSuggestion(req)) {
+      this.suggestCalls++;
       for (let waited = 0; waited < this.suggestMs; waited += 50) {
         if (req.signal.aborted) throw req.signal.reason;
         await sleep(50);
@@ -531,7 +534,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     it("counts the helper calls' tokens in the run", async () => {
       const token = await session("main");
       const conv = await conversation(token);
-      const runId = await ask(token, conv, "How do I get an identity card?");
+      const runId = await ask(token, conv, "Come richiedo la carta d'identità?");
       const events = await runEvents(token, runId);
       expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { usage: { inputTokens: 20, outputTokens: 40 } } });
       expect(events.find((e) => e.type === "message.suggestions")?.data.suggestions).toEqual(["How long does it take?", "What does it cost?"]);
@@ -545,7 +548,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       try {
         const token = await session("main");
         const conv = await conversation(token);
-        const first = await ask(token, conv, "How do I get an identity card?");
+        const first = await ask(token, conv, "Come richiedo la carta d'identità?");
         let answer: Record<string, any> | undefined;
         for (let i = 0; i < 100 && answer?.status !== "complete"; i++) {
           answer = (await messagesOf(token, conv)).find((m) => m.role === "assistant");
@@ -558,8 +561,8 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
         await settle(token, second);
         const all = await messagesOf(token, conv);
         expect(all.map((m) => [m.role, m.status, m.content])).toEqual([
-          ["user", "complete", "How do I get an identity card?"],
-          ["assistant", "complete", "Answer to: How do I get an identity card?"],
+          ["user", "complete", "Come richiedo la carta d'identità?"],
+          ["assistant", "complete", "Answer to: Come richiedo la carta d'identità?"],
           ["user", "complete", "And how much does it cost?"],
           ["assistant", "complete", "Answer to: And how much does it cost?"],
         ]);
@@ -574,13 +577,17 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       try {
         const token = await session("main");
         const conv = await conversation(token);
-        const runId = await ask(token, conv, "How do I get an identity card?");
+        const calls = model.suggestCalls;
+        const runId = await ask(token, conv, "Come richiedo la carta d'identità?");
         let before: Record<string, any> | undefined;
         for (let i = 0; i < 100 && before?.status !== "complete"; i++) {
           before = (await messagesOf(token, conv)).find((m) => m.role === "assistant");
           if (before?.status !== "complete") await sleep(20);
         }
-        expect(before).toMatchObject({ status: "complete", content: "Answer to: How do I get an identity card?" });
+        expect(before).toMatchObject({ status: "complete", content: "Answer to: Come richiedo la carta d'identità?" });
+        // Stopped while the suggestions are being written (they take 3 s here).
+        for (let i = 0; i < 100 && model.suggestCalls === calls; i++) await sleep(20);
+        expect(model.suggestCalls).toBe(calls + 1);
         await json(req("POST", `/v1/runs/${runId}/cancel`, { token }), 202);
         await settle(token, runId);
         expect((await messagesOf(token, conv))[1]).toEqual(before);
