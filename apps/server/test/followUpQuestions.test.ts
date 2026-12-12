@@ -80,15 +80,19 @@ describe("follow-up questions: only questions are kept", () => {
     // A note in English under a Thai question is still not a question, also with a Thai or Lao word in it.
     expect(isQuestionLine(notQuestions[0]!, "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
     expect(isQuestionLine("There are no follow-up questions about บัตรประชาชน in the documentation topics.", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
-    expect(isQuestionLine("No useful follow-up for บัตรประชาชน", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    expect(isQuestionLine("บัตรประชาชน has no useful follow-up", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
     expect(isQuestionLine("No useful follow-up exists for ບັດປະຈຳຕົວ.", "ເຮັດບັດປະຈຳຕົວໄດ້ຢູ່ໃສ")).toBe(false);
     // A line that ends like a heading or a statement is not one either.
     expect(isQuestionLine("นี่คือคำถามที่คุณอาจสนใจ:", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
     expect(isQuestionLine("ต้องนัดหมายล่วงหน้า.", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
-    // At least half of the letters in the script: a Latin word or two in a Thai question is fine.
+    // The line ends in the script: a question may name an office or a document in Latin letters.
     expect(isQuestionLine("ต้องใช้ PDF หรือ JPG ไหม", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
-    expect(isQuestionLine("Need a PDF or a JPG ไหม", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
-    // A note wholly in one of these scripts cannot be told from a question here: it still passes.
+    expect(isQuestionLine("ต้องใช้ Codice Fiscale ไหม", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
+    expect(isQuestionLine("ขอ Permesso di soggiorno ได้ที่ไหน", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
+    expect(isQuestionLine("ขอ Carta d'identità elettronica ได้ที่ไหน", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
+    expect(isQuestionLine("ຕ້ອງມີ Codice Fiscale ບໍ່", "ເຮັດບັດປະຈຳຕົວໄດ້ຢູ່ໃສ")).toBe(true);
+    expect(isQuestionLine("Permesso di soggiorno ဘယ်မှာရနိုင်လဲ", "မှတ်ပုံတင်ဘယ်မှာလုပ်ရမလဲ")).toBe(true);
+    // A note that ends with a word in one of these scripts cannot be told from a question here: it still passes.
     expect(isQuestionLine("ไม่มีคำถามติดตามที่เป็นประโยชน์", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
   });
 
@@ -118,6 +122,10 @@ describe("follow-up questions: the line as the visitor reads it", () => {
     ["Quanto costa❓", "Quanto costa❓"],
     ["Quanto costa❓\ufe0f", "Quanto costa❓"],
     ["Serve davvero⁇", "Serve davvero⁇"],
+    ["1.Quanto costa la tessera?", "Quanto costa la tessera?"],
+    ["-Quanto costa la tessera?", "Quanto costa la tessera?"],
+    ["“**Quanto costa la tessera?**”", "Quanto costa la tessera?"],
+    ["***Quanto costa la tessera?***", "Quanto costa la tessera?"],
   ];
 
   it("keeps each, without the marks around it", () => {
@@ -133,6 +141,18 @@ describe("follow-up questions: the line as the visitor reads it", () => {
     expect(plainFollowUp("- 3.000 euro bastano?")).toBe("3.000 euro bastano?");
     expect(plainFollowUp("2) Serve una foto?")).toBe("Serve una foto?");
     expect(plainFollowUp("• Serve una foto?")).toBe("Serve una foto?");
+  });
+
+  it("keeps the joiners Persian and Sinhala spelling needs", () => {
+    for (const line of [
+      "آیا می\u200cتوانم آنلاین وقت بگیرم؟",
+      "مدارک لازم برای گذرنامه\u200cها چیست؟",
+      "ශ්\u200dරී ලංකා ගමන් බලපත්\u200dරය ලබා ගන්නේ කොහෙන්ද?",
+    ]) {
+      expect(plainFollowUp(line)).toBe(line);
+      expect(isQuestionLine(line, "Quando apre?"), line).toBe(true);
+    }
+    expect(plainFollowUp("آیا می\u200cتوانم آنلاین وقت بگیرم؟\u200f")).toBe("آیا می\u200cتوانم آنلاین وقت بگیرم؟");
   });
 
   it("leaves brackets that do not wrap the whole question", () => {

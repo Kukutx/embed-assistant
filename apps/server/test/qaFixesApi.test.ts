@@ -42,8 +42,11 @@ class TextModel implements ChatModel {
   readonly model = "rec";
   readonly vision = true;
   suggestMs = 0;
+  /** Follow-up suggestion calls started. */
+  suggestCalls = 0;
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     if (isSuggestion(req)) {
+      this.suggestCalls++;
       for (let waited = 0; waited < this.suggestMs; waited += 50) {
         if (req.signal.aborted) throw req.signal.reason;
         await sleep(50);
@@ -574,6 +577,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       try {
         const token = await session("main");
         const conv = await conversation(token);
+        const calls = model.suggestCalls;
         const runId = await ask(token, conv, "Come richiedo la carta d'identità?");
         let before: Record<string, any> | undefined;
         for (let i = 0; i < 100 && before?.status !== "complete"; i++) {
@@ -581,6 +585,9 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
           if (before?.status !== "complete") await sleep(20);
         }
         expect(before).toMatchObject({ status: "complete", content: "Answer to: Come richiedo la carta d'identità?" });
+        // Stopped while the suggestions are being written (they take 3 s here).
+        for (let i = 0; i < 100 && model.suggestCalls === calls; i++) await sleep(20);
+        expect(model.suggestCalls).toBe(calls + 1);
         await json(req("POST", `/v1/runs/${runId}/cancel`, { token }), 202);
         await settle(token, runId);
         expect((await messagesOf(token, conv))[1]).toEqual(before);
