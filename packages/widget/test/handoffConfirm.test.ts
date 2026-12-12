@@ -670,6 +670,36 @@ describe("the server's state and clock, the focus, the lines of an answered card
     expect(s.handoffs()).toHaveLength(1);
   });
 
+  it("Yes with the keyboard: while it is sent the buttons wait with the focus on Yes; asked, the focus is on the input", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const s = server({
+      route: (path, method) =>
+        path === "/v1/conversations/conv_1/handoff" && method === "POST"
+          ? held.then(() => json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) }))
+          : undefined,
+    });
+    const w = tab();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
+    await until(() => w.button(HO.yes));
+    w.button(HO.yes)!.focus();
+    w.button(HO.yes)!.click();
+    // Waiting, not disabled (a browser takes the focus away from a disabled button): pressed again, nothing more is sent.
+    await until(() => w.button(HO.yes)?.getAttribute("aria-disabled") === "true" && s.handoffs().length === 1);
+    const waiting = w.button(HO.yes)!;
+    expect([waiting.disabled, w.button(HO.no)!.getAttribute("aria-disabled"), w.button(HO.no)!.disabled]).toEqual([false, "true", false]);
+    await until(() => w.root.activeElement === waiting);
+    waiting.click();
+    w.button(HO.no)!.click();
+    release();
+    await until(() => w.$(".ga-handoff"));
+    await tick(50);
+    expect(s.handoffs()).toHaveLength(1);
+    expect(w.notices()).toEqual([IT.offerYes]);
+    await until(() => w.root.activeElement === w.$(".ga-input"));
+  });
+
   it("the person button's card answered: one line of the answer, kept after a reload, as for the assistant's offer", async () => {
     const s = server({ conversation: conv(), messages: [question] });
     vi.stubGlobal("localStorage", memoryStorage(STORED));

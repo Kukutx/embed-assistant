@@ -357,8 +357,9 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
   const line = h("p", { class: "ga-propose-line", id: `ga-pl-${vm.key}`, text: x.line });
   // Outside operator hours: when the team is back, in the language in use (the run's texts may be in another).
   const back = x.back ? h("p", { class: "ga-propose-line", id: `ga-pb-${vm.key}`, lang: d.env.lang, text: x.back }) : null;
-  const yes = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: x.yes, disabled: p.busy, "data-k": "yes" });
-  const no = h("button", { class: "ga-btn", type: "button", text: x.no, disabled: p.busy, "data-k": "no" });
+  // While Yes is sent both wait (answerOffer ignores them), still focusable: a disabled button would drop the focus.
+  const yes = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: x.yes, "aria-disabled": p.busy && "true", "data-k": "yes" });
+  const no = h("button", { class: "ga-btn", type: "button", text: x.no, "aria-disabled": p.busy && "true", "data-k": "no" });
   const card = h(
     "div",
     { class: "ga-propose", role: "group", tabindex: "-1", lang: x.lang, "aria-labelledby": q.id, "aria-describedby": back ? `${line.id} ${back.id}` : line.id, "data-k": "card" },

@@ -321,7 +321,7 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-btn:hover{background:var(--ga-surface)}
 .ga-btn-primary{background:var(--ga-accent);color:var(--ga-accent-text);border-color:transparent}
 .ga-btn-primary:hover{background:var(--ga-accent);filter:brightness(.95)}
-.ga-btn:disabled{opacity:.5;cursor:default}
+.ga-btn:disabled,.ga-btn[aria-disabled=true]{opacity:.5;cursor:default}
 .ga-handoff{display:flex;flex-direction:column;align-items:flex-start;gap:8px;border-inline-start:3px solid var(--ga-accent);background:var(--ga-surface-2);padding:10px 12px;border-start-start-radius:0;border-end-start-radius:0;border-start-end-radius:var(--ga-radius-md);border-end-end-radius:var(--ga-radius-md);margin:6px 0;font-size:var(--ga-font-size-sm)}
 /* The team's message keeps its own lines; a line in the visitor's language before it is small and grey, as notices are. */
 .ga-handoff>span{white-space:pre-line}

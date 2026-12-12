@@ -1398,7 +1398,8 @@ class App {
    */
   private keepFocus(change: () => void) {
     const root = this.ctx.root;
-    const had = !!this.panel?.contains(root.activeElement);
+    // A widget taken off the page (destroy) keeps nothing.
+    const had = !!this.panel?.isConnected && this.panel.contains(root.activeElement);
     change();
     if (had)
       requestAnimationFrame(() => {
