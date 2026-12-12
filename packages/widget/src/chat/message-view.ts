@@ -376,7 +376,8 @@ function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLEleme
     d.answer(vm, false);
   });
   const again = kept && (kept === "card" ? card : kept === "yes" ? yes : kept === "no" ? no : null);
-  if (again) requestAnimationFrame(() => again.isConnected && again.focus({ preventScroll: true }));
+  // Back once the card is in place, before anything else runs (a frame later, a change in between saw no focus to keep).
+  if (again) queueMicrotask(() => again.isConnected && again.focus({ preventScroll: true }));
   else if (p.focus)
     // The person button's card, once on screen (not before: the message may be drawn again first).
     requestAnimationFrame(() => {

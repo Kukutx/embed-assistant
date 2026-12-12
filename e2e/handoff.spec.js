@@ -114,8 +114,11 @@ test("a typed request shows the card on the assistant's message; Yes asks with t
     const messages = (await w.admin("GET", `/conversations/${id}/messages`)).items;
     const offer = messages.find((m) => m.role === "assistant");
     expect([offer.content, offer.handoffProposed]).toEqual(["", true]);
-    await card.getByRole("button", { name: YES }).click();
+    await card.getByRole("button", { name: YES }).focus();
+    await page.keyboard.press("Enter");
     await expect(card).toHaveCount(0);
+    // With the keyboard the focus goes on to the input (it stays on Yes while the request is sent).
+    await expect(input).toBeFocused();
     // The answer stays as a line, then the request's message.
     await expect(panel.locator(".ga-msg-assistant .ga-system")).toHaveText(SAID_YES);
     await expect(panel.locator(".ga-handoff")).toContainText("Ho inoltrato la tua richiesta all'ufficio.");
