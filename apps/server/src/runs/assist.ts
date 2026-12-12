@@ -169,12 +169,74 @@ function merged(list: SourcePassage[], tokens: string[]): SourcePassage[] {
   return out.map((x, i) => ({ ...x, index: i + 1, ...(x.copies ? { copies: x.copies.map((c) => ({ ...c, index: i + 1 })) } : {}) }));
 }
 
-/** Up to three short follow-up questions, in the user's language. */
+/** What may follow a question mark: closing quotes and brackets, emphasis, spaces, invisible characters. */
+const CLOSERS = String.raw`[\p{Pe}\p{Pf}\p{Pi}\p{Cf}"'*_\s\uFE0E\uFE0F]*`;
+const MARKED = new RegExp(String.raw`(?:[?？؟‽፧⁇⁈⁉❓❔]|[か吗嗎][。.]?)${CLOSERS}$`, "u");
+const GREEK = /\p{Script=Greek}/u;
+const GREEK_MARK = new RegExp(String.raw`[;\u037e]${CLOSERS}$`, "u");
+const STATEMENT_END = new RegExp(`[:：.]${CLOSERS}$`, "u");
+const UNMARKED = [/\p{Script=Thai}/u, /\p{Script=Lao}/u, /\p{Script=Khmer}/u, /\p{Script=Myanmar}/u];
+
+/** Whether the line's last letter (or mark) is in `script`: a question in it may still name an office in Latin letters. */
+function endsIn(line: string, script: RegExp): boolean {
+  const letters = line.match(/[\p{L}\p{M}]/gu);
+  return !!letters && script.test(letters[letters.length - 1]!);
+}
+
+/**
+ * Whether a line the model gave is a question: it ends with its writing's question mark (? ？ ؟ ‽ ⁇ ❓ ፧, Greek ;),
+ * Japanese か or Chinese 吗 (a full stop, closing quotes or brackets, or emphasis may follow), or holds Armenian ՞.
+ * Thai, Lao, Khmer and Burmese mark no question: a line whose last letter is in one of those scripts counts when the
+ * visitor's question is in it too, unless it ends like a statement or a heading (. : ：). Lists of keywords, and the
+ * model's notes on why it has nothing to suggest, are not questions (in those four scripts, a note that ends with a
+ * word in the script still passes).
+ */
+export function isQuestionLine(line: string, question: string): boolean {
+  if (MARKED.test(line) || line.includes("՞")) return true;
+  if (GREEK.test(line) && GREEK_MARK.test(line)) return true;
+  if (STATEMENT_END.test(line)) return false;
+  return UNMARKED.some((script) => script.test(question) && endsIn(line, script));
+}
+
+/** Quotes and brackets a model may put around a whole question. */
+const WRAPPERS = ['""', "''", "“”", '"”', '“"', "„“", "‚‘", "‘’", "«»", "»«", "‹›", "「」", "『』", "（）", "()"];
+
+/**
+ * A line of the model's reply as the visitor reads it: without invisible formatting characters (the joiners Persian
+ * or Sinhala spelling needs stay), list marker (a dash, a number not followed by a digit, a star followed by a
+ * space), or bold or italics and quotes or brackets around it, also one inside the other.
+ */
+export function plainFollowUp(line: string): string {
+  let s = line
+    .replace(/(?![\u200C\u200D])[\p{Cf}\uFE0E\uFE0F]/gu, "")
+    .replace(/^\s*(?:[-•]\s*|\*\s+|\d+[.)](?!\d)\s*)/u, "")
+    .trim();
+  for (let round = 0; round < 3; round++) {
+    const before = s;
+    s = s.replace(/^(\*\*|__|\*|_)(.+)\1$/u, "$2").trim();
+    const pair = WRAPPERS.find(([open, close]) => s.length > 2 && s.startsWith(open!) && s.endsWith(close!) && !s.slice(1, -1).includes(close!));
+    if (pair) s = s.slice(1, -1).trim();
+    if (s === before) break;
+  }
+  return lone(s);
+}
+
+/** Without a stray quote at either end: one whose partner is nowhere in the line («"Quanto costa?»); «"SPID" come si attiva?» keeps its quotes. */
+function lone(s: string): string {
+  if (/^["“]/.test(s) && !/["”]/.test(s.slice(1))) s = s.slice(1);
+  else if (/^'/.test(s) && !/'(?!\p{L})/u.test(s.slice(1))) s = s.slice(1);
+  if (/["”]$/.test(s) && !/["“]/.test(s.slice(0, -1))) s = s.slice(0, -1);
+  else if (/'$/.test(s) && !/(?<!\p{L})'/u.test(s.slice(0, -1))) s = s.slice(0, -1);
+  return s.trim();
+}
+
+/** Up to three short follow-up questions, in the user's language; none for an answer without passages. */
 export async function suggestFollowUps(
   models: ModelRegistry,
   p: { alias: string; question: string; answer: string; sources: SourcePassage[]; signal?: AbortSignal; beforeFailover?: () => Promise<void> },
 ): Promise<string[]> {
-  if (!p.answer.trim()) return [];
+  // Without passages nothing grounds a follow-up (the model can only say so), so the model is not asked.
+  if (!p.answer.trim() || !p.sources.length) return [];
   const titles = [...new Set(p.sources.map((s) => s.title))].slice(0, 8).join("; ");
   const out = await models.complete(p.alias, {
     system:
@@ -190,8 +252,8 @@ export async function suggestFollowUps(
   if (!out) return [];
   return out
     .split("\n")
-    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["'“]|["'”]$/g, "").trim())
-    .filter((l) => l.length >= 3 && l.length <= 140 && !/^(none|n\/a)$/i.test(l))
+    .map(plainFollowUp)
+    .filter((l) => l.length >= 3 && l.length <= 140 && isQuestionLine(l, p.question))
     .slice(0, 3);
 }
 

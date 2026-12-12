@@ -275,11 +275,12 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const run = await ask(token, conv, "What is the status of order A-42?");
     const evs = await allEvents(run.run.id);
     const types = evs.map((e) => e.type);
-    expect(types).toEqual(expect.arrayContaining(["tool.started", "tool.completed", "message.completed", "message.suggestions", "run.completed"]));
+    expect(types).toEqual(expect.arrayContaining(["tool.started", "tool.completed", "message.completed", "run.completed"]));
+    // An answer from an action alone, with no passage, gets no follow-up questions.
+    expect(types).not.toContain("message.suggestions");
     expect(evs.find((e) => e.type === "tool.started")!.data).toMatchObject({ name: "get_order_status", title: "Checking your order" });
     const answer = evs.find((e) => e.type === "message.completed")!.data.message;
     expect(answer.content).toContain('"status":"shipped"');
-    expect(evs.find((e) => e.type === "message.suggestions")!.data.suggestions).toEqual(["How do I request a refund?", "What about exchanges?"]);
 
     const hit = hits.find((h) => h.url === "/orders/A-42")!;
     expect(hit.method).toBe("GET");
@@ -295,7 +296,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(second.messages.at(-1)).toMatchObject({ role: "tool" });
 
     const msgs = await json(req("GET", `/v1/conversations/${conv}/messages`, { token }), 200);
-    expect(msgs.items.at(-1).suggestions).toHaveLength(2);
+    expect(msgs.items.at(-1).suggestions ?? []).toHaveLength(0);
   });
 
   it("returns validation errors to the model instead of calling the endpoint", async () => {
@@ -378,6 +379,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const titles = retrievals.at(-1)!.data.sources.map((x: { title: string }) => x.title);
     expect(titles).toContain("Warranty");
     expect(retrievals.at(-1)!.data.sources.map((x: { index: number }) => x.index)).toEqual(titles.map((_: unknown, i: number) => i + 1));
+    // An answer from passages gets follow-up questions, without the model's numbering and bullets.
+    expect(evs.find((e) => e.type === "message.suggestions")!.data.suggestions).toEqual(["How do I request a refund?", "What about exchanges?"]);
+    const msgs = await json(req("GET", `/v1/conversations/${conv}/messages`, { token }), 200);
+    expect(msgs.items.at(-1).suggestions).toHaveLength(2);
     // The question shows its language: the search result ends with it (sources are often in another one).
     const turn = model.requests.at(-1)!.messages.at(-1)!;
     expect(turn.role === "tool" && turn.results[0]!.content).toMatch(/\n\n\(Answer in English, the language of the question\.\)$/);
@@ -433,9 +438,12 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const token = await session();
     const conv = await newConv(token);
     // With something else to say (a request alone is handed over without asking the model).
-    const run = await ask(token, conv, "I want to talk to a human about my refund");
+    const run = await ask(token, conv, "Refund policy? A human, please.");
     const evs = await allEvents(run.run.id);
     expect(evs.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: "Our team will email you.", url: "https://shop.example/contact", lang: "en" });
+    // The search found the refund policy, and still no follow-up questions after a handoff.
+    const [searched] = await sql<{ source_count: number }[]>`SELECT source_count FROM runs WHERE id = ${run.run.id}`;
+    expect(searched!.source_count).toBeGreaterThan(0);
     expect(evs.some((e) => e.type === "message.suggestions")).toBe(false);
     const c = await json(req("GET", `/v1/conversations/${conv}`, { token }), 200);
     expect(c.handoffRequestedAt).toBeTruthy();
@@ -460,7 +468,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     }
     const viaTool = handoffs.find((d) => d.payload.data.conversation.id === conv)!.payload.data;
     expect(viaTool).toMatchObject({ trigger: "assistant", reason: "wants a person", summary: "- Visitor wants a person" });
-    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "I want to talk to a human about my refund" });
+    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "Refund policy? A human, please." });
     const viaButton = handoffs.find((d) => d.payload.data.conversation.id === conv2)!.payload.data;
     expect(viaButton).toMatchObject({ trigger: "visitor", reason: "call me [phone]" });
     expect(deliveries.some((d) => d.payload.type === "message.completed")).toBe(true);

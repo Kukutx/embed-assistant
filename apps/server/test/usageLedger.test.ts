@@ -123,8 +123,8 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
   };
   const admin = (method: string, path: string, body?: unknown, status = 200) => json(req(method, `/v1/admin${path}`, body), status);
   /** A widget on its own assistant, on `modelAlias`. */
-  const widget = async (modelAlias: string, extra: Record<string, unknown> = {}, followUps = false) => {
-    const a = await admin("POST", "/assistants", { name: `On ${modelAlias}`, modelAlias, followUps, queryRewrite: false }, 201);
+  const widget = async (modelAlias: string, extra: Record<string, unknown> = {}, followUps = false, sourceIds: string[] = []) => {
+    const a = await admin("POST", "/assistants", { name: `On ${modelAlias}`, modelAlias, followUps, queryRewrite: false, sourceIds }, 201);
     return (await admin("POST", "/widgets", { assistantId: a.id, name: "Site", allowedOrigins: [SITE], ...extra }, 201)).widget as { id: string };
   };
   /** A visitor of the widget: new conversations, questions, deletion. */
@@ -281,8 +281,10 @@ describe.skipIf(!DB)("usage ledger (postgres)", () => {
     held.gate = null;
     expect(await ledger(w.id)).toEqual({ inputTokens: 40, outputTokens: 10, runs: 1 });
 
-    // The visitor deletes as soon as the answer is shown, while follow-up questions are asked for.
-    const f = await widget("metered", {}, true);
+    // The visitor deletes as soon as the answer is shown, while follow-up questions are asked for (after an answer from passages).
+    const hours = await admin("POST", "/sources", { name: "Office", type: "manual" }, 201);
+    await admin("PUT", `/sources/${hours.id}/documents`, { title: "Opening hours", content: "# Opening hours\n\nThe opening hours are 9 to 13, Monday to Friday." });
+    const f = await widget("metered", {}, true, [hours.id]);
     const vf = await visitor(f.id);
     fast.gate = gate();
     const c2 = await vf.conversation();
