@@ -18,7 +18,7 @@ import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "../src/models/types.js";
 import { withoutCitationMarks } from "../src/runs/prompt.js";
-import { SEARCH_TOOL } from "../src/runs/tools.js";
+import { HANDOFF_TOOL, SEARCH_TOOL } from "../src/runs/tools.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -122,6 +122,29 @@ const blockedInLabel = new Paused("blocked-in-label", [["Prova [Compet", 400], [
 /** Ends with markers held back for what follows, then waits: the run is ended from outside meanwhile. */
 const takenOver = new Stalling("taken-over", "La carta costa 22 euro [1, 2]");
 
+/** Writes a text that ends inside a link, then calls the handoff tool; after the tool, nothing more. */
+class HandsOver implements ChatModel {
+  readonly provider = "test";
+  readonly model = "hands-over";
+  static readonly TEXT = ["Puoi chiedere qui [1] o vedi ", "[la scheda](https://comune.example/x"];
+  constructor(readonly id: string) {}
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    if (req.messages.at(-1)!.role !== "tool" && req.tools?.some((t) => t.name === HANDOFF_TOOL)) {
+      for (const text of HandsOver.TEXT) {
+        yield { type: "text", text };
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      yield { type: "tool_call", call: { id: "h1", name: HANDOFF_TOOL, input: { reason: "wants a person" } } };
+    }
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+/** The handoff with the card the visitor confirms on (handoff.proposed), and without it (handoff.requested). */
+const handsOver = [new HandsOver("hands-over-card"), new HandsOver("hands-over-direct")];
+
 /**
  * Before a search, cites two passages of one page and ends inside a link; after it, answers citing them the other way
  * round: the stored answer is the text after the search, its numbers read on their own.
@@ -209,7 +232,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(model, ["repeater"]);
     models.register(new Inventing(), ["inventing"]);
-    for (const m of [...stopped, new Failing(), searchesFirst, blockedInLabel, takenOver]) models.register(m, [m.id]);
+    for (const m of [...stopped, new Failing(), searchesFirst, blockedInLabel, takenOver, ...handsOver]) models.register(m, [m.id]);
     models.register(citesAll, ["cites-all"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
@@ -238,6 +261,11 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       const agentic = m === searchesFirst;
       const id = (await admin("POST", "/assistants", { name: m.id, ...own, modelAlias: m.id, ...(agentic ? { sourceIds: [office.id], agenticSearch: true } : {}) }, 201)).id;
       if (m === blockedInLabel) await admin("PATCH", `/assistants/${id}`, { guardrails: { blockedTerms: ["CompetitorX"], refusalMessage: REFUSAL } }, 200);
+      ownWidgets[m.id] = (await admin("POST", "/widgets", { assistantId: id, name: m.id, allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    }
+    for (const m of handsOver) {
+      const handoff = { enabled: true, message: "Un operatore ti risponderà al più presto.", url: "https://www.comune.example/contatti", label: null, confirm: m.id === "hands-over-card" };
+      const id = (await admin("POST", "/assistants", { name: m.id, ...own, modelAlias: m.id, handoff }, 201)).id;
       ownWidgets[m.id] = (await admin("POST", "/widgets", { assistantId: id, name: m.id, allowedOrigins: [ORIGIN] }, 201)).widget.id;
     }
     await admin("POST", "/webhooks", { url: "https://hooks.example/answers", events: ["message.completed"] }, 201);
@@ -397,6 +425,23 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     expect(s.executor.activeCount).toBe(0);
     expect(await types()).toEqual(before);
   }, 90_000);
+
+  for (const m of handsOver) {
+    const event = m.id === "hands-over-card" ? "handoff.proposed" : "handoff.requested";
+    it(`sends a link left open before the handoff tool whole, before ${event}, as it is stored`, async () => {
+      const v = await visitor(ownWidgets[m.id]!);
+      const run = await ask(v, "When does the registry office open on Tuesday? I would also like to talk to a person.");
+      await ended(run);
+      const events = await sql<{ type: string; data: { text?: string; message?: { content: string } } }[]>`SELECT type, data FROM run_events WHERE run_id = ${run} ORDER BY seq`;
+      const at = events.findIndex((e) => e.type === event);
+      expect(at, JSON.stringify(events.map((e) => e.type))).toBeGreaterThan(-1);
+      const stored = events.find((e) => e.type === "message.completed")?.data.message?.content;
+      expect(withoutCitationMarks(stored ?? "")).toBe(withoutCitationMarks(HandsOver.TEXT.join("")));
+      // Everything the step wrote went out before the tool ran: the open link too, with the numbers it is stored with.
+      expect(events.slice(0, at).filter((e) => e.type === "message.delta").map((e) => e.data.text).join("")).toBe(stored);
+      expect(events.slice(at).some((e) => e.type === "message.delta")).toBe(false);
+    }, 90_000);
+  }
 
   it("sends a step that ends inside a link whole before a search, and the answer after it with its own numbers", async () => {
     const v = await visitor(ownWidgets[searchesFirst.id]!);

@@ -651,12 +651,14 @@ class PageNumbers {
 
 /**
  * A group of markers a part of the text ends with, read on in the next part (streamedMarks cuts a long run between two
- * markers): the pages it named (null: the part ended otherwise), whether it ended with a marker (a list comma may
- * follow) and where the next part's own text starts.
+ * markers): the pages it named (null: the part ended otherwise; empty: none yet, and `lead`, the spaces before it, goes
+ * before the first marker it keeps), whether it ended with a marker (a list comma may follow) and where the next part's
+ * own text starts.
  */
 interface GroupRun {
   from: number;
   named: Set<number> | null;
+  lead: string;
   mark: boolean;
 }
 /** The markers that go on a group, each after its spaces or list comma, as MARKS reads them after its first. */
@@ -682,11 +684,13 @@ function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers
   }
   /** The numbers a group kept names, and where it ends, while only groups that go follow it. */
   let chain: { named: Set<number>; end: number } | null = null;
+  /** A group that keeps no marker yet, with the spaces before it, and where it ends: one that goes on keeps them. */
+  let opened: { lead: string; end: number } | null = null;
   // Markers that go on the group the text before ended with: read as the rest of that group.
   let going = "";
   const mark = /\]$/u.test(text);
   if (run?.named) {
-    const named = run.named;
+    const { named, lead } = run;
     CONTINUED.lastIndex = run.from;
     // After a group in parentheses a list comma is text: only a group right after it joins (as `chain`).
     const c = run.mark ? CONTINUED.exec(text) : null;
@@ -697,16 +701,17 @@ function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers
         const n = Number(m[1]);
         const to = pages.to.get(n) ?? n;
         if (known.has(n) && !named.has(to)) {
-          going += c[0].slice(last, m.index) + (pages.to.has(n) ? `[${to}]` : m[0]);
+          going += (named.size ? c[0].slice(last, m.index) : lead) + (pages.to.has(n) ? `[${to}]` : m[0]);
           named.add(to);
         }
         last = m.index + m[0].length;
       }
       tail = c[0].slice(last);
-      going += tail;
+      going += named.size ? tail : "";
       text = text.slice(0, run.from) + text.slice(run.from + c[0].length);
     }
-    chain = tail ? null : { named, end: run.from };
+    if (named.size) chain = tail ? null : { named, end: run.from };
+    else if (c && !tail) opened = { lead, end: run.from };
   }
   const out = text.replace(CITATION_MARKS, (group: string, kept: string | undefined, ...rest: unknown[]) => {
     // After the groups (the last is the named ones): where the match is, and the text.
@@ -728,6 +733,7 @@ function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers
     // A group that keeps none goes whole, as in withoutCitationMarks.
     if (!keep.length) {
       if (chain?.end === at) chain.end = end;
+      else if (!/^[ \t]*\(/u.test(group) && group.endsWith("]")) opened = { lead: group.slice(0, marks[0]!.index), end };
       return "";
     }
     const plain = !/^[ \t]*\(/u.test(group);
@@ -750,7 +756,9 @@ function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers
   });
   if (!run) return out;
   const open = chain as { named: Set<number>; end: number } | null;
-  run.named = open && open.end === text.length ? open.named : null;
+  const empty = opened as { lead: string; end: number } | null;
+  run.named = open?.end === text.length ? open.named : empty?.end === text.length ? new Set() : null;
+  run.lead = open?.end === text.length ? "" : (empty?.lead ?? "");
   run.mark = mark;
   return out.slice(0, run.from) + going + out.slice(run.from);
 }
@@ -843,8 +851,6 @@ const OPEN_START = /h(?:t(?:t(?:p(?:s?(?::\/{0,2})?)?)?)?)?$|~{1,2}$/u;
 const NEXT_GROUP = /(?:[ \t]*[,;、，；\-–—][ \t]*|[ \t]+)[[(]|\[/uy;
 /** A marker or a group that may join a run, after its spaces or a list comma. */
 const JOINS = /[ \t]*(?:[,;、，；][ \t]*)?[[(]/uy;
-/** A list comma between two markers of one group: it goes or stays with them. */
-const LIST_JOIN = /^[ \t]*[,;、，；][ \t]*\[$/u;
 /** A marker ending a text. */
 const MARK_BEFORE = /\[(\d{1,2})\]$/u;
 /** What a cut never goes into: code, a definition, a link's target, an address (group 1), a link or a label. */
@@ -927,7 +933,7 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
   /** Where a label's text held longer than holdMost starts in `raw` (settled, for show), or -1. */
   let longLabel = -1;
   /** The group of markers the part shown last ended with, cut in a long run: the next part reads on in it. */
-  const run: GroupRun = { from: 0, named: null, mark: false };
+  const run: GroupRun = { from: 0, named: null, lead: "", mark: false };
 
   /** The passages and numbers to read with now. */
   const reader = () => {
@@ -1033,7 +1039,7 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
     }
     // A run of what markers are written with, before what is held, waits from where it can no longer change: its start,
     // or after a number outside brackets. Longer than holdMost, it goes up to where it can be cut and read the same:
-    // after a "]" (outside parentheses), before the next marker (NEXT_GROUP). Never inside a link, a label or closed code.
+    // after a "]", before the next marker (NEXT_GROUP). Never inside a link, a label or closed code.
     const units = [...text.matchAll(UNITS)]
       .filter((m) => m[1] === undefined || m.index + m[0].length < text.length)
       .map((m) => ({ start: m.index, end: m.index + m[0].length }));
@@ -1059,14 +1065,13 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
         const c = text[i]!;
         if (c === "[") depth++;
         else if (c === "]") {
-          if (depth && !--depth && !paren) {
+          if (depth && !--depth) {
             NEXT_GROUP.lastIndex = i + 1;
             const next = NEXT_GROUP.exec(text);
-            // Before a list comma only after a marker that names a passage: its group keeps one, and the next part reads
-            // on in it (the comma goes with the marker after it); a group that keeps none goes with its spaces.
-            const join = next !== null && LIST_JOIN.test(next[0]);
-            const mark = join ? MARK_BEFORE.exec(text.slice(Math.max(0, i - 3), i + 1)) : null;
-            const clean = !join || (mark !== null && indexes.has(Number(mark[1])));
+            // The next part reads on in the group, the spaces before it included. Inside parentheses only after a marker
+            // that names a passage: a group there that keeps none goes with its parentheses.
+            const mark = paren ? MARK_BEFORE.exec(text.slice(Math.max(0, i - 3), i + 1)) : null;
+            const clean = !paren || (mark !== null && indexes.has(Number(mark[1])));
             if (next && NEXT_GROUP.lastIndex <= end && clean) cuts.push(i + 1);
           }
         } else if (c === "(") paren = true;

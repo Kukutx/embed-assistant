@@ -705,6 +705,34 @@ describe("what the stream holds back, and how long", () => {
     }
   });
 
+  it("keeps the spaces before a run cut where its group has kept no marker yet, as stored", () => {
+    // Three passages on three pages; [9] names none.
+    const three: SourcePassage[] = ["cie", "spid", "tari"].map((id, i) => ({ index: i + 1, documentId: id, title: id, url: `https://comune.example/${id}`, heading: null, content: "x" }));
+    const run = `[9]${"[1][2][3]".repeat(5)}`;
+    for (const answer of [`Costa 22 euro ${run} e altro.`, `Vedi https://comune.example/servizi ${run} e altro.`, `Vedi [il modulo] ${run} e altro.`, `Costa\t${run.replace(/\]\[/gu, "] [")} e altro.`, `Costa ${"[9]".repeat(20)}[1][2] e altro.`]) {
+      const want = markedAnswer(answer, three).text;
+      expect(want, answer).toMatch(/[ \t]\[1\]/u);
+      for (const size of [1, 2, 4, 7]) expect(streamed(chunks(answer, size), three), `${answer} | ${size}`).toBe(want);
+    }
+  });
+
+  it("cuts a long run of markers inside parentheses after a marker that names a passage, closed or not", () => {
+    const pages: SourcePassage[] = Array.from({ length: 16 }, (_, i) => ({ index: i + 1, documentId: `p${i + 1}`, title: `Pagina ${i + 1}`, url: `https://comune.example/p${i + 1}`, heading: null, content: "x" }));
+    const run = (between: string) => Array.from({ length: 16 }, (_, i) => `[${i + 1}]`).join(between);
+    for (const between of ["", " ", ", "]) {
+      for (const answer of [`Vedi (${run(between)}) e altro testo.`, `Vedi ( ${run(between)} e altro testo, senza chiudere.`, `Vedi ([20] ${run(between)}) fine.`]) {
+        const want = markedAnswer(answer, pages).text;
+        for (const size of [1, 4]) {
+          // What the stored text leaves out ("[20] ") counts as held here.
+          expect(lagOf(answer, size, pages), `${answer} | ${size}`).toBeLessThanOrEqual(48 + size + answer.length - want.length);
+          expect(streamed(chunks(answer, size), pages), `${answer} | ${size}`).toBe(want);
+        }
+      }
+    }
+    // Markers in parentheses that name no passage go with them: held, never cut.
+    for (const between of ["", " ", ", "]) expect(streamed(chunks(`Vedi (${Array(16).fill("[20]").join(between)}) fine.`, 3), pages), between).toBe("Vedi fine.");
+  });
+
   it("never cuts into closed code a run's \"[\" is found in", () => {
     const marks = streamedMarks(() => card);
     expect(marks.take("Vedi `x [2]`][1]")).toBe("Vedi");
