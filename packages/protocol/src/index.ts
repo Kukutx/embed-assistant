@@ -168,6 +168,12 @@ export const PublicLanguage = z.object({
    * button: when closed, when they are back; when closing soon, until when. Only with operator hours and handoff on.
    */
   availability: z.string().optional(),
+  /**
+   * The texts of a request for a person, in this language (1.0.47), with handoff on: the confirmation card (`question`,
+   * `line` on what "yes" leads to, the buttons `yes` and `no`), `cancel` for a waiting request and `busy` when the wait
+   * ended at the limit. Outside operator hours the card also shows `availability`.
+   */
+  handoff: z.object({ question: z.string(), line: z.string(), yes: z.string(), no: z.string(), cancel: z.string(), busy: z.string() }).optional(),
 });
 export type PublicLanguage = z.infer<typeof PublicLanguage>;
 
@@ -260,6 +266,18 @@ export const PublicWidgetConfig = z.object({
        * minute late): pressing the button always asks the server.
        */
       availability: z.object({ open: z.boolean(), opensAt: Timestamp.nullable().optional(), closesAt: Timestamp.nullable().optional() }).optional(),
+      /**
+       * Ask before passing the visitor to a person (1.0.47): the button shows the confirmation card (texts in
+       * `languages[L].handoff`) and only "yes" calls POST /v1/conversations/{id}/handoff; a typed request and the model
+       * send the card as `handoff.proposed`. Absent on older servers: no card, the button asks at once.
+       */
+      confirm: z.boolean().optional(),
+      /** The limit on a wait, in minutes (1.0.47); the server ends the wait (see Conversation.handoffExpiresAt). */
+      waitMinutes: z.number().int().optional(),
+      /** What the visitor gets after the limit (1.0.47): `contacts`, the contact page (`url`), `phone` and `email`. */
+      afterWait: z.enum(["contacts"]).optional(),
+      phone: z.string().nullable().optional(),
+      email: z.string().nullable().optional(),
     })
     .optional(),
   /**
@@ -402,6 +420,12 @@ export const Message = z.object({
    */
   mode: z.enum(["quotes_budget", "quotes_fallback"]).optional(),
   /**
+   * The assistant offered the visitor a person here (1.0.47, the Yes/No card): accept with POST
+   * /v1/conversations/{id}/handoff and this message's id as `proposalId`. Not an answer: its text, when any, is what the
+   * model wrote with it (none for a message that only asked for a person). Absent otherwise.
+   */
+  handoffProposed: z.literal(true).optional(),
+  /**
    * The run that writes (or wrote) this assistant answer (1.0.42; absent on replies by a person and on
    * older answers). While `status` is `streaming`, follow it with GET /v1/runs/{runId}/events.
    */
@@ -416,11 +440,33 @@ export const Conversation = z.object({
   /** Set once a human handoff was requested in this conversation. */
   handoffRequestedAt: Timestamp.nullable().optional(),
   /**
-   * How the latest request for a person ended, while the assistant answers: `resolved` (the team closed it)
-   * or `released` (handed back to the assistant; the team may still pick it up). null: no request, still
-   * waiting, or a person is answering. Absent before 1.0.42.
+   * How the latest request for a person ended, while the assistant answers: `resolved` (the team closed it),
+   * `released` (handed back to the assistant; the team may still pick it up), `expired` (nobody joined within the
+   * limit, 1.0.47: show the busy text and the contacts) or `cancelled` (by the visitor, 1.0.47). null: no request,
+   * still waiting, or a person is answering. Absent before 1.0.42. Clients should treat an unknown value as ended.
    */
-  handoffEnded: z.enum(["resolved", "released"]).nullable().optional(),
+  handoffEnded: z.enum(["resolved", "released", "expired", "cancelled"]).nullable().optional(),
+  /**
+   * Since when the visitor has waited for a person (1.0.47): `handoffAskedAt` while they wait; null when not waiting.
+   * For the minutes waited, the same in every tab.
+   */
+  handoffWaitingSince: Timestamp.nullable().optional(),
+  /**
+   * When the server ends the wait if nobody joins (1.0.47; then `handoffEnded: "expired"` and a `conversation.updated`
+   * event). null: not waiting, or a wait without a limit (recorded outside operator hours, or asked before the upgrade).
+   */
+  handoffExpiresAt: Timestamp.nullable().optional(),
+  /**
+   * When the latest wait for a person started (1.0.47, the server's clock): the request, or asking again after a
+   * hand-back (`handoffRequestedAt` then keeps the hand-back time). `handoffExpiresAt` counts from it. Kept after the
+   * wait ends; null when nobody asked for a person.
+   */
+  handoffAskedAt: Timestamp.nullable().optional(),
+  /**
+   * When the latest request ended as `handoffEnded` says (1.0.47, the server's clock): when it was closed, ended at the
+   * limit or cancelled, or handed back. null while `handoffEnded` is null.
+   */
+  handoffEndedAt: Timestamp.nullable().optional(),
   /**
    * `assistant`: questions go to POST /runs. `human`: a person on the team is handling the
    * conversation; send messages with POST /messages and follow GET /events for replies.
@@ -593,6 +639,11 @@ export type ToolResultRequest = z.infer<typeof ToolResultRequest>;
 export const HandoffRequest = z.object({
   /** Why the visitor wants a person (optional, free text). */
   reason: Text().max(1000).optional(),
+  /**
+   * The proposal the visitor accepts (1.0.47): the id of a message with `handoffProposed`. The request then takes the
+   * proposal's reason (the visitor's words, or the model's) unless `reason` is sent. Without it: the person button.
+   */
+  proposalId: Id.optional(),
 });
 export type HandoffRequest = z.infer<typeof HandoffRequest>;
 
@@ -642,6 +693,8 @@ export const HandoffResult = z.object({
   message: z.string(),
   url: z.string().nullable(),
   requestedAt: Timestamp,
+  /** When the server ends the wait if nobody joins (1.0.47); null: no limit. As Conversation.handoffExpiresAt. */
+  expiresAt: Timestamp.nullable().optional(),
   ...HandoffParts,
   ...HandoffAvailability,
 });
@@ -751,6 +804,16 @@ export const RunEvent = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("message.suggestions"),
     data: z.object({ messageId: Id, suggestions: z.array(z.string()) }),
+  }),
+  /**
+   * The assistant offers the visitor a person instead of handing over (1.0.47, with `handoff.confirm`): show the card
+   * on message `messageId` (which then has `handoffProposed`) with these texts, in the visitor's language. Nothing was
+   * sent to the team: "yes" is POST /v1/conversations/{id}/handoff with `proposalId: messageId`; "no" sends nothing.
+   */
+  z.object({
+    ...base,
+    type: z.literal("handoff.proposed"),
+    data: z.object({ messageId: Id, question: z.string(), line: z.string(), yes: z.string(), no: z.string(), lang: z.string().optional() }),
   }),
   /** The assistant handed the conversation to a human. */
   z.object({

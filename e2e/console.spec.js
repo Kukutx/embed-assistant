@@ -914,50 +914,58 @@ test("offers an AI draft in the inbox, and says when no model can write one", as
 
 test("shows a request for a person handed over at once as such in the inbox and the transcript, with no answer to correct", async ({ page }) => {
   await signIn(page);
-  // A question, then a message that only asks for a person: handed over without a model, its answer has no text.
-  const question = "Quali sono gli orari dello sportello anagrafe?";
-  const ended = await page.evaluate(
-    async ({ widgetId, question }) => {
-      const post = (path, body, token) =>
-        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
-      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-inbox-at-once-visitor-0001" });
-      const conv = await post("/v1/conversations", {}, token);
-      const ask = async (content) => {
-        const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content }, token);
-        for (let i = 0; i < 100; i++) {
-          const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
-          if (r.status !== "queued" && r.status !== "running") return r.status;
-          await new Promise((ok) => setTimeout(ok, 50));
-        }
-        return "running";
-      };
-      return [await ask(question), await ask("Vorrei parlare con una persona dell'ufficio")];
-    },
-    { widgetId: seed().widgetId, question },
-  );
-  expect(ended).toEqual(["completed", "completed"]);
-  await openPage(page, "inbox");
-  await page.locator(".inbox-item", { hasText: "Vorrei parlare con una persona dell'ufficio" }).click();
-  const answers = page.locator(".inbox-thread .bubble.ai");
-  await expect(answers).toHaveCount(2);
-  const handed = answers.last();
-  await expect(handed.locator(".body")).toHaveText("Handed off to a person.");
-  await expect(handed.getByRole("button", { name: "Correct this answer" })).toHaveCount(0);
-  // The answer before it can still be corrected.
-  await expect(answers.first().getByRole("button", { name: "Correct this answer" })).toHaveCount(1);
-  // Its details say so too.
-  await handed.getByRole("button", { name: "Details" }).click();
-  await expect(page.locator("dialog[open]")).toContainText("Handed off to a person.");
-  await page.keyboard.press("Escape");
+  // With the confirmation off (1.0.47; with it on, the default, the same message gets the card: handoff.spec.js).
+  const { assistantId } = await adminApi(page, "GET", `/widgets/${seed().widgetId}`);
+  const { handoff } = await adminApi(page, "GET", `/assistants/${assistantId}`);
+  await adminApi(page, "PATCH", `/assistants/${assistantId}`, { handoff: { ...handoff, confirm: false } });
+  try {
+    // A question, then a message that only asks for a person: handed over without a model, its answer has no text.
+    const question = "Quali sono gli orari dello sportello anagrafe?";
+    const ended = await page.evaluate(
+      async ({ widgetId, question }) => {
+        const post = (path, body, token) =>
+          fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+        const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-inbox-at-once-visitor-0001" });
+        const conv = await post("/v1/conversations", {}, token);
+        const ask = async (content) => {
+          const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content }, token);
+          for (let i = 0; i < 100; i++) {
+            const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+            if (r.status !== "queued" && r.status !== "running") return r.status;
+            await new Promise((ok) => setTimeout(ok, 50));
+          }
+          return "running";
+        };
+        return [await ask(question), await ask("Vorrei parlare con una persona dell'ufficio")];
+      },
+      { widgetId: seed().widgetId, question },
+    );
+    expect(ended).toEqual(["completed", "completed"]);
+    await openPage(page, "inbox");
+    await page.locator(".inbox-item", { hasText: "Vorrei parlare con una persona dell'ufficio" }).click();
+    const answers = page.locator(".inbox-thread .bubble.ai");
+    await expect(answers).toHaveCount(2);
+    const handed = answers.last();
+    await expect(handed.locator(".body")).toHaveText("Handed off to a person.");
+    await expect(handed.getByRole("button", { name: "Correct this answer" })).toHaveCount(0);
+    // The answer before it can still be corrected.
+    await expect(answers.first().getByRole("button", { name: "Correct this answer" })).toHaveCount(1);
+    // Its details say so too.
+    await handed.getByRole("button", { name: "Details" }).click();
+    await expect(page.locator("dialog[open]")).toContainText("Handed off to a person.");
+    await page.keyboard.press("Escape");
 
-  // The conversation's transcript shows the same.
-  await openPage(page, "conversations");
-  await page.getByRole("button", { name: question }).first().click();
-  const turns = page.locator("dialog[open]").last().locator(".msg");
-  await expect(turns).toHaveCount(4);
-  await expect(turns.nth(3).locator(".body")).toHaveText("Handed off to a person.");
-  await expect(turns.nth(3).getByRole("button", { name: "Correct this answer" })).toHaveCount(0);
-  await expect(turns.nth(1).getByRole("button", { name: "Correct this answer" })).toHaveCount(1);
+    // The conversation's transcript shows the same.
+    await openPage(page, "conversations");
+    await page.getByRole("button", { name: question }).first().click();
+    const turns = page.locator("dialog[open]").last().locator(".msg");
+    await expect(turns).toHaveCount(4);
+    await expect(turns.nth(3).locator(".body")).toHaveText("Handed off to a person.");
+    await expect(turns.nth(3).getByRole("button", { name: "Correct this answer" })).toHaveCount(0);
+    await expect(turns.nth(1).getByRole("button", { name: "Correct this answer" })).toHaveCount(1);
+  } finally {
+    await adminApi(page, "PATCH", `/assistants/${assistantId}`, { handoff });
+  }
 });
 
 test("creates a knowledge source and finds it in the list", async ({ page }) => {

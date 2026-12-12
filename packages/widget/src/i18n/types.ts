@@ -175,16 +175,27 @@ export interface Strings {
   quotesOnly: string;
   /** Read out with the badge on the button: a person wrote while the chat was closed. */
   personUnread: string;
-  /** Handed back to the assistant while the request stays in the team's queue. */
+  /** Handed back to the assistant: the team may still pick it up, the visitor can ask again (1.0.47: no wait, no limit). */
   handoffReleased: string;
-  /** The paused text while a request for a person waits (also once handed back): the assistant does not answer, a person still can. */
+  /** The paused text while a request for a person waits (servers before 1.0.47: also once handed back): the assistant does not answer, a person still can. */
   handoffReleasedPaused: string;
   /** Handed back while the widget is paused: only what happened (the paused text under it says the rest). */
   handoffLeft: string;
   /** The same for a request closed while the widget is paused (handoffClosed invites questions the widget would refuse). */
   handoffClosedPaused: string;
-  /** After a while waiting for a person. */
-  handoffWaitLong: string;
+  /** Under the minutes waited for a person (1.0.47), while the assistant answers. */
+  handoffMeanwhile: string;
+  /** Above the input while a request for a person waits (1.0.47): `{n}`, the whole minutes waited, by the server's time. */
+  handoffWaitingFor: string;
+  /** The visitor cancelled their request for a person (1.0.47). */
+  handoffCancelled: string;
+  /** What stays of an answered card (1.0.47): the visitor asked for a person, or said No. */
+  offerYes: string;
+  offerNo: string;
+  /** The office's contacts offered when nobody joined in time (1.0.47): the contact page, a phone call, an e-mail. */
+  contactPage: string;
+  contactCall: string;
+  contactMail: string;
   /** Short fixed tag next to the assistant's name: it is an AI system. */
   aiTag: string;
   /** What the tag means, read out by screen readers and shown as a tooltip. */

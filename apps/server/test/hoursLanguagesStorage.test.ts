@@ -254,11 +254,26 @@ describe.skipIf(!DB)("storage and the admin API (postgres)", () => {
   });
 
   it("serves the same public config as 1.0.46 for widgets and assistants without anything new", async () => {
+    /**
+     * With handoff on, 1.0.47 adds the confirmation card's settings and texts (handoffConfirm.test.ts): exactly these,
+     * after what was there, so the rest stays byte for byte. With handoff off the config is unchanged.
+     */
+    const without1047 = (text: string) => {
+      const c = JSON.parse(text) as { handoff?: Record<string, unknown>; languages: Record<string, Record<string, unknown>> };
+      if (!c.handoff?.enabled) return text;
+      expect(Object.keys(c.handoff)).toEqual(["enabled", "url", "label", "confirm", "waitMinutes", "afterWait", "phone", "email"]);
+      for (const k of ["confirm", "waitMinutes", "afterWait", "phone", "email"]) delete c.handoff[k];
+      for (const l of Object.values(c.languages)) {
+        expect(Object.keys(l).at(-1)).toBe("handoff");
+        delete l.handoff;
+      }
+      return JSON.stringify(c);
+    };
     for (const [name, c] of Object.entries(PUBLIC_CASES)) {
       const a = await admin("POST", "/assistants", c.assistant, 201);
       const w = await widget(a.id, c.widget);
       expect(w.answerLanguages).toEqual({ mode: "visitor", list: [], sourceNote: false });
-      expect((await configText(w.id)).replaceAll(w.id, "WIDGET"), name).toBe(BEFORE.publicConfig[name]);
+      expect(without1047((await configText(w.id)).replaceAll(w.id, "WIDGET")), name).toBe(BEFORE.publicConfig[name]);
     }
   });
 

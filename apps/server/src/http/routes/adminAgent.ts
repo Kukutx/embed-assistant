@@ -36,7 +36,7 @@ import {
 } from "@m-ai-a/protocol";
 import { callAction, createAction, deleteAction, getAction, listActions, toAction, updateAction } from "../../actions/actions.js";
 import { generateAdminKey } from "../../auth/adminKey.js";
-import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
+import { getAssistant, insertAdminKey, proposalMark, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canReadQuotes, requireOwner, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { setLocalPasswords } from "../../auth/localPasswords.js";
@@ -50,7 +50,7 @@ import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } fr
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
 import { usageCsv, usageExport } from "../../insights/usageExport.js";
-import { unansweredRun } from "../../insights/unanswered.js";
+import { countedRun, unansweredRun } from "../../insights/unanswered.js";
 import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
@@ -460,7 +460,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "One JSON object per line: the conversation with all its messages, and when and which version of the widget's privacy notice " +
         "the visitor acknowledged in it (`privacyAcknowledgedAt`, `privacyAckVersion`; null when not). Covers conversations updated in the last `days` days, " +
-        "or, with `subjectId` (e.g. `user:123`), every conversation of that visitor or user, to answer a data access request.",
+        "or, with `subjectId` (e.g. `user:123`), every conversation of that visitor or user, to answer a data access request. " +
+        "1.0.47: an answer that offered the visitor a person (the yes/no card) has `handoffProposed: true`.",
       auth: "admin", query: ExportQuery, response: { status: 200, description: "application/x-ndjson", contentType: "application/x-ndjson" },
     },
     async (c, { query }) => {
@@ -477,16 +478,17 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
               ORDER BY updated_at DESC`.cursor(50);
             for await (const batch of cursor) {
               const ids = batch.map((b) => b.id);
-              const msgs = await sql<{ conversation_id: string; id: string; role: string; content: string; citations: unknown; feedback: string | null; feedback_comment: string | null; tool_calls: unknown; status: string; author_name: string | null; created_at: Date }[]>`
-                SELECT conversation_id, id, role, content, citations, feedback, feedback_comment, tool_calls, status, author_name, created_at
+              const msgs = await sql<{ conversation_id: string; id: string; role: string; content: string; citations: unknown; feedback: string | null; feedback_comment: string | null; tool_calls: unknown; status: string; author_name: string | null; handoff_proposed: boolean; created_at: Date }[]>`
+                SELECT conversation_id, id, role, content, citations, feedback, feedback_comment, tool_calls, status, author_name, ${proposalMark(sql)}, created_at
                 FROM messages WHERE tenant_id = ${tenantId} AND conversation_id = ANY(${ids}) ORDER BY created_at, id`;
               const byConv = new Map<string, unknown[]>();
               for (const m of msgs) {
                 const list = byConv.get(m.conversation_id) ?? [];
                 // author: the person who wrote a reply from the inbox; null for the assistant's answers and the visitor's messages.
+                // handoffProposed (1.0.47): the answer offered the visitor a person (the card), so an empty one reads as what it was.
                 list.push({
                   id: m.id, role: m.role, content: m.content, citations: m.citations, feedback: m.feedback, feedbackComment: m.feedback_comment, tools: m.tool_calls, status: m.status,
-                  author: m.author_name ? { type: "human", name: m.author_name } : null, createdAt: iso(m.created_at),
+                  author: m.author_name ? { type: "human", name: m.author_name } : null, ...(m.handoff_proposed ? { handoffProposed: true } : {}), createdAt: iso(m.created_at),
                 });
                 byConv.set(m.conversation_id, list);
               }
@@ -638,7 +640,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         () => sql<{ conversations: string; questions: string; unanswered: string; handoffs: string; up: string; down: string }[]>`
           SELECT
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS conversations,
-            (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS questions,
+            (SELECT count(*) FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${countedRun(sql)}) AS questions,
             (SELECT count(*) FROM runs r WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND ${unansweredRun(sql)}) AS unanswered,
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at >= ${from}) AS handoffs,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'up') AS up,
@@ -672,10 +674,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             SELECT cv.handoff_at IS NOT NULL AS handed,
               EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
               coalesce((SELECT ${unansweredRun(sql)} FROM runs r
-                        WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
+                        WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)} ORDER BY r.created_at DESC LIMIT 1), false) AS gap
             FROM conversations cv
             WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from}
-              AND EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed'))
+              AND EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed' AND ${countedRun(sql)}))
           SELECT count(*)::int AS engaged,
             count(*) FILTER (WHERE NOT handed AND NOT down AND NOT gap)::int AS resolved,
             count(*) FILTER (WHERE handed)::int AS handed_off,

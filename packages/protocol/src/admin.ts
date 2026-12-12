@@ -184,6 +184,12 @@ export const AnswerLanguages = z
 export type AnswerLanguages = z.infer<typeof AnswerLanguages>;
 export const DEFAULT_ANSWER_LANGUAGES: AnswerLanguages = { mode: "visitor", list: [], sourceNote: false };
 
+/** What the visitor gets when nobody joined within `waitMinutes` (1.0.47): `contacts`, the contact page, phone and e-mail of these settings. */
+export const HandoffAfterWait = z.enum(["contacts"]);
+export type HandoffAfterWait = z.infer<typeof HandoffAfterWait>;
+/** The default limit on a wait for a person, in minutes (1.0.47). */
+export const DEFAULT_HANDOFF_WAIT_MINUTES = 3;
+
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
   /** Shown to the visitor after a handoff (the main text: for visitors whose language has none in `messages`). Trimmed: blank is refused. */
@@ -202,6 +208,23 @@ export const HandoffConfig = z.object({
    * null: a localized "Support team". Omitted on update: unchanged.
    */
   agentName: VisibleLine().min(1).max(80).nullable().optional(),
+  /**
+   * Ask the visitor before passing them to a person (1.0.47): the person button, a message that only asks for a person
+   * and the model's handoff tool show a Yes/No card first, and nothing reaches the team before "Yes". Omitted on create:
+   * true; on update: unchanged. Assistants saved before 1.0.47 read as true. Always present in responses.
+   */
+  confirm: z.boolean().optional(),
+  /**
+   * How long a request waits for a person before the server ends it (1.0.47), in minutes from 1 to 60: then the visitor
+   * is told the team is busy and gets `afterWait`. Omitted on create: 3; on update: unchanged. Always present in responses.
+   */
+  waitMinutes: z.number().int().min(1).max(60).optional(),
+  /** What the visitor gets after the limit (1.0.47). Omitted on create: `contacts`; on update: unchanged. Always present in responses. */
+  afterWait: HandoffAfterWait.optional(),
+  /** The office's phone number, offered with the contacts (1.0.47); null = none. Omitted on update: unchanged. */
+  phone: z.string().trim().min(3).max(40).regex(/^\+?[0-9][0-9 ()./-]*$/, "a phone number such as +39 06 1234 5678").nullable().optional(),
+  /** The office's e-mail address, offered with the contacts (1.0.47); null = none. Omitted on update: unchanged. */
+  email: z.string().trim().toLowerCase().pipe(z.email().max(320)).nullable().optional(),
 });
 export type HandoffConfig = z.infer<typeof HandoffConfig>;
 
@@ -1942,6 +1965,23 @@ export const AdminConversation = z.object({
   waitingSince: Timestamp.nullable().optional(),
   /** The open request was recorded outside the operator hours (1.0.47): nobody could answer it then. Absent otherwise. */
   handoffOutsideHours: z.boolean().optional(),
+  /** How the latest request ended, as the visitor's Conversation says it (1.0.47: also `expired` and `cancelled`); null while waiting, handled or none. */
+  handoffEnded: z.enum(["resolved", "released", "expired", "cancelled"]).nullable().optional(),
+  /** When the server ends the wait if nobody joins (1.0.47); null: not waiting, or no limit (outside hours, or asked before the upgrade). */
+  handoffExpiresAt: Timestamp.nullable().optional(),
+  /**
+   * How long the visitor waited for the latest request that ended (1.0.47): until a person joined, or it ended at the
+   * limit, was cancelled, closed or handed back; the webhooks' `waitedSeconds`. null while waiting, without a request,
+   * and for a wait that ended before 1.0.47.
+   */
+  handoffWaitedSeconds: z.number().int().nullable().optional(),
+  /**
+   * When the visitor's latest wait for a person started (1.0.47), as the visitor's Conversation says it: the request,
+   * or asking again after a hand-back, while `waitingSince` keeps the hand-back time for the queue. The wait's limit
+   * counts from it. Kept after the wait ends (the visitor waits while `waitingSince` is set and `handoffEnded` is null);
+   * null when nobody asked for a person.
+   */
+  handoffAskedAt: Timestamp.nullable().optional(),
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),
@@ -2349,6 +2389,10 @@ export const WebhookEventType = z.enum([
   "message.completed",
   "feedback.submitted",
   "handoff.requested",
+  /** A request for a person waited `waitMinutes` without anyone joining: the server ended it (1.0.47). */
+  "handoff.expired",
+  /** The visitor cancelled a waiting request for a person (1.0.47). */
+  "handoff.cancelled",
   "source.synced",
   /** Every audit log entry, for streaming to a SIEM. */
   "audit.recorded",
@@ -3519,6 +3563,8 @@ export const RunTrace = z.object({
     isError: z.boolean().nullable(),
   })),
   handoff: z.boolean(),
+  /** The run offered the visitor a person (the Yes/No card, 1.0.47) instead of handing over. Absent otherwise. */
+  handoffProposed: z.boolean().optional(),
   guardrail: z.object({ kind: GuardrailKind, detail: z.string().nullable() }).nullable(),
   error: z.object({ code: z.string(), message: z.string().nullable() }).nullable(),
   /** Every event except text deltas, with its time from the start of the run. */

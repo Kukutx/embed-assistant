@@ -192,6 +192,8 @@ const EnvSchema = z.object({
    */
   RUN_REAPER_STALE_MS: z.coerce.number().int().min(6_000).max(600_000).default(12_000),
   RUN_REAPER_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(5_000),
+  /** How often each server ends the waits for a person past their limit (ms; 1.0.47, the assistant's handoff.waitMinutes). */
+  HANDOFF_EXPIRY_INTERVAL_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
   /** Vector search: drop passages less similar than this (cosine, 0-1; 0 = off). */
   RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),
   /** Answers that only quote passages: how much of the question a passage must cover to be quoted (0-1; 0 = off). Per assistant in its answer style. */

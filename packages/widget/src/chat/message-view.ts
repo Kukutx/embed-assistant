@@ -5,7 +5,7 @@
  */
 import type { Citation } from "@m-ai-a/protocol";
 import type { Client } from "../client.js";
-import { DOTS, I, fileLabel, h, link, markdownOptions } from "../dom.js";
+import { DOTS, I, LINK_ICONS, fileLabel, h, link, markdownOptions } from "../dom.js";
 import { clock, formatDate, maskedData } from "../format.js";
 import type { Strings } from "../i18n/types.js";
 import { webUrl } from "../links.js";
@@ -14,6 +14,7 @@ import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
 import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
+import { cardTexts } from "./human.js";
 import { handoffParts, type Handoff, type ViewMessage } from "./model.js";
 
 export interface MessageDeps {
@@ -33,6 +34,8 @@ export interface MessageDeps {
   links(): HTMLElement | null;
   /** The focus to the input box, without scrolling the page. */
   focusInput(): void;
+  /** The visitor's answer to an offer of a person (1.0.47): Yes asks for one, No sends nothing. */
+  answer(vm: ViewMessage, yes: boolean): void;
 }
 
 export class MessageView {
@@ -178,6 +181,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const done = vm.status === "complete";
   const stopped = vm.status === "cancelled";
   const last = chat.messages.at(-1) === vm;
+  // The focus in an offer's card stays where it was when the message is drawn again (its answer streams on).
+  const active = (wrap.getRootNode() as Document | ShadowRoot).activeElement;
+  const kept = vm.proposal && active && wrap.contains(active) ? (active as HTMLElement).dataset.k : undefined;
   wrap.replaceChildren();
   if (vm.role === "user") {
     wrap.appendChild(speakerLabel(env, vm));
@@ -187,15 +193,18 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     return;
   }
   if (vm.role === "notice") {
-    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    if (vm.proposal) wrap.appendChild(proposalCard(d, vm, kept));
+    else if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    else if (vm.contacts) wrap.appendChild(busyBox(env, vm.content));
     else if (vm.content) wrap.appendChild(h("div", { class: "ga-system", text: vm.content }));
     return;
   }
-  // Nothing to read (e.g. only a request for a person): its notice alone, else nothing at all.
+  // Nothing to read (e.g. only a request for a person, or an offer of one): its notice or card alone, else nothing at all.
   const blank = !vm.content && !streaming && !stopped && !vm.tools.length && !vm.confirm && !vm.error;
-  wrap.hidden = blank && !vm.handoff;
+  wrap.hidden = blank && !vm.handoff && !vm.proposal;
   if (blank) {
-    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+    if (vm.proposal) wrap.appendChild(proposalCard(d, vm, kept));
+    else if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
     return;
   }
   wrap.appendChild(speakerLabel(env, vm));
@@ -209,6 +218,10 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     wrap.appendChild(list);
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
+  // An offer of a person with the assistant's words (1.0.47): the card after them, before the line under the message; once
+  // answered, the visitor's answer in a row of its own after the whole message (one gone by leaves the words alone).
+  const offer = (vm.proposal?.open || vm.proposal?.said) && done ? proposalCard(d, vm, kept) : null;
+  const answered = offer && !vm.proposal!.open ? offer : null;
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
   const content = h("div", { class: `ga-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ga-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
@@ -224,6 +237,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
   // Never an empty box: a failed answer with no text shows only the error, a step under way (an approval card) only itself.
   if (content.firstChild) wrap.appendChild(content);
+  if (offer && !answered) wrap.appendChild(offer);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
@@ -254,6 +268,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const text = bare(vm.content);
   const repeats = !!said && text.includes(said);
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
+  // An offer of a person alone is not an answer (1.0.47): nothing to copy or rate; the assistant's words with it are.
   if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
   if (done && vm.suggestions.length && !chat.answering && last && d.nav.view !== "paused") {
     const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
@@ -264,6 +279,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     }
     wrap.appendChild(box);
   }
+  if (answered) wrap.appendChild(answered);
 }
 
 /** The answer's sources, numbered as cited in the text. */
@@ -311,7 +327,90 @@ function handoffBox(t: Strings, ho: Handoff, linkOnly?: boolean): HTMLElement {
     ...parts.map((p, i) => h("span", { class: i < parts.length - 1 ? "ga-handoff-lead" : undefined, lang: p.lang, text: p.text })),
   );
   const href = ho.url ? webUrl(ho.url) : null;
-  if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
+  // Named as the contacts at the limit name it: one link, one name.
+  if (href) box.appendChild(link(t, href, "inline", {}, t.contactPage));
+  return box;
+}
+
+/** A link's short text: its site's name (an address of mailto: by itself), breaking over lines only after . @ / and -. */
+const site = (href: string) => ((u) => breakable(u.host || u.pathname))(new URL(href));
+
+/** A contact's text, breaking over lines only after . @ / and - (never inside a word). */
+const breakable = (s: string) =>
+  s
+    .replace(/[.@/-]/g, "$&\n")
+    .split("\n")
+    .flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
+
+/**
+ * An offer of a person (1.0.47): the question, what happens, Yes and No; Escape is No. A group named by its question, so
+ * it is read once when it takes the focus (nothing else reads it out). A past offer (answered, or the conversation went
+ * on) shows only its question, as a line. `kept`: what had the focus in it before it was drawn again.
+ */
+function proposalCard(d: MessageDeps, vm: ViewMessage, kept?: string): HTMLElement {
+  const p = vm.proposal!;
+  const x = cardTexts(d.env, p.texts);
+  if (!x) return h("span");
+  // Answered: what the visitor chose, in the widget's language; else its question, in the card's.
+  if (!p.open) return h("div", { class: "ga-system", lang: p.said ? undefined : x.lang, text: p.said ? d.env.t[p.said === "y" ? "offerYes" : "offerNo"] : x.question });
+  const q = h("p", { class: "ga-propose-q", id: `ga-pq-${vm.key}`, text: x.question });
+  const line = h("p", { class: "ga-propose-line", id: `ga-pl-${vm.key}`, text: x.line });
+  // Outside operator hours: when the team is back, in the language in use (the run's texts may be in another).
+  const back = x.back ? h("p", { class: "ga-propose-line", id: `ga-pb-${vm.key}`, lang: d.env.lang, text: x.back }) : null;
+  // While Yes is sent both wait (answerOffer ignores them), still focusable: a disabled button would drop the focus.
+  const yes = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: x.yes, "aria-disabled": p.busy && "true", "data-k": "yes" });
+  const no = h("button", { class: "ga-btn", type: "button", text: x.no, "aria-disabled": p.busy && "true", "data-k": "no" });
+  const card = h(
+    "div",
+    { class: "ga-propose", role: "group", tabindex: "-1", lang: x.lang, "aria-labelledby": q.id, "aria-describedby": back ? `${line.id} ${back.id}` : line.id, "data-k": "card" },
+    h("span", { class: "ga-propose-icon", "aria-hidden": "true", html: I.person }),
+    h("div", { class: "ga-propose-body" }, q, line, back, h("div", { class: "ga-confirm-row" }, yes, no)),
+  );
+  yes.addEventListener("click", () => d.answer(vm, true));
+  no.addEventListener("click", () => d.answer(vm, false));
+  card.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || p.busy) return;
+    // No, not closing the chat.
+    e.preventDefault();
+    e.stopPropagation();
+    d.answer(vm, false);
+  });
+  const again = kept && (kept === "card" ? card : kept === "yes" ? yes : kept === "no" ? no : null);
+  // Back once the card is in place, before anything else runs (a frame later, a change in between saw no focus to keep).
+  if (again) queueMicrotask(() => again.isConnected && again.focus({ preventScroll: true }));
+  else if (p.focus)
+    // The person button's card, once on screen (not before: the message may be drawn again first).
+    requestAnimationFrame(() => {
+      if (!card.isConnected || !p.focus) return;
+      p.focus = false;
+      card.focus({ preventScroll: true });
+    });
+  return card;
+}
+
+/** The text when nobody joined within the limit, and the office's contacts from the settings (1.0.47), each a button. */
+function busyBox(env: Env, text: string): HTMLElement {
+  const t = env.t;
+  const ho = env.cfg?.handoff;
+  const items: [icon: string, label: string, detail: (Node | string)[], href: string][] = [];
+  if (ho?.afterWait === "contacts") {
+    const page = webUrl(ho.url);
+    // The page by its site's name: a long path would take lines.
+    if (page) items.push(["link", t.contactPage, site(page), page]);
+    // Phone and e-mail as the server checked them when they were saved.
+    if (ho.phone) items.push(["phone", t.contactCall, [ho.phone], `tel:${ho.phone.replace(/[^\d+]/g, "")}`]);
+    if (ho.email) items.push(["mail", t.contactMail, breakable(ho.email), `mailto:${ho.email}`]);
+  }
+  const box = h("div", { class: "ga-handoff ga-busy" }, h("span", { text }));
+  if (items.length) {
+    const list = h("div", { class: "ga-links" });
+    for (const [icon, label, detail, href] of items) {
+      const a = link(t, href, "card", { class: "ga-link-card" }, h("span", { class: "ga-link-text" }, h("b", { text: label }), h("span", { class: "ga-link-detail", dir: "ltr" }, ...detail)));
+      a.insertAdjacentHTML("afterbegin", LINK_ICONS[icon]!);
+      list.appendChild(a);
+    }
+    box.appendChild(list);
+  }
   return box;
 }
 

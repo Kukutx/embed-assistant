@@ -244,7 +244,8 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
         modelAlias: "agent",
         sourceIds: [src.id],
         actionIds: [status.id, cancel.id],
-        handoff: { enabled: true, message: "Our team will email you.", url: "https://shop.example/contact", label: null },
+        // Handed over without asking first (1.0.47 `confirm: false`): the handoff and its webhook are tested here.
+        handoff: { enabled: true, message: "Our team will email you.", url: "https://shop.example/contact", label: null, confirm: false },
         redactPii: true,
       }),
       201,
@@ -255,7 +256,16 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     widgetId = w.widget.id;
     identitySecret = w.identitySecret;
     const cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`), 200);
-    expect(cfg.handoff).toEqual({ enabled: true, url: "https://shop.example/contact", label: null });
+    expect(cfg.handoff).toEqual({
+      enabled: true,
+      url: "https://shop.example/contact",
+      label: null,
+      confirm: false,
+      waitMinutes: 3,
+      afterWait: "contacts",
+      phone: null,
+      email: null,
+    });
   });
 
   it("calls a server action with signed requests and secret headers", async () => {
