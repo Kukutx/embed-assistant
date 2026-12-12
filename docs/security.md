@@ -67,14 +67,14 @@ style-src   'self'
 ```
 
 - `script-src`: `loader.js` and the chat UI it loads on first use (`assistant.<hash>.js`), both from the assistant
-  server. With nonces instead of hosts, put the nonce on the loader's `<script>`: the loader gives it to the script
+  server, and for a widget with a button style or hint setting of 1.0.47 `launcher.<hash>.js`, loaded with the button. With nonces instead of hosts, put the nonce on the loader's `<script>`: the loader gives it to the script
   it adds (with `'strict-dynamic'` that script is trusted anyway). An inline `window.MAiAConfig = …`
   needs the nonce too, or use `data-*` attributes.
 - `connect-src`: the API and the streamed answers (`fetch`, no WebSocket), and the widget's texts in the visitor's
   language (`i18n/<code>.json`, next to `loader.js`). Blocked, the widget's own texts show in English.
 - `img-src`: `blob:` for images the visitor attaches (and attachments shown again), plus the host of the widget's
-  own icon (`iconUrl`), if it has one: the assistant server itself when the icon is the organization's logo
-  (`GET /v1/widgets/{id}/logo`). Built-in icons are inline SVG; a blocked image falls back to one.
+  own icon (`iconUrl`) and of its moving image (`iconUrlAnimated`), if it has them: the assistant server itself when
+  the icon is the organization's logo (`GET /v1/widgets/{id}/logo`). Built-in icons are inline SVG; a blocked image falls back to one.
 - `style-src`: nothing for the widget, see below. No `font-src` (the widget downloads no fonts), no `frame-src`.
 
 ### Is `'unsafe-inline'` needed for styles?

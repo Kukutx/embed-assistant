@@ -200,6 +200,12 @@ export const PublicWidgetConfig = z.object({
     address: z.enum(["formal", "informal"]).optional(),
   }),
   theme: WidgetTheme,
+  /**
+   * `true` when `theme` carries a button setting of 1.0.47 that changes something (`launcherStyle`, `launcherSize`,
+   * `teaserMode`, `teaserOnHover`, `iconUrlAnimated`; one at the value that changes nothing is left out of `theme`):
+   * the loader fetches the file that draws them. Absent otherwise and on older servers.
+   */
+  launcherLook: z.literal(true).optional(),
   /** The widget's language as saved (its language alone: `pt-BR` saved before 1.0.43 reads `pt`); null = auto. */
   defaultLocale: z.string().nullable(),
   /**

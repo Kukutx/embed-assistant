@@ -14,6 +14,7 @@ import { answerLanguagesOf, getAssistant, handoffOf, pauseOf, styleOf, widgetLoc
 import { messages } from "../../i18n/messages.js";
 import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
+import { launcherLookOf } from "../../lib/launcherLook.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
@@ -85,6 +86,11 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const address = styleOf(assistant).address;
       const answerLanguages = answerLanguagesOf(widget);
+      // The button settings of 1.0.47 that change something, and the loader's one flag to fetch their file. A rotating
+      // hint has questions to show when a visitor may ask (not signed-in only) and a language lists one now (the lists
+      // hold only those of the answer mode).
+      const asks = widget.access !== "signed-in" && [lists.main, ...Object.values(lists.texts)].some((v) => !!v.suggestions?.some((q) => q.trim()));
+      const look = launcherLookOf(await publicTheme(widget), lists.texts, asks, pause?.mode ?? null);
       // With handoff on (1.0.47): asking first, the limit on a wait and what follows it, and the card's texts per language.
       const handoff = handoffOf(assistant.handoff);
       const languages = handoff.enabled
@@ -101,7 +107,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           disclaimer: local.assistant.disclaimer,
           ...(address && address !== "default" ? { address } : {}),
         },
-        theme: await publicTheme(widget),
+        theme: look.theme,
+        ...(look.look ? { launcherLook: true as const } : {}),
         defaultLocale: widgetLocaleOf(widget),
         mainLocale: local.mainLocale,
         texts: lists.texts,

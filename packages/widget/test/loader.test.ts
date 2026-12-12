@@ -438,8 +438,19 @@ describe("loader, a paused widget (1.0.45)", () => {
     await vi.waitFor(() => expect(app.ctx()).toBeDefined());
   });
 
-  it("with the notice, an older server (no field) and a widget that runs: the button and the hint as before", async () => {
-    for (const paused of [{ mode: "notice" }, undefined, null]) {
+  it("with the notice: the button without the hint (1.0.47), which would invite a question nothing answers", async () => {
+    sessionStorage.clear();
+    config = withTeaser({ mode: "notice" });
+    await load({ "data-widget-id": "wgt_1" });
+    expect(launcher().hidden).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(teaser()).toBeNull();
+    // Not marked as shown: it shows on the first page after the pause ends.
+    expect(sessionStorage.getItem("m-ai-a:teaser:wgt_1")).toBeNull();
+  });
+
+  it("an older server (no field) and a widget that runs: the button and the hint as before", async () => {
+    for (const paused of [undefined, null]) {
       api()?.destroy();
       document.head.innerHTML = "";
       // The hint shows once per tab.
