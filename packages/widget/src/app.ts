@@ -1408,20 +1408,21 @@ class App {
 
   /**
    * A message drawn again or removed (`change`) that had the focus and lost it (a card answered or gone by): the focus stays
-   * in the panel, on the input, or after a tap on the conversation (no keyboard opens over it). Checked once the message is
-   * drawn, which puts the focus back where it was in a card still open.
+   * in the panel, on the input, or after a tap on the conversation (no keyboard opens over it). At once for a message
+   * removed (keys typed right after the click go into the input), else once the message is drawn, which puts the focus
+   * back where it was in a card still open.
    */
   private keepFocus(change: () => void) {
     const root = this.ctx.root;
     // A widget taken off the page (destroy) keeps nothing.
     const had = !!this.panel?.isConnected && this.panel.contains(root.activeElement);
     change();
-    if (had)
-      requestAnimationFrame(() => {
-        if (root.activeElement) return;
-        if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
-        else this.composer.focus();
-      });
+    const back = () => {
+      if (root.activeElement) return;
+      if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
+      else this.composer.focus();
+    };
+    if (had) back(), requestAnimationFrame(back);
   }
 
   /** An error or notice above the composer (in every view), announced at once. */

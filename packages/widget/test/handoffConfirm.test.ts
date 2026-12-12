@@ -287,6 +287,22 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("the input has the focus as soon as the card goes, not a frame later: keys typed at once after No or Escape go into it", async () => {
+    server();
+    const w = tab();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.card());
+    w.button(HO.no)!.focus();
+    w.button(HO.no)!.click();
+    // In the same task as the click: no frame in between.
+    expect([w.card(), w.root.activeElement]).toEqual([null, w.$(".ga-input")]);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.card());
+    w.card()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
+    expect([w.card(), w.root.activeElement]).toEqual([null, w.$(".ga-input")]);
+  });
+
   it("a typed request: the run's card on the assistant's message; Yes sends the proposal's id", async () => {
     const proposal = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "", citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
     const s = server({
