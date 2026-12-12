@@ -11,6 +11,19 @@ export interface Chunk {
  */
 export const CHUNKER_VERSION = 3;
 
+/** The heading each page of a PDF is put under (extract.ts), so a passage's heading path says its page. */
+export const pdfPageHeading = (n: number) => `Page ${n}`;
+const PDF_PAGE = /^Page (\d+)$/u;
+
+/** The page of a PDF a passage is on: the part of its heading path that pdfPageHeading wrote; null for none. */
+export function pdfPageOf(heading: string | null | undefined): number | null {
+  for (const part of heading?.split(" › ") ?? []) {
+    const m = PDF_PAGE.exec(part.trim());
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 const TARGET = 1100;
 const MAX = 1600;
 /** A piece shorter than this is not left as a passage of its own before a sentence that does not fit beside it. */

@@ -22,7 +22,7 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson, onlyAsksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, filesCharBudget, streamedMarks, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -484,6 +484,8 @@ export class RunExecutor {
     const t = messages(language);
     let slot = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Sends the text held back for its source numbers, while it may still go (not after a blocked term). */
+    let sendRest: (() => Promise<void>) | null = null;
     // Knowledge search with the reranker's time counted.
     const searchModels = models.reranker ? (Object.create(models, { reranker: { value: timedReranker(models.reranker, timings) } }) as ModelRegistry) : models;
 
@@ -769,16 +771,21 @@ export class RunExecutor {
       /** When the first piece of text was sent. */
       let firstFlush = 0;
       const messageId = assistantMsg.id;
-      const flush = async () => {
+      // Sent with the source numbers it will be stored with (one per page), so the numbers shown do not change at the end.
+      // Read again from each step: the answer stored is the text after the last tool call.
+      let marks = streamedMarks(() => cited ?? sources);
+      /** `all`: also a tail whose numbers can still change (the step or the answer ends). */
+      const flush = async (all = false) => {
         if (flushTimer) clearTimeout(flushTimer);
         flushTimer = null;
-        if (!pending) return;
-        const chunk = pending;
+        const chunk = marks.take(pending, all);
         pending = "";
+        if (!chunk) return;
         lastFlush = Date.now();
         firstFlush ||= lastFlush;
         await send("message.delta", { messageId, text: chunk });
       };
+      sendRest = () => flush(true);
       const push = async (t: string) => {
         firstTokenMs ??= Date.now() - started;
         text += t;
@@ -836,7 +843,11 @@ export class RunExecutor {
           if (chunk.type === "text") {
             const piece = (!sepSent && sep ? sep : "") + chunk.text;
             // Check before sending, so a blocked term in this chunk never reaches the visitor.
-            if (g.checkAnswers && (answerTerm = watch.push(piece))) break;
+            if (g.checkAnswers && (answerTerm = watch.push(piece))) {
+              // Nor what was held back before it.
+              sendRest = null;
+              break;
+            }
             sepSent = true;
             stepText += chunk.text;
             await push(piece);
@@ -854,7 +865,8 @@ export class RunExecutor {
           }
         }
         if (!calls.length || refused || answerTerm) break;
-        await flush();
+        await flush(true);
+        marks = streamedMarks(() => cited ?? sources);
         transcript.push({ role: "assistant", content: stepText, toolCalls: calls, ...(raw ? { raw } : {}) });
         const results: ToolResult[] = [];
         for (const call of calls) {
@@ -880,7 +892,8 @@ export class RunExecutor {
         await sql`UPDATE runs SET guardrail = 'answer_term', guardrail_detail = ${answerTerm} WHERE id = ${job.runId}`;
         metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
       } else if (refused && !text.trim()) await push(t.refusal);
-      await flush();
+      // Stopped by a blocked term: nothing more of the text goes out.
+      await flush(!answerTerm);
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
       // Refusals cite nothing, even when the model numbered sources in them. Stored, sent and shown with loose numbers
@@ -1007,6 +1020,8 @@ export class RunExecutor {
           if (ended) {
             usageCounted = true;
             this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : err);
+            // The text held back for its numbers goes out first: the widget keeps what is stored.
+            if (assistantMsg && !answered) await sendRest?.().catch(() => {});
             // A complete answer stays as it is (the run ended while adding suggestions).
             // Stored without citations, so without their markers too.
             if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, citedAnswer(text, passages, false).text, [], cancelled ? "cancelled" : "failed");

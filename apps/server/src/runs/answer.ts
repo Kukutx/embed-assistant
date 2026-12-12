@@ -16,7 +16,7 @@ import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels, quotesQueryOf, turnPassages } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, sourcesBlock, trimHistory, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, citedAnswer, citedPassages, sourcesBlock, trimHistory, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -48,6 +48,8 @@ export interface AnswerInput {
 export interface AnswerResult {
   answer: string;
   citations: Citation[];
+  /** Every passage the answer cites, one each, before passages of one page become one citation (citedPassages). */
+  cited: Citation[];
   sources: SourcePassage[];
   guardrail: { kind: GuardrailKind; detail: string } | null;
   /** The model asked to hand over to a person. */
@@ -128,6 +130,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const result = (over: Partial<AnswerResult>): AnswerResult => ({
     answer: "",
     citations: [],
+    cited: [],
     sources: [],
     guardrail: null,
     handoff: false,
@@ -250,5 +253,5 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   // A refusal cites nothing, even when the model numbered sources in it.
   // As a widget answer is stored: loose numbers as markers, without markers that name no citation.
   const { text: answer, citations } = citedAnswer(text, cited ?? sources, !refused);
-  return result({ answer: answer.trim(), citations, sources, handoff, refused, deploymentId, model });
+  return result({ answer: answer.trim(), citations, cited: citedPassages(text, cited ?? sources, !refused), sources, handoff, refused, deploymentId, model });
 }
