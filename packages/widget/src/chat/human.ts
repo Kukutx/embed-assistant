@@ -212,10 +212,15 @@ export class Human {
       this.closeOffers();
     }
     this.waiting = waiting;
-    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
-    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
+    this.times(conv);
     this.sync();
     this.d.view.syncHandoff();
+  }
+
+  /** Since when the visitor waits and until when, as the server says (none: not waiting, or no limit). */
+  private times(conv: Conversation) {
+    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
+    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
   }
 
   /** The text when nobody joined within the limit (the server's, in the language in use). */
@@ -313,8 +318,7 @@ export class Human {
           this.mode !== "human" &&
           (ended === undefined ? !this.chat.messages.some((m) => m.author) : ended === null || ended === "released");
     this.askedAt = askedAt(conv);
-    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
-    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
+    this.times(conv);
     for (const m of this.chat.messages) if (m.proposal) Object.assign(m.proposal, { open: this.offered(m), said: this.said(m) });
     this.missedEnd(conv);
     this.sync();
@@ -365,9 +369,12 @@ export class Human {
     this.chat.append(localMessage("notice", "", { proposal: { open: true, focus: true } }));
   }
 
-  /** The visitor said No to an offer (or pressed Escape): nothing is sent. */
+  /**
+   * The visitor said No to an offer (or pressed Escape): nothing is sent. A Yes another tab kept for it stays: a person
+   * was asked (its event may not be here yet).
+   */
   decline(vm: ViewMessage) {
-    this.closeOffer(vm, "n");
+    this.closeOffer(vm, this.said(vm) || "n");
   }
 
   /** The visitor's answers to offers kept in this browser: `y` or `n`, then the message's id. */
@@ -406,6 +413,15 @@ export class Human {
   /** Every open offer closes: a person was asked for or joined, or the visitor moved on. */
   closeOffers() {
     for (const m of [...this.chat.messages]) if (m.proposal?.open) this.closeOffer(m);
+  }
+
+  /**
+   * Another tab kept an answer: an offer answered there shows that answer here too, open, gone by meanwhile (that tab's
+   * wait may come first) or answered No (that tab's Yes, sent before, was taken). A Yes taken stays, and is kept again
+   * over a No: a person was asked. An offer whose answer is not kept (none, or pushed out by newer ones) keeps what it shows.
+   */
+  answersKept() {
+    for (const m of this.chat.messages) if (m.proposal && this.said(m) && this.said(m) !== m.proposal.said) this.closeOffer(m, m.proposal.said === "y" ? "y" : undefined);
   }
 
   /** A new conversation: the assistant answers, nobody asked for. */

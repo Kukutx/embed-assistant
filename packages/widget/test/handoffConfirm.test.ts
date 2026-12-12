@@ -287,6 +287,22 @@ describe("asking before passing the visitor to a person (1.0.47)", () => {
     expect(w.person()!.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("the input has the focus as soon as the card goes, not a frame later: keys typed at once after No or Escape go into it", async () => {
+    server();
+    const w = tab();
+    await until(() => w.person()?.hidden === false);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.card());
+    w.button(HO.no)!.focus();
+    w.button(HO.no)!.click();
+    // In the same task as the click: no frame in between.
+    expect([w.card(), w.root.activeElement]).toEqual([null, w.$(".ga-input")]);
+    w.person()!.click();
+    await until(() => w.root.activeElement === w.card());
+    w.card()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
+    expect([w.card(), w.root.activeElement]).toEqual([null, w.$(".ga-input")]);
+  });
+
   it("a typed request: the run's card on the assistant's message; Yes sends the proposal's id", async () => {
     const proposal = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "", citations: [], status: "complete", feedback: null, createdAt: iso(-1000), handoffProposed: true };
     const s = server({
@@ -1057,4 +1073,257 @@ describe("the model's offer answered (1.0.47)", () => {
     expect(w.$(".ga-msg-assistant .ga-system")!.textContent).toBe(IT.offerYes);
     expect(order()).toEqual(["ga-meta", "ga-actions", "ga-system"]);
   });
+});
+
+describe("two tabs of one browser, and the pointer that answers (1.0.47)", () => {
+  const STORED = { "m-ai-a:wgt_1:conversation": "conv_1" };
+  const message = (id: string, role: string, createdAt: string, more: Json = {}): Json => ({ id, conversationId: "conv_1", role, content: "", citations: [], status: "complete", feedback: null, createdAt, ...more });
+  const question = message("msg_u", "user", OLD, { content: "Mi serve un certificato" });
+  // The card alone (a typed request's): gone by, it leaves its question as a line.
+  const offer = message("msg_a", "assistant", iso(-60_000), { handoffProposed: true });
+  const taken = () => json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) });
+  const waitingNow = () => ({ handoffRequestedAt: iso(-1000), handoffAskedAt: iso(-1000), handoffWaitingSince: iso(-1000), handoffExpiresAt: iso(179_000) });
+  /** What the browser tells the other tabs when one keeps an answer (here every tab hears it: harmless for the one that wrote). */
+  const KEY = "m-ai-a:wgt_1:offers";
+  const answersKept = () => window.dispatchEvent(Object.assign(new Event("storage"), { key: KEY }));
+  const line = (w: Tab) => w.$(".ga-msg-assistant .ga-system")?.textContent ?? null;
+  /** Two tabs on one conversation with the assistant's offer open; each request for a person answers as `requests` says, in turn. */
+  async function twoTabs(requests: (() => Promise<Response>)[]) {
+    vi.stubGlobal("localStorage", memoryStorage(STORED));
+    let n = 0;
+    const s = server({
+      conversation: conv(),
+      messages: [question, offer],
+      route: (path, method) => (path === "/v1/conversations/conv_1/handoff" && method === "POST" ? requests[n++]!() : undefined),
+    });
+    const a = tab();
+    const b = tab();
+    await until(() => a.button(HO.yes) && b.button(HO.yes) && s.follows.length >= 2);
+    // Two tabs in one document here: no focus in either (happy-dom's ShadowRoot.activeElement throws when it is in the
+    // other one's shadow root, where a browser says null). The e2e test runs two real pages.
+    for (const w of [a, b])
+      try {
+        (w.root.activeElement as HTMLElement | null)?.blur();
+      } catch {
+        /* the focus is in the other one */
+      }
+    return { s, a, b };
+  }
+  /** A request held until `release`. */
+  const held = () => {
+    let release!: () => void;
+    const done = new Promise<void>((r) => (release = r));
+    return { done, release };
+  };
+
+  it("Yes taken in tab A, whose wait reached tab B before A kept the answer: B shows A's line, without a reload", async () => {
+    const h = held();
+    const { s, a, b } = await twoTabs([() => h.done.then(taken)]);
+    a.button(HO.yes)!.click();
+    await until(() => s.handoffs().length === 1);
+    s.update(waitingNow());
+    await until(() => !b.card());
+    // B saw the wait before the answer: the offer went by.
+    expect(line(b)).toBe(HO.question);
+    h.release();
+    await until(() => a.$(".ga-handoff"));
+    answersKept();
+    await tick(80);
+    expect({ a: line(a), b: line(b) }).toEqual({ a: IT.offerYes, b: IT.offerYes });
+  });
+
+  it("Yes taken in tab A before its wait reached tab B: both show the line", async () => {
+    const { s, a, b } = await twoTabs([async () => taken()]);
+    a.button(HO.yes)!.click();
+    await until(() => a.$(".ga-handoff"));
+    answersKept();
+    s.update(waitingNow());
+    await until(() => !b.card());
+    await tick(80);
+    expect({ a: line(a), b: line(b) }).toEqual({ a: IT.offerYes, b: IT.offerYes });
+  });
+
+  it("No in tab A closes the same offer in tab B with A's line", async () => {
+    const { a, b } = await twoTabs([]);
+    a.button(HO.no)!.click();
+    await until(() => !a.card());
+    answersKept();
+    await until(() => !b.card());
+    expect({ a: line(a), b: line(b) }).toEqual({ a: IT.offerNo, b: IT.offerNo });
+  });
+
+  it("the offer gone by because a wait started elsewhere (nothing kept for it): another answer kept leaves its question line", async () => {
+    const { s, a, b } = await twoTabs([]);
+    s.update(waitingNow());
+    await until(() => !a.card() && !b.card());
+    localStorage.setItem("m-ai-a:wgt_1:offers", JSON.stringify(["nmsg_old"]));
+    answersKept();
+    await tick(80);
+    expect({ a: line(a), b: line(b) }).toEqual({ a: HO.question, b: HO.question });
+  });
+
+  for (const status of [500, 429]) {
+    it(`Yes in tab A fails (${status}) after tab B's Yes was taken: A waits as B asked, with B's line and no failure to retry`, async () => {
+      const h = held();
+      const failed = json({ error: { code: status === 429 ? "rate_limited" : "internal", message: "no" } }, status);
+      const { s, a, b } = await twoTabs([() => h.done.then(() => failed), async () => taken()]);
+      a.button(HO.yes)!.click();
+      await until(() => s.handoffs().length === 1);
+      b.button(HO.yes)!.click();
+      await until(() => b.$(".ga-handoff"));
+      answersKept();
+      s.update(waitingNow());
+      await until(() => !a.waitBar().hidden);
+      // Not even for a moment: an alert put in and taken out is still read out.
+      let alerted = false;
+      new MutationObserver((records) => (alerted ||= records.some((r) => [...r.addedNodes].some((n) => (n as Element).classList?.contains("ga-banner"))))).observe(a.root, { childList: true, subtree: true });
+      h.release();
+      await tick(150);
+      expect({ aLine: line(a), bLine: line(b), aWaiting: !a.waitBar().hidden, alerted, aPerson: a.person()!.getAttribute("aria-label") }).toEqual({
+        aLine: IT.offerYes,
+        bLine: IT.offerYes,
+        aWaiting: true,
+        alerted: false,
+        aPerson: IT.handoffRequested,
+      });
+    });
+  }
+
+  it("a control: Yes fails in one tab while nothing waits: the failure shows", async () => {
+    const failed = json({ error: { code: "internal", message: "no" } }, 500);
+    const { a } = await twoTabs([async () => failed]);
+    a.button(HO.yes)!.click();
+    await until(() => a.$(".ga-banner"));
+    expect(a.$(".ga-banner")!.textContent).toContain(IT.handoffFailed);
+  });
+
+  it("Yes fails at once in tab A, then tab B's Yes is taken: A's failure goes once the visitor waits", async () => {
+    const failed = json({ error: { code: "internal", message: "no" } }, 500);
+    const { s, a, b } = await twoTabs([async () => failed, async () => taken()]);
+    a.button(HO.yes)!.click();
+    await until(() => a.$(".ga-banner"));
+    b.button(HO.yes)!.click();
+    await until(() => b.$(".ga-handoff"));
+    answersKept();
+    s.update(waitingNow());
+    await until(() => !a.waitBar().hidden);
+    await tick(80);
+    expect({ aBanner: a.$(".ga-banner")?.textContent ?? null, aLine: line(a), aPerson: a.person()!.getAttribute("aria-label") }).toEqual({
+      aBanner: null,
+      aLine: IT.offerYes,
+      aPerson: IT.handoffRequested,
+    });
+  });
+
+  it("No in tab B while tab A's Yes is on its way, then A's is taken: both show Yes, as a reload would", async () => {
+    const h = held();
+    const { s, a, b } = await twoTabs([() => h.done.then(taken)]);
+    a.button(HO.yes)!.click();
+    await until(() => s.handoffs().length === 1);
+    b.button(HO.no)!.click();
+    await until(() => !b.card());
+    answersKept();
+    await until(() => !a.card());
+    // Meanwhile A shows B's answer, until its own is taken.
+    expect(line(a)).toBe(IT.offerNo);
+    h.release();
+    await until(() => a.$(".ga-handoff"));
+    answersKept();
+    await tick(80);
+    expect({ a: line(a), b: line(b), kept: localStorage.getItem(KEY) }).toEqual({ a: IT.offerYes, b: IT.offerYes, kept: JSON.stringify(["ymsg_a"]) });
+  });
+
+  describe("one tab, and answers kept by another", () => {
+    const keptElsewhere = (answers: string[]) => {
+      localStorage.setItem(KEY, JSON.stringify(answers));
+      answersKept();
+    };
+    async function one() {
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      server({ conversation: conv(), messages: [question, offer] });
+      const w = tab();
+      await until(() => w.button(HO.yes));
+      return w;
+    }
+
+    it("the card has the focus and another tab answers it: its line, nothing read out, the focus on the input", async () => {
+      const w = await one();
+      listen(w);
+      w.button(HO.yes)!.focus();
+      keptElsewhere(["ymsg_a"]);
+      await until(() => !w.card());
+      await tick(150);
+      expect({ line: line(w), said: w.said.filter(Boolean), focus: w.root.activeElement }).toEqual({ line: IT.offerYes, said: [], focus: w.$(".ga-input") });
+    });
+
+    it("answered here, then its answer leaves what is kept (newer answers, or none): the line stays", async () => {
+      const w = await one();
+      w.button(HO.no)!.click();
+      await until(() => !w.card());
+      keptElsewhere(Array.from({ length: 20 }, (_, i) => `ymsg_x${i}`));
+      await tick(50);
+      expect(line(w)).toBe(IT.offerNo);
+      localStorage.removeItem(KEY);
+      answersKept();
+      await tick(50);
+      expect(line(w)).toBe(IT.offerNo);
+    });
+
+    it("another message's answer kept elsewhere leaves the open card open", async () => {
+      const w = await one();
+      keptElsewhere(["nmsg_other"]);
+      await tick(50);
+      expect(!!w.button(HO.yes)).toBe(true);
+    });
+
+    // A «No» never replaces a «Sì» that was taken: a person was asked.
+    async function waitingAfterYes() {
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      const s = server({ conversation: conv(), messages: [question, offer] });
+      const w = tab();
+      await until(() => w.button(HO.yes) && s.follows.length === 1);
+      return { s, w };
+    }
+
+    it("this tab's Yes was taken, then another tab keeps No for the same offer: the line stays Yes, and Yes is kept again", async () => {
+      const { w } = await waitingAfterYes();
+      w.button(HO.yes)!.click();
+      await until(() => w.$(".ga-handoff") && !w.waitBar().hidden);
+      keptElsewhere(["nmsg_a"]);
+      await tick(80);
+      expect({ waiting: !w.waitBar().hidden, line: line(w), kept: localStorage.getItem(KEY) }).toEqual({ waiting: true, line: IT.offerYes, kept: JSON.stringify(["ymsg_a"]) });
+    });
+
+    it("No pressed here just after another tab kept its taken Yes (its event not here yet): Yes stays kept and shows", async () => {
+      const { s, w } = await waitingAfterYes();
+      localStorage.setItem(KEY, JSON.stringify(["ymsg_a"]));
+      w.button(HO.no)!.click();
+      answersKept();
+      s.update(waitingNow());
+      await until(() => !w.waitBar().hidden);
+      await tick(80);
+      expect({ kept: localStorage.getItem(KEY), line: line(w) }).toEqual({ kept: JSON.stringify(["ymsg_a"]), line: IT.offerYes });
+    });
+  });
+
+  // The focus once the card goes: the input after a mouse, the conversation after a finger or a pen (no keyboard opens).
+  for (const [pointerType, where] of [["mouse", ".ga-input"], ["touch", ".ga-body"], ["pen", ".ga-body"]] as const) {
+    it(`the person button's card answered Yes with a ${pointerType}: the focus goes to ${where === ".ga-input" ? "the input" : "the conversation"}`, async () => {
+      const press = (el: Element) => {
+        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true, pointerType }));
+        el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, composed: true, pointerType }));
+        (el as HTMLElement).click();
+      };
+      const s = server({ conversation: conv(), messages: [question] });
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      const w = tab();
+      await until(() => w.person()?.hidden === false && s.follows.length === 1);
+      press(w.person()!);
+      await until(() => w.button(HO.yes));
+      press(w.button(HO.yes)!);
+      await until(() => w.$(".ga-handoff"));
+      await tick(80);
+      expect(w.root.activeElement).toBe(w.$(where));
+    });
+  }
 });
