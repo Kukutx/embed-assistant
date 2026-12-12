@@ -158,6 +158,8 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
    * under it) draws the white circle and the ring.
    */
   const fitted = new WeakSet<HTMLImageElement>();
+  /** The circle and the ring follow the picture on the button (the still one or the moving one). */
+  const frame = () => launcher.classList.toggle("ga-l-fit", !!launcher.querySelector(".ga-look-img.ga-fit"));
   function fit(img: HTMLImageElement) {
     if (fitted.has(img)) return;
     fitted.add(img);
@@ -167,7 +169,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       const m = Math.min(w, h) / Math.max(w, h);
       // Its diagonal on the circle inside the ring.
       if (m < 0.95) img.classList.add("ga-fit"), img.style.setProperty("--ga-fit", (1 / Math.hypot(1, m)).toFixed(3));
-      launcher.classList.toggle("ga-l-fit", m < 0.95);
+      frame();
     };
     if (img.complete) go();
     else img.addEventListener("load", go, { once: true });
@@ -209,6 +211,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
         moving.src = movingUrl!;
       }
     } else if (!on && moving.isConnected) moving.replaceWith(rest!);
+    frame();
   }
   if (movingUrl && !still && launcher.querySelector(".ga-look-img")) {
     const img = document.createElement("img");
@@ -389,10 +392,19 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     launcher.focus();
     back = false;
   };
-  // A hint's × (the loader's too) pressed without a pointer: Enter, Space, a screen reader.
-  root.addEventListener("click", (e) => {
-    if (!(e as MouseEvent).detail && (e.target as Element).closest?.(".ga-teaser-close")) give();
-  });
+  // A hint's × (the loader's too) pressed without a pointer (Enter, Space, a screen reader) with the focus in the hint:
+  // seen before the × removes the hint, the focus given after. A click leaves the focus as it was.
+  let x = false;
+  root.addEventListener(
+    "click",
+    (e) =>
+      (x =
+        !(e as MouseEvent).detail &&
+        !!(e.target as Element).closest?.(".ga-teaser-close") &&
+        !!(root.activeElement as Element | null)?.closest(".ga-teaser")),
+    true,
+  );
+  root.addEventListener("click", () => x && give());
 
   // The pointer on the button plays the moving image (the visitor's own action) and, with hover, shows the greeting;
   // so does keyboard focus. A touch is a tap, not a hover: it opens the chat.

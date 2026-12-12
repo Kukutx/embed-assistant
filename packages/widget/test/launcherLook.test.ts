@@ -921,6 +921,76 @@ describe("after the review of 1.0.47", () => {
     }
   });
 
+  it("the white circle and the ring follow the picture on the button, still or moving, either one not square", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    recordingApp();
+    const sized = (img: HTMLImageElement, [w, h]: readonly number[]) =>
+      Object.defineProperties(img, { naturalWidth: { value: w }, naturalHeight: { value: h }, complete: { value: true } });
+    const framed = () => launcher().classList.contains("ga-l-fit");
+    const TALL = [80, 96] as const;
+    const SQUARE = [96, 96] as const;
+    for (const style of ["avatar", "avatar-capsule"])
+      for (const [still, moving] of [
+        [TALL, SQUARE],
+        [SQUARE, TALL],
+      ]) {
+        const what = `${style}, still ${still}, moving ${moving}`;
+        lookMode = "hold";
+        images = [];
+        await load({ launcherStyle: style, launcherLabel: "Chiedi a noi", iconUrl: STILL, iconUrlAnimated: MOVING });
+        sized(launcher().querySelector("img")!, still);
+        release();
+        await settle();
+        expect(framed(), what).toBe(still == TALL);
+        const img = images.find((i) => i.src == MOVING)!;
+        sized(img, moving);
+        img.onload!(new Event("load"));
+        await settle();
+        expect(buttonImage(), what).toBe(MOVING);
+        expect(framed(), `${what}: moving`).toBe(moving == TALL);
+        await vi.advanceTimersByTimeAsync(MOTION_MS + 50);
+        expect(buttonImage(), what).toBe(STILL);
+        expect(framed(), `${what}: after the motion`).toBe(still == TALL);
+        pointer(launcher(), "pointerenter");
+        expect(buttonImage(), what).toBe(MOVING);
+        expect(framed(), `${what}: on hover`).toBe(moving == TALL);
+        pointer(launcher(), "pointerleave");
+        expect(buttonImage(), what).toBe(STILL);
+        expect(framed(), `${what}: after the hover`).toBe(still == TALL);
+        api().destroy();
+      }
+  });
+
+  it("a hint's × gives the focus to the button only when pressed without a pointer with the focus in the hint", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const own = host;
+    const pageButton = document.body.appendChild(document.createElement("button"));
+    try {
+      for (const [how, from, detail, gives] of [
+        ["Enter on the × (no pointer, the focus on it)", "x", 0, true],
+        ["a mouse click (the press focuses the ×)", "x", 1, false],
+        ["a tap (the press focuses the ×)", "x", 1, false],
+        ["a virtual click with the focus on the page's own button", "page", 0, false],
+      ] as const) {
+        sessionStorage.clear();
+        await load({ ...rotating, teaserDelay: 0, teaserOnHover: true });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(hintText(), how).toBe("Ciao!");
+        const close = hint()!.querySelector<HTMLButtonElement>(".ga-teaser-close")!;
+        (from == "x" ? close : pageButton).focus();
+        close.dispatchEvent(new MouseEvent("click", { detail, bubbles: true, composed: true }));
+        expect(hint(), how).toBeNull();
+        expect(own().shadowRoot!.activeElement === launcher(), how).toBe(gives);
+        if (from == "page") expect(document.activeElement, how).toBe(pageButton);
+        await vi.advanceTimersByTimeAsync(LEAVE_MS * 2);
+        expect(hint(), `${how}: no greeting`).toBeNull();
+        api().destroy();
+      }
+    } finally {
+      pageButton.remove();
+    }
+  });
+
   it("a picture that is not square shows whole inside the circle; a square one fills it", async () => {
     for (const [w, h, fitted] of [
       [80, 96, "0.768"],

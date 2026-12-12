@@ -415,6 +415,40 @@ test("the moving image plays at most 5 s without a hint, again on hover, and sto
   await expect(launcher(page).locator("img")).toHaveAttribute("src", pictures.still);
 });
 
+test("the white circle and the ring follow the picture on the button, still or moving, either one not square", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  // A crest taller than wide, still or moving (registered after: the later route answers first).
+  await page.route(/^https:\/\/images\.example\.test\/crest(-moving)?\.svg$/, (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 96"><path d="M0 0h80v60L40 96 0 60z" fill="#b8860b"/></svg>' }),
+  );
+  // What the visitor sees: the button white under the picture (beside the text, a disc under it).
+  const white = () =>
+    launcher(page).evaluate((l) =>
+      l.classList.contains("ga-l-capsule") ? getComputedStyle(l, "::before").content !== "none" : getComputedStyle(l).backgroundColor === "rgb(255, 255, 255)",
+    );
+  for (const style of ["avatar", "avatar-capsule"])
+    for (const [still, moving, tall] of [
+      ["https://images.example.test/crest.svg", pictures.moving, "still"],
+      [pictures.still, "https://images.example.test/crest-moving.svg", "moving"],
+    ]) {
+      const what = `${style}, the ${tall} picture tall`;
+      const w = await town.widget(request, { launcherStyle: style, launcherLabel: "Ask the town", iconUrl: still, iconUrlAnimated: moving });
+      await openPaused(page, w.id);
+      const img = launcher(page).locator("img");
+      await expect(img).toHaveAttribute("src", moving);
+      await expect.poll(white, { message: `${what}: moving` }).toBe(tall === "moving");
+      await page.clock.runFor(5500);
+      await expect(img).toHaveAttribute("src", still);
+      await expect.poll(white, { message: `${what}: after the motion` }).toBe(tall === "still");
+      await launcher(page).hover();
+      await expect(img).toHaveAttribute("src", moving);
+      await expect.poll(white, { message: `${what}: on hover` }).toBe(tall === "moving");
+      await page.mouse.move(5, 5);
+      await expect(img).toHaveAttribute("src", still);
+      await expect.poll(white, { message: `${what}: after the hover` }).toBe(tall === "still");
+    }
+});
+
 test("under reduced motion: the greeting only, still, as today's hint, and no moving image", async ({ page, request }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const pictures = await buttonPictures(page);
@@ -535,6 +569,37 @@ test("a hint closed from the keyboard gives the focus to the button, without the
     for (const wait of [300, 1200]) {
       await tab.waitForTimeout(wait);
       await expect(hint(tab), `${how}: no greeting`).toHaveCount(0);
+    }
+    await tab.close();
+  }
+});
+
+test("a hint closed with a click, or by a virtual click while the focus is on the page, leaves the focus where it was", async ({ request, context }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaserOnHover: true, teaser: "Questions about the registry office?", teaserDelay: 0 });
+  for (const how of ["a mouse click on the ×", "a virtual click on the × with the focus on the page's own button"]) {
+    // Each in a tab of its own: the rotation shows on a tab's first page.
+    const tab = await context.newPage();
+    await tab.goto(`/demo?widget=${w.id}`);
+    await expect(hint(tab)).toBeVisible();
+    const close = tab.locator(".ga-teaser-close");
+    if (how.startsWith("a mouse")) await close.click();
+    else {
+      await tab.evaluate(() => {
+        const own = document.body.appendChild(document.createElement("button"));
+        own.id = "page-own";
+        own.textContent = "The page's own button";
+        own.focus();
+      });
+      // What assistive technology does when it activates the × without moving the focus there.
+      await close.evaluate((x) => x.click());
+    }
+    await expect(hint(tab), how).toHaveCount(0);
+    const where = () => tab.evaluate(() => (document.activeElement?.shadowRoot?.activeElement?.className ?? document.activeElement?.id) || document.activeElement?.tagName);
+    expect(await where(), how).toBe(how.startsWith("a mouse") ? "BODY" : "page-own");
+    for (const wait of [300, 1200]) {
+      await tab.waitForTimeout(wait);
+      await expect(hint(tab), `${how}: no greeting`).toHaveCount(0);
+      expect(await where(), how).not.toContain("ga-launcher");
     }
     await tab.close();
   }

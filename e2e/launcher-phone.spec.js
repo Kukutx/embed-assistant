@@ -95,3 +95,17 @@ test("beside the picture, a long button text takes two lines on a narrow screen 
   const box = await label.boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
 });
+
+test("a tap on the hint's × leaves the focus where it was, without the greeting", async ({ page, request }) => {
+  const w = await town.widget(request, { teaserMode: "rotate", teaserOnHover: true, teaser: "Questions?", teaserDelay: 0 });
+  await page.goto(`/demo?widget=${w.id}`);
+  await expect(hint(page)).toBeVisible();
+  await page.locator(".ga-teaser-close").tap();
+  await expect(hint(page)).toHaveCount(0);
+  const onButton = () => page.evaluate(() => !!document.activeElement?.shadowRoot?.activeElement?.classList.contains("ga-launcher"));
+  for (const wait of [300, 1200]) {
+    await page.waitForTimeout(wait);
+    expect(await onButton()).toBe(false);
+    await expect(hint(page)).toHaveCount(0);
+  }
+});
