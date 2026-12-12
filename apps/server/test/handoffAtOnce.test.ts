@@ -131,7 +131,8 @@ describe("a message that only asks for a person", () => {
 
 const DB = process.env.TEST_DATABASE_URL;
 const ORIGIN = "https://www.comune.example";
-const HANDOFF = { enabled: true, message: "Un operatore ti risponderà al più presto.", url: "https://www.comune.example/contatti", label: null };
+// Without asking first (1.0.47 `confirm: false`): handed over at once, exactly as before; asking first is in handoffConfirm.test.ts.
+const HANDOFF = { enabled: true, message: "Un operatore ti risponderà al più presto.", url: "https://www.comune.example/contatti", label: null, confirm: false };
 
 /** The assistant's model: hands over when asked for a person (as models do), then answers what else was asked. */
 class AnswerModel implements ChatModel {

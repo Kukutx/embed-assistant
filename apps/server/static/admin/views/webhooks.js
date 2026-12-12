@@ -12,6 +12,8 @@ const WEBHOOK_EVENTS = () => [
   ["message.completed", tx("The assistant finishes an answer")],
   ["feedback.submitted", tx("A visitor rates an answer")],
   ["handoff.requested", tx("A visitor asks for a person")],
+  ["handoff.expired", tx("A request for a person ends because nobody joined in time")],
+  ["handoff.cancelled", tx("A visitor cancels their request for a person")],
   ["message.received", tx("A visitor writes while a person handles the conversation")],
   ["guardrail.triggered", tx("A guardrail blocks a question or an answer")],
   ["source.synced", tx("A knowledge source is updated")],

@@ -32,7 +32,7 @@ describe("texts in every language", () => {
   });
 
   it("the texts added in 1.0.42 and 1.0.43 are translated, not copied from English", () => {
-    const keys = ["stillWriting", "waitingPrevious", "fileUnavailable", "imageUnavailable", "fileEmpty", "fileUnreadable", "storageFull", "filesUnavailable", "reconnecting", "textCut", "disclaimerDefault", "quotesOnly", "personUnread", "handoffReleased", "handoffWaitLong", "aiAssistant"] as const;
+    const keys = ["stillWriting", "waitingPrevious", "fileUnavailable", "imageUnavailable", "fileEmpty", "fileUnreadable", "storageFull", "filesUnavailable", "reconnecting", "textCut", "disclaimerDefault", "quotesOnly", "personUnread", "handoffReleased", "handoffMeanwhile", "handoffCancelled", "offerYes", "offerNo", "aiAssistant"] as const;
     for (const lang of LOCALES.filter((l) => l !== "en")) {
       for (const k of keys) expect(STRINGS[lang][k], `${lang}.${k}`).not.toBe(STRINGS.en[k]);
     }

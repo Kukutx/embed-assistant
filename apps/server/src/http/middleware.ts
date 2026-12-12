@@ -186,7 +186,8 @@ function corsHeaders(h: Headers, origin: string | undefined): void {
   else if (!/(^|,)\s*(origin|\*)\s*(,|$)/i.test(vary)) h.set("vary", `${vary}, Origin`);
   if (!origin) return;
   h.set("access-control-allow-origin", origin);
-  h.set("access-control-expose-headers", "x-request-id, retry-after");
+  // date: the server's clock, so a widget on another site measures waits by it (1.0.47), not by the device's.
+  h.set("access-control-expose-headers", "x-request-id, retry-after, date");
 }
 
 /** Whether an If-None-Match header names this validator (a list, weak or not, or *). */

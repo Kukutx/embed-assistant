@@ -18,6 +18,7 @@ import { analyzeTopicsJob, failTopicReport, scheduleDigests } from "./insights/t
 import { logUnreadableSecrets, SALT_MOVE_AFTER_MS, secretSaltMover } from "./ops/rotateSecrets.js";
 import { checkSuggestionsJob } from "./suggestions/check.js";
 import { scheduleSuggestionChecks } from "./suggestions/queue.js";
+import { expireWaits } from "./runs/handoffWaits.js";
 
 // A setting that cannot work stops the server with one line per problem.
 const cfg = loadConfigOrExit();
@@ -90,9 +91,21 @@ backfill();
 const suggestionChecks = () => withMaintenanceLock(sql, "suggestion-checks", () => scheduleSuggestionChecks(sql));
 if (worker) void suggestionChecks().catch((err) => log.warn({ err }, "suggestion checks could not be scheduled"));
 
+/** Waits for a person past their limit (1.0.47): one round at a time here; other instances skip what one holds. */
+let expiring = false;
+const expireDue = () => {
+  if (expiring) return;
+  expiring = true;
+  void expireWaits({ sql, bus: s.bus, log })
+    .catch((err) => log.warn({ err }, "handoff wait expiry failed"))
+    .finally(() => (expiring = false));
+};
+
 const timers = [
   // Every instance looks for lost runs: each run is ended by one UPDATE, so they never clash.
   setInterval(() => void s.executor.reapStale(cfg.RUN_REAPER_STALE_MS).catch((err) => log.warn({ err }, "reaper failed")), cfg.RUN_REAPER_INTERVAL_MS),
+  // Every instance ends waits past their limit: each under its conversation's row lock, skipped when another holds it.
+  setInterval(expireDue, cfg.HANDOFF_EXPIRY_INTERVAL_MS),
   maintenance("rate-limit-sweep", 3600_000, () => s.limiter.sweep()),
   // Scheduled re-crawls (sources with syncIntervalHours).
   maintenance("sync-scheduler", 5 * 60_000, () => scheduleDueSyncs(sql)),

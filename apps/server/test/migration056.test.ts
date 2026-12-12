@@ -82,7 +82,9 @@ describe.skipIf(!DB)("migration 056 and long transactions (postgres)", () => {
 
     release();
     await busy;
-    expect(await prepareDatabase(sql, DB!, (w) => warnings.push(w))).toEqual([ADDED]);
+    // 056 and the migrations after it.
+    const pending = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f >= ADDED).sort();
+    expect(await prepareDatabase(sql, DB!, (w) => warnings.push(w))).toEqual(pending);
     expect(await columns()).toEqual([
       "conversations.handoff_outside_at",
       "conversations.language_note_at",

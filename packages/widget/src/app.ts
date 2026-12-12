@@ -15,7 +15,8 @@ import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
-import type { Part } from "./chat/model.js";
+import { handoffTexts } from "./chat/human.js";
+import type { Part, ViewMessage } from "./chat/model.js";
 import { Composer } from "./composer.js";
 import { keptAck, PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
@@ -94,8 +95,9 @@ class App {
   private mediaDark = window.matchMedia?.("(prefers-color-scheme: dark)");
   private mediaFull = window.matchMedia?.(FULLSCREEN);
   private mediaCoarse = window.matchMedia?.("(pointer: coarse)");
-  /** The last input was a pointer (mouse, touch), not the keyboard. */
+  /** The last input was a pointer (mouse, touch), not the keyboard; `touchInput`: a finger or a pen, not a mouse. */
   private pointerInput = false;
+  private touchInput = false;
   /** The next open() is the automatic one at page load: it must not move focus. */
   private autoOpen: boolean;
   /** Marker of the history entry pushed while the full-screen chat is open. */
@@ -148,6 +150,12 @@ class App {
   private expandBtn!: HTMLButtonElement;
   private closeBtn!: HTMLButtonElement;
   private bannerSlot!: HTMLDivElement;
+  /** While a request for a person waits (1.0.47): the minutes waited and the cancel button, above the input. */
+  private waitBar!: HTMLDivElement;
+  private waitText!: HTMLSpanElement;
+  private waitMore!: HTMLSpanElement;
+  private cancelBtn!: HTMLButtonElement;
+  private waitTick = 0;
   private tabBar!: HTMLElement;
   private tabBtns!: Record<Tab, HTMLButtonElement>;
   private live!: HTMLDivElement;
@@ -277,6 +285,7 @@ class App {
     },
     destroy: () => {
       this.stopWatching();
+      clearInterval(this.waitTick);
       this.chat.destroy();
       this.composer?.recognition?.abort();
       this.chat.human.look(false);
@@ -296,8 +305,8 @@ class App {
         this.list.add(vm);
         this.syncPausedText();
       },
-      removed: (vm) => this.list.remove(vm),
-      changed: (vm) => this.list.update(vm),
+      removed: (vm) => this.keepFocus(() => this.list.remove(vm)),
+      changed: (vm) => this.keepFocus(() => this.list.update(vm)),
       showChat: () => this.renderChat(),
       inChat: () => this.nav.view === "chat",
       refreshHistory: () => {
@@ -340,7 +349,7 @@ class App {
         this.ack.require(details);
         this.announce(this.env.t.privacyAckRequired);
       },
-      unread: () => this.addUnread(),
+      unread: (text) => this.addUnread(text),
       filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
       free: (m, files) => this.composer.free(m, files),
       cleared: (focus) => {
@@ -634,14 +643,14 @@ class App {
     this.syncLauncher();
   }
 
-  /** A person wrote: a badge while the panel is closed, read out by screen readers. */
-  private addUnread() {
+  /** A person wrote, or nobody joined in time (`text`): a badge while the panel is closed, read out by screen readers. */
+  private addUnread(text = this.env.t.personUnread) {
     if (this.opened || this.ctx.options.inline) return;
     this.setUnread(this.unread + 1);
     const live = this.ctx.root.getElementById("ga-unread");
     if (!live) return;
     live.textContent = "";
-    setTimeout(() => (live.textContent = this.env.t.personUnread), 50);
+    setTimeout(() => (live.textContent = text), 50);
   }
 
   /** A request for a person kept from an earlier page: their replies are followed until the panel opens. */
@@ -669,8 +678,10 @@ class App {
               seen.add(e.data.message.id);
               this.addUnread();
             }
-            // Closed by the team: nothing more to wait for.
-            else if (e.type === "conversation.updated" && e.data.conversation.handoffEnded === "resolved") {
+            // Closed by the team, at its limit or by the visitor (1.0.47): nothing more to wait for. At its limit, the busy
+            // text waits in the chat: a badge, like a reply.
+            else if (e.type === "conversation.updated" && ["resolved", "expired", "cancelled"].includes(e.data.conversation.handoffEnded ?? "")) {
+              if (e.data.conversation.handoffEnded === "expired") this.addUnread(handoffTexts(this.env)?.busy);
               chat.human.clearNote();
               abort.abort();
             }
@@ -725,6 +736,18 @@ class App {
 
     const body = (this.body = h("div", { class: "ga-body", role: "log", "aria-live": "off", tabindex: "-1" }));
     this.bannerSlot = h("div");
+    // Not read out as it changes: the minutes go on; the request and its end are read out when they happen. Under them,
+    // what the visitor can do meanwhile (not while paused).
+    this.waitText = h("span", { class: "ga-wait-text" });
+    this.waitMore = h("span", { class: "ga-wait-more" });
+    this.cancelBtn = h("button", { class: "ga-link-btn", type: "button" });
+    this.waitBar = h(
+      "div",
+      { class: "ga-wait", hidden: true },
+      h("span", { class: "ga-wait-dot", "aria-hidden": "true" }),
+      h("span", { class: "ga-wait-body" }, this.waitText, this.waitMore),
+      this.cancelBtn,
+    );
     this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
       if (this.nav.view === "chat") this.composer.input.focus();
     });
@@ -765,6 +788,7 @@ class App {
         closeBtn,
       ),
       body,
+      this.waitBar,
       this.bannerSlot,
       composer.footer,
       this.tabBar,
@@ -818,12 +842,20 @@ class App {
       start: () => welcome(home),
       links: () => linkList(env),
       focusInput: () => composer.focus(),
+      answer: (vm, yes) => void this.answerOffer(vm, yes),
     });
 
     // events
     // Pointer or keyboard: decides where focus goes when the panel closes.
-    ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
-    ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
+    ctx.root.addEventListener(
+      "pointerdown",
+      (e) => {
+        this.pointerInput = true;
+        this.touchInput = (e as PointerEvent).pointerType !== "mouse";
+      },
+      true,
+    );
+    ctx.root.addEventListener("keydown", () => (this.pointerInput = this.touchInput = false), true);
     window.addEventListener("popstate", this.onPopState);
     window.addEventListener("storage", this.onStorage);
     document.addEventListener("visibilitychange", this.onVisibility);
@@ -851,6 +883,7 @@ class App {
       if (!this.menu.hidden && !e.composedPath().some((n) => n === this.menu || n === this.menuBtn)) this.closeMenu(false);
     });
     this.handoffBtn.addEventListener("click", () => void this.requestHandoff());
+    this.cancelBtn.addEventListener("click", () => void this.cancelHandoff());
     this.backBtn.addEventListener("click", () => this.back());
     for (const [tab, b] of Object.entries(this.tabBtns)) b.addEventListener("click", () => this.showTab(tab as Tab));
     this.expandBtn.addEventListener("click", () => {
@@ -1039,6 +1072,60 @@ class App {
     if (requested) this.handoffBtn.setAttribute("aria-disabled", "true");
     else this.handoffBtn.removeAttribute("aria-disabled");
     this.syncSubtitle();
+    this.syncWait();
+  }
+
+  /**
+   * While a request for a person waits (1.0.47; servers that say since when): the minutes waited, by the server's time
+   * (the same in every tab and after a reload), and the cancel button; in the conversation's views only.
+   */
+  private syncWait() {
+    const since = this.waitShown();
+    const cancel = handoffTexts(this.env)?.cancel;
+    if (since === null) {
+      clearInterval(this.waitTick);
+      this.waitTick = 0;
+      // The cancel button had the focus: it goes to the input, or the conversation on touch screens.
+      const had = !this.waitBar.hidden && this.ctx.root.activeElement === this.cancelBtn;
+      this.waitBar.hidden = true;
+      if (had) (this.mediaCoarse?.matches || this.composer.footer.hidden ? this.body : this.composer.input).focus({ preventScroll: true });
+      return;
+    }
+    const minutes = Math.max(0, Math.floor((this.client.now() - since) / 60_000));
+    const t = this.env.t;
+    const text = minutes ? t.handoffWaitingFor.replace("{n}", new Intl.NumberFormat(this.env.lang).format(minutes)) : t.handoffWaiting;
+    if (this.waitText.textContent !== text) this.waitText.textContent = text;
+    this.waitMore.textContent = t.handoffMeanwhile;
+    this.waitMore.hidden = this.nav.view === "paused";
+    this.cancelBtn.hidden = !cancel;
+    if (cancel && this.cancelBtn.textContent !== cancel) this.cancelBtn.textContent = cancel;
+    this.waitBar.hidden = false;
+    this.waitTick ||= setInterval(() => this.syncWait(), 10_000);
+  }
+
+  /**
+   * The visitor cancels their waiting request (1.0.47). The button keeps the focus while it is sent (a disabled one would
+   * lose it), so the focus moves on to the input when the strip goes.
+   */
+  private async cancelHandoff() {
+    const b = this.cancelBtn;
+    if (b.getAttribute("aria-disabled")) return;
+    b.setAttribute("aria-disabled", "true");
+    try {
+      await this.chat.human.cancel();
+    } catch (err) {
+      if (!this.chat.ackRefused(err)) this.showBanner(errorText(this.env.t, err));
+    } finally {
+      b.removeAttribute("aria-disabled");
+      this.syncHandoff();
+    }
+  }
+
+  /** Since when the visitor waits (ms, the server's time), while the strip above the input says it; else null. */
+  private waitShown(): number | null {
+    const { human } = this.chat;
+    const v = this.nav.view;
+    return human.pending && human.mode !== "human" && (v === "chat" || v === "paused") ? human.waitingSince : null;
   }
 
   private syncSubtitle() {
@@ -1047,7 +1134,13 @@ class App {
     const t = env.t;
     const v = this.nav.view;
     const main = v === "chat" || v === "home" || v === "signin" || v === "paused";
-    const status = human.mode === "human" && human.agentName ? t.handoffWith.replace("{name}", human.agentName) : human.pending || human.mode === "human" ? t.handoffWaiting : null;
+    // Waiting: said once, by the strip where it shows.
+    const status =
+      human.mode === "human" && human.agentName
+        ? t.handoffWith.replace("{name}", human.agentName)
+        : (human.pending || human.mode === "human") && this.waitShown() === null
+          ? t.handoffWaiting
+          : null;
     const text = main ? (status ?? env.cfg?.theme?.subtitle?.trim() ?? "") : "";
     this.subtitle.textContent = text;
     this.subtitle.hidden = !text;
@@ -1098,6 +1191,7 @@ class App {
             ? (st.collection?.name ?? t.tabHelp)
             : (env.cfg?.assistant.name ?? "");
     this.syncSubtitle();
+    this.syncWait();
     this.composer.syncAttach();
     // A banner belongs to the view it was shown in.
     if (nav.moves !== this.bannerMoves) this.bannerSlot.replaceChildren();
@@ -1181,8 +1275,8 @@ class App {
   }
 
   /**
-   * The paused text in the input's place: while a request for a person waits (also once handed back), that it stays in
-   * the queue and a person can still reply here (the usual text says to try again later).
+   * The paused text in the input's place: while a request for a person waits, that it stays in the queue and a person
+   * can still reply here (the usual text says to try again later).
    */
   private pausedText(): string {
     const { t } = this.env;
@@ -1255,18 +1349,73 @@ class App {
   }
 
   private async requestHandoff() {
-    // Already asked (or a person is answering): the button stays focusable and says so.
-    if (this.handoffBtn.getAttribute("aria-disabled") === "true") return;
+    // Already asked (or a person is answering): the button stays focusable and says so; while the strip shows, the focus
+    // goes to its cancel button (a tap shows where the request is).
+    if (this.handoffBtn.getAttribute("aria-disabled") === "true") {
+      if (!this.waitBar.hidden && !this.cancelBtn.hidden) this.cancelBtn.focus();
+      return;
+    }
+    const { human } = this.chat;
+    await this.ready().catch(() => {});
+    // Asked first (1.0.47): the card in the conversation; nothing is sent before Yes.
+    if (human.confirming()) {
+      if (this.nav.view !== "chat") this.renderChat();
+      return human.offer();
+    }
     this.handoffBtn.setAttribute("aria-disabled", "true");
     try {
-      await this.chat.human.request();
+      await this.ask();
+    } finally {
+      this.syncHandoff();
+    }
+  }
+
+  /** Asks for a person (`offer`: the card answered Yes); a failure shows. True when asked. */
+  private async ask(offer?: ViewMessage): Promise<boolean> {
+    try {
+      return await this.chat.human.request(offer);
     } catch (err) {
       // Paused, and no conversation to ask in yet (the server takes a request in one already started).
       if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
       else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
-    } finally {
-      this.syncHandoff();
+      return false;
     }
+  }
+
+  /**
+   * The visitor's answer to an offer of a person (1.0.47). Yes asks (the assistant's offer by its id); while it is sent
+   * both buttons wait; asked, the card becomes the line of the answer. No sends nothing. The focus moves on (keepFocus).
+   */
+  private async answerOffer(vm: ViewMessage, yes: boolean) {
+    const p = vm.proposal;
+    if (!p?.open || p.busy) return;
+    if (!yes) return this.chat.human.decline(vm);
+    p.busy = true;
+    this.list.update(vm);
+    const asked = await this.ask(vm);
+    // Asked: the card became its line (human.ts). Not asked: an open card has its buttons again; one closed meanwhile
+    // (a question sent, a person joined) stays closed and nothing was answered: the person button asks.
+    p.busy = false;
+    if (!asked) this.list.update(vm);
+    this.syncHandoff();
+  }
+
+  /**
+   * A message drawn again or removed (`change`) that had the focus and lost it (a card answered or gone by): the focus stays
+   * in the panel, on the input, or after a tap on the conversation (no keyboard opens over it). Checked once the message is
+   * drawn, which puts the focus back where it was in a card still open.
+   */
+  private keepFocus(change: () => void) {
+    const root = this.ctx.root;
+    // A widget taken off the page (destroy) keeps nothing.
+    const had = !!this.panel?.isConnected && this.panel.contains(root.activeElement);
+    change();
+    if (had)
+      requestAnimationFrame(() => {
+        if (root.activeElement) return;
+        if (this.touchInput || this.mediaCoarse?.matches || this.composer.footer.hidden) this.body.focus({ preventScroll: true });
+        else this.composer.focus();
+      });
   }
 
   /** An error or notice above the composer (in every view), announced at once. */
