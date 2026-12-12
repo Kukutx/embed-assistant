@@ -456,6 +456,11 @@ describe("the answer as it streams", () => {
     "Vedi:\n[9] [2]: vale [1].",
     "Vedi [x][2-4] e [1].",
     "Il [modulo][2] serve [1].\n\n[2]: https://comune.example/m",
+    // A fence of tildes closed with more of them: the rest opens another.
+    "~~~\na [1]\n~~~~~~\nDopo [7] e [2].",
+    "~~~~~\na [1]\n~~~\nDopo [7] e [2].",
+    // After a group in parentheses a list comma is text, also where a run is cut.
+    "([8] [7]) [8] ([8]) 8:30 [2] [6] ([9]) , [5] [5]、[7]",
   ];
 
   it("ends with the text that is stored, the source list the store removes apart, however the answer comes in pieces", () => {
@@ -625,8 +630,8 @@ describe("what the stream holds back, and how long", () => {
     return pieces.map((p) => marks.take(p)).join("") + marks.take("", true);
   };
   /** How many characters that came the stream held back at most, for an answer whose text it never changes. */
-  const lagOf = (answer: string, size: number) => {
-    const marks = streamedMarks(() => card);
+  const lagOf = (answer: string, size: number, sources: SourcePassage[] = card) => {
+    const marks = streamedMarks(() => sources);
     let came = 0;
     let shown = 0;
     let most = 0;
@@ -667,14 +672,74 @@ describe("what the stream holds back, and how long", () => {
     expect(streamed(pieces, card, Infinity)).toBe(want);
   });
 
-  it("cuts a run of markers longer than HOLD_MOST between two markers: a page on both sides shows its number twice until the end", () => {
-    const answer = `Vedi ${"[1] [3] ".repeat(8)}fine.`;
+  it("cuts a run of markers longer than HOLD_MOST between two markers, with or without spaces or a list comma between them", () => {
+    // Each passage its own page, in order: no marker goes and none changes, so what is shown is what came.
+    const pages: SourcePassage[] = Array.from({ length: 16 }, (_, i) => ({ index: i + 1, documentId: `p${i + 1}`, title: `Pagina ${i + 1}`, url: `https://comune.example/p${i + 1}`, heading: null, content: "x" }));
+    const run = (between: string) => Array.from({ length: 16 }, (_, i) => `[${i + 1}]`).join(between);
+    for (const between of ["", " ", ", ", "; ", "、", " - "]) {
+      const answer = `Vedi ${run(between)} e poi altro testo.`;
+      for (const size of [1, 4]) {
+        expect(lagOf(answer, size, pages), `${between} | ${size}`).toBeLessThanOrEqual(48 + size);
+        expect(streamed(chunks(answer, size), pages), `${between} | ${size}`).toBe(markedAnswer(answer, pages).text);
+      }
+    }
+    // Counted with what is held after it: a "[" a label or a marker may follow, all in one piece.
+    for (const lead of ["V", "Ve", "Ved", "Vedi", "Vedi:"]) {
+      for (const tail of ["[", "[1", "[12", "[modulo"]) {
+        const piece = `${lead} ${run("")}${tail}`;
+        expect(piece.length - streamedMarks(() => pages).take(piece).length, `${lead} | ${tail}`).toBeLessThanOrEqual(48);
+      }
+    }
+  });
+
+  it("reads on in the group a run of markers was cut in: a page it named, or a number no passage has, goes there as stored", () => {
+    for (const answer of [
+      `Vedi ${"[1] [3] ".repeat(8)}fine.`,
+      `Vedi ${Array(8).fill("[1], [3]").join(", ")}, [2], [4] fine.`,
+      `Vedi ${Array(8).fill("[1][3]").join("")}[9][2], [4]. Fine.`,
+      `Vedi ${Array(6).fill("[1], [3], [9]").join("、")} ([4]) [2] fine.`,
+    ]) {
+      const want = markedAnswer(answer, card).text;
+      expect(want.length, answer).toBeLessThan(answer.length - 40);
+      for (const size of [1, 3, 4, 7]) expect(streamed(chunks(answer, size)), `${answer} | ${size}`).toBe(want);
+    }
+  });
+
+  it("never cuts into closed code a run's \"[\" is found in", () => {
+    const marks = streamedMarks(() => card);
+    expect(marks.take("Vedi `x [2]`][1]")).toBe("Vedi");
+    expect(marks.take(" fine.", true)).toBe(" `x [2]`][1] fine.");
+  });
+
+  it("reads a fence of backticks or tildes, opened and closed with 3 to 6 of them, the same wherever the answer is cut", () => {
+    for (const fence of ["`", "~"]) {
+      for (let open = 3; open <= 6; open++) {
+        for (let close = 3; close <= 6; close++) {
+          const answer = `Esempio:\n${fence.repeat(open)}\na [1]\n${fence.repeat(close)}\nDopo [7] e [2].`;
+          const want = markedAnswer(answer, card).text;
+          for (let i = 1; i < answer.length; i++) {
+            const pieces = [answer.slice(0, i), answer.slice(i)];
+            expect(streamed(pieces), `${open} ${close} | ${i}`).toBe(want);
+            expect(streamed(pieces, card, Infinity), `${open} ${close} | ${i}`).toBe(want);
+          }
+        }
+      }
+    }
+  });
+
+  it("holds a link's title whose quote does not close HOLD_MOST characters at most, then reads it as text", () => {
+    const head = '[modulo](https://comune.example/m "';
+    const answer = `Vedi ${head}Modulo di iscrizione) e poi compila tutti i campi del modulo con i tuoi dati [2] anagrafici e la residenza [1].`;
     const want = markedAnswer(answer, card).text;
-    expect(want).toBe("Vedi [1] [3] fine.");
-    const got = streamed(chunks(answer, 4));
-    expect(got).not.toBe(want);
-    expect(withoutCitationMarks(got)).toBe(withoutCitationMarks(want));
-    expect(streamed(chunks(answer, 4), card, Infinity)).toBe(want);
+    expect(want).toContain("dati [2] anagrafici e la residenza [2].");
+    for (const size of [1, 4]) {
+      // The target is held whole, as any target not closed; its title HOLD_MOST characters at most.
+      expect(lagOf(answer, size), `${size}`).toBeLessThanOrEqual(head.length + 48 + size);
+      expect(streamed(chunks(answer, size)), `${size}`).toBe(want);
+    }
+    // Closed within that, it is a title, numbers as written.
+    const closed = `Vedi ${head}Modulo [2]") e [2].`;
+    expect(streamed(chunks(closed, 3))).toBe(markedAnswer(closed, card).text);
   });
 
   it("reads a label's text held longer than HOLD_MOST as written, and what follows it still as a label's", () => {

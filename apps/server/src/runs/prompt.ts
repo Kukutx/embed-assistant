@@ -639,6 +639,19 @@ class PageNumbers {
   }
 }
 
+/**
+ * A group of markers a part of the text ends with, read on in the next part (streamedMarks cuts a long run between two
+ * markers): the pages it named (null: the part ended otherwise), whether it ended with a marker (a list comma may
+ * follow) and where the next part's own text starts.
+ */
+interface GroupRun {
+  from: number;
+  named: Set<number> | null;
+  mark: boolean;
+}
+/** The markers that go on a group, each after its spaces or list comma, as MARKS reads them after its first. */
+const CONTINUED = new RegExp(`(?:${JOIN}${MARK})+${DANGLING}`, "uy");
+
 /** A link whose text is a source number ("[[2]](https://…)"), its number in group 1. */
 const LINK_NUMBER = /^\[\[(\d{1,2})\]\](?=\()/u;
 /** A reference-style label ("[modulo][2]"), its number in group 2. */
@@ -652,14 +665,40 @@ const LABEL_NUMBER = /^(\[(?!\d{1,2}\])[^[\]\n]+\]\[)(\d{1,2})\]$/u;
  * reference-style label keeps the number its definition gives it (pinned); without a definition it is rewritten as a
  * marker is. What goes never makes the text around it read otherwise.
  */
-function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers, order?: number[]): string {
+function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers, order?: number[], run?: GroupRun): string {
   for (const n of citedNumbers(text)) {
     order?.push(n);
     pages.see(n);
   }
   /** The numbers a group kept names, and where it ends, while only groups that go follow it. */
   let chain: { named: Set<number>; end: number } | null = null;
-  return text.replace(CITATION_MARKS, (group: string, kept: string | undefined, ...rest: unknown[]) => {
+  // Markers that go on the group the text before ended with: read as the rest of that group.
+  let going = "";
+  const mark = /\]$/u.test(text);
+  if (run?.named) {
+    const named = run.named;
+    CONTINUED.lastIndex = run.from;
+    // After a group in parentheses a list comma is text: only a group right after it joins (as `chain`).
+    const c = run.mark ? CONTINUED.exec(text) : null;
+    let tail = "";
+    if (c) {
+      let last = 0;
+      for (const m of c[0].matchAll(MARK_NUMBER)) {
+        const n = Number(m[1]);
+        const to = pages.to.get(n) ?? n;
+        if (known.has(n) && !named.has(to)) {
+          going += c[0].slice(last, m.index) + (pages.to.has(n) ? `[${to}]` : m[0]);
+          named.add(to);
+        }
+        last = m.index + m[0].length;
+      }
+      tail = c[0].slice(last);
+      going += tail;
+      text = text.slice(0, run.from) + text.slice(run.from + c[0].length);
+    }
+    chain = tail ? null : { named, end: run.from };
+  }
+  const out = text.replace(CITATION_MARKS, (group: string, kept: string | undefined, ...rest: unknown[]) => {
     // After the groups (the last is the named ones): where the match is, and the text.
     const at = rest.at(-3) as number;
     const end = at + group.length;
@@ -699,6 +738,11 @@ function renumbered(text: string, known: ReadonlySet<number>, pages: PageNumbers
     chain = plain && !tail ? { named, end } : null;
     return joined ? out + tail : group.slice(0, marks[0]!.index) + out + tail;
   });
+  if (!run) return out;
+  const open = chain as { named: Set<number>; end: number } | null;
+  run.named = open && open.end === text.length ? open.named : null;
+  run.mark = mark;
+  return out.slice(0, run.from) + going + out.slice(run.from);
 }
 
 /**
@@ -769,17 +813,30 @@ const GROUP_CHAR = /[ \t[\]\d(,;、，；\-–—]/u;
 /**
  * The longest tail held back while it is inline code or a label's text not closed, a run of markers, or a marker that
  * names no passage yet: about half a second at a model's usual pace (100 characters a second), two flushes. Longer, it
- * goes on (see streamedMarks). A link whose target is not closed is held whole.
+ * goes on (see streamedMarks). A link whose target is not closed is held whole, but a title not closed only this long
+ * (its quote may never close).
  */
 const HOLD_MOST = 48;
-/** A link's target not closed yet, from its "](" ("](https://…", "](/m?a[2]=1 \"Titolo"), as TARGET reads it. */
-const OPEN_TARGET = /\]\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?$/uy;
+/**
+ * A link's target not closed yet, from its "](" ("](https://…", "](/m?a[2]=1 \"Titolo"), as TARGET reads it; a title
+ * whose quote is not closed yet in group `title`.
+ */
+const OPEN_TARGET = /\]\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*|\s+(?:"[^"]*"|(?<title>"[^"]*))?)?$/uy;
 /** A "[" not closed yet, or a reference-style label that may still come ("[modulo", "[modulo]", "[modulo][2]"). */
 const OPEN_LABEL = /\[(?!\d{1,2}\])[^[\]\n]*(?:\](?:\[\d{0,2}\]?)?)?$/uy;
 /** The start of a web address, or of a fence ("~~" may become "~~~"). */
 const OPEN_START = /h(?:t(?:t(?:p(?:s?(?::\/{0,2})?)?)?)?)?$|~{1,2}$/u;
-/** After a "]": spaces, then a "[" or a "(" (where a run of markers can be cut). */
-const NEXT_GROUP = /[ \t]+[[(]/uy;
+/**
+ * After a "]", where a run of markers can be cut: before another marker right after it ("[1][2]"), or after spaces, a
+ * list comma or a dash ("[1] [2]", "[1], [2]", "[1] ([2])", "[1] - [2]").
+ */
+const NEXT_GROUP = /(?:[ \t]*[,;、，；\-–—][ \t]*|[ \t]+)[[(]|\[/uy;
+/** A marker or a group that may join a run, after its spaces or a list comma. */
+const JOINS = /[ \t]*(?:[,;、，；][ \t]*)?[[(]/uy;
+/** A list comma between two markers of one group: it goes or stays with them. */
+const LIST_JOIN = /^[ \t]*[,;、，；][ \t]*\[$/u;
+/** A marker ending a text. */
+const MARK_BEFORE = /\[(\d{1,2})\]$/u;
 /** What a cut never goes into: code, a definition, a link's target, an address (group 1), a link or a label. */
 const UNITS = new RegExp(`(${SKIP})|${KEEP}`, "gmu");
 /** A part of the answer's text that goes as written: an open fence, a label's text not closed, an address, a link definition. */
@@ -843,9 +900,10 @@ function openLabel(text: string, skips: { start: number; end: number }[]): numbe
  * may also change). An open fence, an address or a link definition goes as written, as it comes. Together the parts are markedAnswer of the whole text, whatever the pieces were, except where the
  * stream cannot know yet: a number a reference-style label shows and its definition make that label's own only from
  * where both came; and a tail held longer than HOLD_MOST goes on: inline code not closed as text (if it closes later,
- * the numbers in it show as written only at the end), a marker that names no passage as it reads then (left out), and
- * a run of markers up to where it can be cut and read the same (a page cited on both sides of the cut shows its number
- * twice until the end). A label's text held that long goes as written; what follows it is still read as a label's.
+ * the numbers in it show as written only at the end), a marker that names no passage as it reads then (left out), a
+ * run of markers up to where it can be cut between two markers (the part after the cut read on in its group, as
+ * stored), and a link's title whose quote is not closed as text (if it closes later, the numbers in it show as written
+ * only at the end). A label's text held that long goes as written; what follows it is still read as a label's.
  */
 export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_MOST): { take(piece: string, all?: boolean): string } {
   let raw = "";
@@ -858,6 +916,8 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
   let read: { of: SourcePassage[]; count: number; pinned: string; indexes: Set<number>; pages: PageNumbers } | null = null;
   /** Where a label's text held longer than holdMost starts in `raw` (settled, for show), or -1. */
   let longLabel = -1;
+  /** The group of markers the part shown last ended with, cut in a long run: the next part reads on in it. */
+  const run: GroupRun = { from: 0, named: null, mark: false };
 
   /** The passages and numbers to read with now. */
   const reader = () => {
@@ -915,14 +975,21 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
     const { before, text, skips } = partFrom(from, raw.length, inner.lead);
     const skipped = (at: number) => skips.some((s) => s.start <= at && at < s.end);
     let end = text.length;
+    /** Where what is held whole starts (a link's target not closed), or the end of what came. */
+    let whole = text.length;
     const hold = (at: number, most = holdMost) => {
-      if (at >= before.length && at < end && text.length - at <= most) end = at;
+      if (at >= before.length && at < end && text.length - at <= most) {
+        end = at;
+        if (most === Infinity) whole = at;
+      }
     };
     // A link whose target is not closed, whole (a number as its text, "[[2]", is a run of markers: held below).
     for (let at = text.indexOf("]("); at >= 0; at = text.indexOf("](", at + 1)) {
       OPEN_TARGET.lastIndex = at;
-      if (!skipped(at) && OPEN_TARGET.test(text)) {
-        hold(at, Infinity);
+      const open = skipped(at) ? null : OPEN_TARGET.exec(text);
+      if (open) {
+        // A title whose quote is not closed holdMost characters at most, then as text.
+        if ((open.groups?.title?.length ?? 0) <= holdMost) hold(at, Infinity);
         break;
       }
     }
@@ -940,7 +1007,12 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
     // The start of an address or a fence.
     const lineStart = text.lastIndexOf("\n") + 1;
     const start = OPEN_START.exec(text.slice(lineStart));
-    if (start && !skipped(lineStart + start.index)) hold(lineStart + start.index);
+    if (start) {
+      // What closes code or a fence is not held: "~~~~" after a fence's text is its closing "~~~" and the start of another.
+      let at = lineStart + start.index;
+      for (const s of skips) if (s.start <= at && at < s.end) at = s.end;
+      hold(at);
+    }
     // A marker that names no passage (yet).
     const { indexes } = reader();
     for (const m of text.matchAll(CITATION_MARKS)) {
@@ -951,7 +1023,7 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
     }
     // A run of what markers are written with, before what is held, waits from where it can no longer change: its start,
     // or after a number outside brackets. Longer than holdMost, it goes up to where it can be cut and read the same:
-    // after a "]" (outside parentheses), before spaces and a "[" or a "(". Never inside a link, a label or closed code.
+    // after a "]" (outside parentheses), before the next marker (NEXT_GROUP). Never inside a link, a label or closed code.
     const units = [...text.matchAll(UNITS)]
       .filter((m) => m[1] === undefined || m.index + m[0].length < text.length)
       .map((m) => ({ start: m.index, end: m.index + m[0].length }));
@@ -979,7 +1051,13 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
         else if (c === "]") {
           if (depth && !--depth && !paren) {
             NEXT_GROUP.lastIndex = i + 1;
-            if (NEXT_GROUP.test(text) && NEXT_GROUP.lastIndex <= end) cuts.push(i + 1);
+            const next = NEXT_GROUP.exec(text);
+            // Before a list comma only after a marker that names a passage: its group keeps one, and the next part reads
+            // on in it (the comma goes with the marker after it); a group that keeps none goes with its spaces.
+            const join = next !== null && LIST_JOIN.test(next[0]);
+            const mark = join ? MARK_BEFORE.exec(text.slice(Math.max(0, i - 3), i + 1)) : null;
+            const clean = !join || (mark !== null && indexes.has(Number(mark[1])));
+            if (next && NEXT_GROUP.lastIndex <= end && clean) cuts.push(i + 1);
           }
         } else if (c === "(") paren = true;
         else if (!depth && /\d/u.test(c)) {
@@ -988,14 +1066,16 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
           paren = false;
         }
       }
-      if (free >= 0 && end - free <= holdMost) end = free;
-      else if (free < 0 && end - back <= holdMost) {
+      // Counted with what is held after it (a label's text, a marker), up to what is held whole.
+      if (free >= 0 && whole - free <= holdMost) end = free;
+      else if (free < 0 && whole - back <= holdMost) {
         end = Math.max(before.length, back);
         continue;
       } else {
         // What is held from there is no marker that may join the run.
-        if (end < text.length && text[end] !== "[" && text[end] !== "(") cuts.push(end);
-        const cut = cuts.find((c) => end - c <= holdMost) ?? cuts.at(-1) ?? (free >= 0 ? free : null);
+        JOINS.lastIndex = end;
+        if (end < text.length && !JOINS.test(text)) cuts.push(end);
+        const cut = cuts.find((c) => whole - c <= holdMost) ?? cuts.at(-1) ?? (free >= 0 ? free : null);
         if (cut === null) {
           end = Math.max(before.length, back);
           continue;
@@ -1018,7 +1098,8 @@ export function streamedMarks(passages: () => SourcePassage[], holdMost = HOLD_M
     const normal = normalizeCitationMarks(text, reader().indexes);
     readReferences(normal, refs);
     const r = reader();
-    out += renumbered(normal, r.indexes, r.pages, order).slice(before.length);
+    run.from = before.length;
+    out += renumbered(normal, r.indexes, r.pages, order, run).slice(before.length);
     inside = null;
     // What the part ends inside: an open fence, an address or a definition goes on in the next.
     for (const m of text.matchAll(SKIPPED)) {

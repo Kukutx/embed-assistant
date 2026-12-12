@@ -97,6 +97,31 @@ const stopped = [
   new Stalling("stalling-code", "To book, press `Enter [1]"),
 ];
 
+/** Writes its pieces, each followed by a pause. */
+class Paused implements ChatModel {
+  readonly provider = "test";
+  readonly model = "paused";
+  constructor(
+    readonly id: string,
+    private readonly pieces: [string, number][],
+  ) {}
+  available() {
+    return true;
+  }
+  async *stream(): AsyncIterable<ChatChunk> {
+    for (const [text, pause] of this.pieces) {
+      yield { type: "text", text };
+      await new Promise((r) => setTimeout(r, pause));
+    }
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+const REFUSAL = "Non posso rispondere.";
+/** A blocked term in two pieces, the first ending in the "[" it starts with (held back: a label may follow). */
+const blockedInLabel = new Paused("blocked-in-label", [["Prova [Compet", 400], ["itorX](https://x.example) qui.", 0]]);
+/** Ends with markers held back for what follows, then waits: the run is ended from outside meanwhile. */
+const takenOver = new Stalling("taken-over", "La carta costa 22 euro [1, 2]");
+
 /**
  * Before a search, cites two passages of one page and ends inside a link; after it, answers citing them the other way
  * round: the stored answer is the text after the search, its numbers read on their own.
@@ -184,7 +209,7 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(model, ["repeater"]);
     models.register(new Inventing(), ["inventing"]);
-    for (const m of [...stopped, new Failing(), searchesFirst]) models.register(m, [m.id]);
+    for (const m of [...stopped, new Failing(), searchesFirst, blockedInLabel, takenOver]) models.register(m, [m.id]);
     models.register(citesAll, ["cites-all"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
@@ -209,9 +234,10 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
     for (const [externalId, content] of [["hours", "The registry office opens on Tuesday at 8."], ["costs", "At the registry office the identity card costs 22,21 euro."]]) {
       await admin("PUT", `/sources/${office.id}/documents`, { externalId, title: "Registry office", url: "https://comune.example/anagrafe", content }, 200);
     }
-    for (const m of [...stopped.slice(1), new Failing(), searchesFirst]) {
+    for (const m of [...stopped.slice(1), new Failing(), searchesFirst, blockedInLabel, takenOver]) {
       const agentic = m === searchesFirst;
       const id = (await admin("POST", "/assistants", { name: m.id, ...own, modelAlias: m.id, ...(agentic ? { sourceIds: [office.id], agenticSearch: true } : {}) }, 201)).id;
+      if (m === blockedInLabel) await admin("PATCH", `/assistants/${id}`, { guardrails: { blockedTerms: ["CompetitorX"], refusalMessage: REFUSAL } }, 200);
       ownWidgets[m.id] = (await admin("POST", "/widgets", { assistantId: id, name: m.id, allowedOrigins: [ORIGIN] }, 201)).widget.id;
     }
     await admin("POST", "/webhooks", { url: "https://hooks.example/answers", events: ["message.completed"] }, 201);
@@ -344,6 +370,33 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
       expect(shown).toBe(stored!.content);
     }, 150_000);
   }
+
+  it("sends nothing of a blocked term that comes in two pieces, nor what was held back before it", async () => {
+    const v = await visitor(ownWidgets[blockedInLabel.id]!);
+    const run = await ask(v, "Quanto costa?");
+    await ended(run);
+    const events = await sql<{ type: string; data: { text?: string; message?: { content: string } } }[]>`SELECT type, data FROM run_events WHERE run_id = ${run} ORDER BY seq`;
+    // "[Compet" waited for what follows it; then the term came, and the answer is the refusal.
+    expect(events.filter((e) => e.type === "message.delta").map((e) => e.data.text)).toEqual(["Prova"]);
+    expect(events.find((e) => e.type === "message.completed")?.data.message?.content).toBe(REFUSAL);
+    const [stored] = await sql<{ content: string }[]>`SELECT content FROM messages WHERE conversation_id = ${v.conv} AND role = 'assistant'`;
+    expect(stored!.content).toBe(REFUSAL);
+  }, 90_000);
+
+  it("sends nothing more, the text it held back neither, once the run was ended elsewhere", async () => {
+    const v = await visitor(ownWidgets[takenOver.id]!);
+    const run = await ask(v, "Quanto costa?");
+    const types = async () => (await sql<{ type: string; data: { text?: string } }[]>`SELECT type, data FROM run_events WHERE run_id = ${run} ORDER BY seq`).map((e) => (e.type === "message.delta" ? `delta ${e.data.text}` : e.type));
+    let before: string[] = [];
+    for (const end = Date.now() + 60_000; Date.now() < end && !before.some((t) => t.startsWith("delta")); await new Promise((r) => setTimeout(r, 30))) before = await types();
+    // The markers at its end wait for what follows them.
+    expect(before.filter((t) => t.startsWith("delta"))).toEqual(["delta La carta costa 22 euro"]);
+    // Another instance ended it (as when it marks a run lost): the heartbeat notices within 2 seconds and the run stops.
+    await sql`UPDATE runs SET status = 'failed', finished_at = now(), error_code = 'executor_lost' WHERE id = ${run}`;
+    for (const end = Date.now() + 60_000; Date.now() < end && s.executor.activeCount > 0; ) await new Promise((r) => setTimeout(r, 30));
+    expect(s.executor.activeCount).toBe(0);
+    expect(await types()).toEqual(before);
+  }, 90_000);
 
   it("sends a step that ends inside a link whole before a search, and the answer after it with its own numbers", async () => {
     const v = await visitor(ownWidgets[searchesFirst.id]!);
