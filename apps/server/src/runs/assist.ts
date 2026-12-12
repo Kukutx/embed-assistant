@@ -218,7 +218,16 @@ export function plainFollowUp(line: string): string {
     if (pair) s = s.slice(1, -1).trim();
     if (s === before) break;
   }
-  return s.replace(/^["'“]|["'”]$/g, "").trim();
+  return lone(s);
+}
+
+/** Without a stray quote at either end: one whose partner is nowhere in the line («"Quanto costa?»); «"SPID" come si attiva?» keeps its quotes. */
+function lone(s: string): string {
+  if (/^["“]/.test(s) && !/["”]/.test(s.slice(1))) s = s.slice(1);
+  else if (/^'/.test(s) && !/'(?!\p{L})/u.test(s.slice(1))) s = s.slice(1);
+  if (/["”]$/.test(s) && !/["“]/.test(s.slice(0, -1))) s = s.slice(0, -1);
+  else if (/'$/.test(s) && !/(?<!\p{L})'/u.test(s.slice(0, -1))) s = s.slice(0, -1);
+  return s.trim();
 }
 
 /** Up to three short follow-up questions, in the user's language; none for an answer without passages. */

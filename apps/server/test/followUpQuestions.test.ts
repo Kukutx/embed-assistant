@@ -155,6 +155,20 @@ describe("follow-up questions: the line as the visitor reads it", () => {
     expect(plainFollowUp("آیا می\u200cتوانم آنلاین وقت بگیرم؟\u200f")).toBe("آیا می\u200cتوانم آنلاین وقت بگیرم؟");
   });
 
+  it("removes a stray quote, and keeps quotes that belong to the question", () => {
+    for (const line of ['"Quanto costa la tessera?', 'Quanto costa la tessera?"', "“Quanto costa la tessera?", "Quanto costa la tessera?”"])
+      expect(plainFollowUp(line), line).toBe("Quanto costa la tessera?");
+    expect(plainFollowUp("'Quanto costa l'abbonamento?")).toBe("Quanto costa l'abbonamento?");
+    expect(plainFollowUp("Quanto costa l'abbonamento?'")).toBe("Quanto costa l'abbonamento?");
+    for (const line of ['«"SPID" come si attiva?»', '**"SPID" come si attiva?**', '"SPID" come si attiva?'])
+      expect(plainFollowUp(line), line).toBe('"SPID" come si attiva?');
+    expect(plainFollowUp("“SPID”: come si attiva?")).toBe("“SPID”: come si attiva?");
+    expect(plainFollowUp("'SPID' come si attiva?")).toBe("'SPID' come si attiva?");
+    expect(plainFollowUp('Cosa significa "ISEE"?')).toBe('Cosa significa "ISEE"?');
+    expect(plainFollowUp('Cosa vuol dire "ISEE?"')).toBe('Cosa vuol dire "ISEE?"');
+    expect(plainFollowUp("Cosa vuol dire “ISEE?”")).toBe("Cosa vuol dire “ISEE?”");
+  });
+
   it("leaves brackets that do not wrap the whole question", () => {
     expect(plainFollowUp("(Facoltativo) serve la foto? (tessera)")).toBe("(Facoltativo) serve la foto? (tessera)");
     expect(plainFollowUp("«Carta» o «passaporto»?")).toBe("«Carta» o «passaporto»?");
