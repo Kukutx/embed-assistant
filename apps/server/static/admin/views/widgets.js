@@ -670,7 +670,7 @@ function widgetLook(f, t, assistantsList) {
   const movingField = field(
     tx("Moving image (optional)"),
     f.iconUrlAnimated,
-    tx("An https:// address of the same picture in motion, played once (for example an animated WebP). The button plays it for 5 seconds when the page opens, with the hint and on hover; once a hint has shown in the visit, later pages show the still image, as for visitors who reduce motion."),
+    tx("An https:// address of the same picture in motion, played once (for example an animated WebP). The button plays it for 5 seconds when the page opens, with the hint and on hover; once a hint has shown in the visit, or the visitor has opened the chat, later pages show the still image, as for visitors who reduce motion; without a hint it plays on every page until the chat is opened."),
   );
   const shapeField = field(tx("Button shape"), f.launcherShape);
   const labelHelp = h("span");
@@ -735,7 +735,7 @@ function widgetLook(f, t, assistantsList) {
     shapeField.hidden = picturing;
     labelHelp.textContent =
       style === "avatar-capsule"
-        ? tx("Shown in a bubble beside the picture, e.g. \"Ask us\"; the hint shows in its place. On a narrow screen it can take two lines.")
+        ? tx("Shown in a bubble beside the picture, e.g. \"Ask us\". On a narrow screen it can take two lines.")
         : f.launcherStyle.value === "icon" || style === "avatar"
           ? tx("Not shown on a round button or a picture: it names the button for screen readers, e.g. \"Ask us\".")
           : tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice.");
@@ -786,7 +786,7 @@ function widgetLook(f, t, assistantsList) {
         field(
           tx("Button style"),
           f.launcherStyle,
-          tx("Picture: the icon or image fills a round button with a ring in the accent color. Picture with text: the button text in a bubble beside it, where the hint also shows. Without button text, a pill or a bubble shows the built-in name in the visitor's language."),
+          tx("Picture: the icon or image fills a round button with a ring in the accent color. Picture with text: the button text in a bubble beside it. Without button text, a pill or a bubble shows the built-in name in the visitor's language."),
         ),
         field(tx("Button size"), f.launcherSize),
       ),

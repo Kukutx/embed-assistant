@@ -48,6 +48,10 @@ test("settings saved at the values that change nothing fetch no extra file and k
   await page.goto(`/demo?widget=${w.id}`);
   await expect(launcher(page)).toBeVisible();
   expect(await launcher(page).evaluate((b) => [b.className, b.offsetWidth, b.offsetHeight, b.querySelector("svg").getBoundingClientRect().width])).toEqual(["ga-launcher", 56, 56, 30]);
+  // The pill with a button text is today's button; the hint on hover without a hint message shows nothing.
+  const pill = await town.widget(request, { launcherStyle: "pill", launcherLabel: "Ask the town", teaserOnHover: true });
+  await page.goto(`/demo?widget=${pill.id}`);
+  await expect(launcher(page)).toHaveClass("ga-launcher ga-pill");
   await page.waitForLoadState("networkidle");
   expect(seen).toEqual([]);
 });
@@ -447,27 +451,29 @@ test("a greeting on hover stays while the pointer rests on the button; the rotat
   await expect(page.locator(".ga-teaser .ga-line")).toHaveCount(3);
 });
 
-test("beside the picture with text: the hint takes the bubble's place, and a pointer resting on the bubble keeps it steady", async ({ page, request }) => {
+test("beside the picture with text: the hint shows above the button, the bubble stays, and a pointer resting on the bubble keeps both steady", async ({ page, request }) => {
   const pictures = await buttonPictures(page);
   const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town, we are here", iconUrl: pictures.still, teaser: "Hi!", teaserDelay: 1, teaserOnHover: true });
   await openPaused(page, w.id);
   const label = launcher(page).locator(".ga-launcher-label");
   const box = await label.boundingBox();
-  // Shown once by itself: in the bubble's place, the bubble hidden but keeping its room.
+  // Shown once by itself: the loader's hint above the button, as with every style; the bubble stays as it is.
   await page.clock.runFor(1000);
   await expect(hintText(page)).toHaveText("Hi!");
   await expect(hint(page)).toHaveAttribute("role", "status");
-  await expect(label).toHaveCSS("visibility", "hidden");
-  expect(await label.boundingBox()).toEqual(box);
-  // Closed with its ×, over the bubble's place: the greeting does not come back under the pointer that closed it.
-  await page.getByRole("button", { name: "Dismiss" }).click();
   await page.clock.resume();
-  await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 3 });
   await page.waitForTimeout(300);
   await expect(label).toHaveCSS("visibility", "visible");
+  expect(await label.boundingBox()).toEqual(box);
+  const button = await launcher(page).boundingBox();
+  const above = await hint(page).boundingBox();
+  expect(above.y + above.height).toBeLessThanOrEqual(button.y);
+  // A press on the bubble opens the chat: nothing unseen takes it.
+  expect(await label.evaluate((el) => el.getRootNode().elementFromPoint(el.getBoundingClientRect().x + 20, el.getBoundingClientRect().y + el.offsetHeight / 2) === el)).toBe(true);
+  await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(hint(page)).toHaveCount(0);
-  // The pointer leaves, then rests on the far end of the bubble (the greeting is shorter): it shows and stays, the
-  // button keeps its size.
+  // The pointer rests on the far end of the bubble (the greeting is shorter): it shows and stays, the button keeps its
+  // size.
   await page.mouse.move(box.x - 200, box.y - 200);
   await page.mouse.move(box.x + 8, box.y + box.height / 2);
   await expect(hintText(page)).toHaveText("Hi!");
@@ -485,11 +491,73 @@ test("beside the picture with text: the hint takes the bubble's place, and a poi
   expect(await label.boundingBox()).toEqual(hovered);
 });
 
+for (const how of ["the keyboard", "the mouse"])
+  test(`the hint's × pressed with ${how} closes the greeting for good under a resting pointer`, async ({ page, request }) => {
+    const pictures = await buttonPictures(page);
+    const w = await town.widget(request, { launcherStyle: "avatar-capsule", launcherLabel: "Ask the town, we are here", iconUrl: pictures.still, teaser: "Hi, how can I help you today?", teaserDelay: 0, teaserOnHover: true });
+    await page.goto(`/demo?widget=${w.id}`);
+    await expect(hintText(page)).toHaveText("Hi, how can I help you today?");
+    await page.waitForTimeout(400);
+    const close = page.getByRole("button", { name: "Dismiss" });
+    if (how === "the keyboard") {
+      // The pointer rests on the hint's text, the × pressed from the keyboard.
+      const text = await page.locator(".ga-teaser-text").boundingBox();
+      await page.mouse.move(text.x + text.width / 2, text.y + text.height / 2);
+      await close.focus();
+      await page.keyboard.press("Enter");
+    } else await close.click();
+    for (const wait of [100, 500, 900, 1500]) {
+      await page.waitForTimeout(wait);
+      await expect(hint(page)).toHaveCount(0);
+    }
+  });
+
+for (const [screen, viewport] of [
+  ["desktop", { width: 1920, height: 1080 }],
+  ["laptop", { width: 1366, height: 768 }],
+])
+  test(`the picture with text's rotating hint shows above the button, clear of a bar fixed at the page's bottom (${screen})`, async ({ page, request }) => {
+    await page.setViewportSize(viewport);
+    // A consent bar as sites have: across the bottom, its buttons in a centred column.
+    await page.addInitScript(() =>
+      document.addEventListener("DOMContentLoaded", () => {
+        const bar = document.createElement("div");
+        bar.id = "bar";
+        bar.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:100;background:#0b2545;color:#fff;padding:20px 24px;font:16px sans-serif";
+        bar.innerHTML = '<div style="max-width:1184px;margin:0 auto;display:flex;align-items:center;gap:24px"><p style="margin:0;flex:1">This site uses cookies.</p><button>Settings</button><button>Accept</button></div>';
+        document.body.append(bar);
+      }),
+    );
+    const pictures = await buttonPictures(page);
+    const w = await town.widget(request, {
+      launcherStyle: "avatar-capsule",
+      launcherSize: 64,
+      launcherLabel: "Ask the town",
+      iconUrl: pictures.still,
+      teaserMode: "rotate",
+      teaser: "Hello, I am the town's virtual assistant. How can I help you?",
+      teaserDelay: 2,
+    });
+    await openPaused(page, w.id);
+    const bar = await page.locator("#bar").boundingBox();
+    for (const [run, line] of [
+      [2000, "Hello, I am the town's virtual assistant. How can I help you?"],
+      [4000, Q1],
+    ]) {
+      await page.clock.runFor(run);
+      await expect(hintText(page)).toHaveText(line);
+      const box = await hint(page).boundingBox();
+      const button = await launcher(page).boundingBox();
+      expect(box.y + box.height, line).toBeLessThanOrEqual(button.y);
+      expect(box.y + box.height, line).toBeLessThanOrEqual(bar.y);
+    }
+  });
+
 for (const position of ["bottom-right", "bottom-left"]) {
-  test(`on a right-to-left page the picture with text keeps its picture in the corner, and its hint does not cover it (${position})`, async ({ page, request }) => {
+  test(`on a right-to-left page the picture with text keeps its picture in the corner, its hint above it, each text in its own direction (${position})`, async ({ page, request }) => {
     await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.documentElement.setAttribute("dir", "rtl")));
     const pictures = await buttonPictures(page);
-    const w = await town.widget(request, { position, launcherStyle: "avatar-capsule", launcherLabel: "Ask the town", iconUrl: pictures.still, teaser: "Hello, I am the town's assistant", teaserDelay: 0 });
+    const w = await town.widget(request, { position, launcherStyle: "avatar-capsule", launcherLabel: "Ask the town?", iconUrl: pictures.still, teaser: "Hello, how can I help?", teaserDelay: 0 });
     await page.goto(`/demo?widget=${w.id}`);
     await expect(hint(page)).toBeVisible();
     await page.waitForTimeout(400);
@@ -498,12 +566,29 @@ for (const position of ["bottom-right", "bottom-left"]) {
     const bubble = await hint(page).boundingBox();
     if (position === "bottom-right") {
       expect(Math.round(disc.x + disc.width)).toBe(width - 20);
-      expect(bubble.x + bubble.width).toBeLessThanOrEqual(disc.x);
+      expect(Math.round(bubble.x + bubble.width)).toBe(width - 20);
     } else {
       expect(Math.round(disc.x)).toBe(20);
-      expect(bubble.x).toBeGreaterThanOrEqual(disc.x + disc.width);
+      expect(Math.round(bubble.x)).toBe(20);
     }
+    expect(bubble.y + bubble.height).toBeLessThanOrEqual(disc.y);
+    // The bubble follows the page (its × on the left), its English text runs left to right: the question mark last, on
+    // the right; the button text too.
     await expect(hint(page)).toHaveCSS("direction", "rtl");
+    for (const el of [page.locator(".ga-teaser-text"), launcher(page).locator(".ga-launcher-label")]) {
+      const [first, last] = await el.evaluate((e) => {
+        const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+        const node = walk.nextNode();
+        const at = (i) => {
+          const r = document.createRange();
+          r.setStart(node, i);
+          r.setEnd(node, i + 1);
+          return r.getBoundingClientRect().x;
+        };
+        return [at(0), at(node.data.length - 1)];
+      });
+      expect(last).toBeGreaterThan(first);
+    }
   });
 }
 
@@ -513,14 +598,24 @@ test("a picture that is not square shows whole inside the circle; a square one f
   await page.route("https://images.example.test/crest.svg", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 96"><path d="M0 0h80v60L40 96 0 60z" fill="#b8860b"/></svg>' }),
   );
-  for (const [url, fit] of [
-    ["https://images.example.test/crest.svg", "contain"],
-    [pictures.still, "cover"],
+  for (const [url, fit, size, preset] of [
+    ["https://images.example.test/crest.svg", "contain", 72],
+    ["https://images.example.test/crest.svg", "contain", 64],
+    // The institutional button has a border of its own: the frame is its inside, square too.
+    ["https://images.example.test/crest.svg", "contain", 72, "institutional"],
+    [pictures.still, "cover", 72],
   ]) {
-    const w = await town.widget(request, { launcherStyle: "avatar", launcherSize: 72, iconUrl: url });
+    const w = await town.widget(request, { launcherStyle: "avatar", launcherSize: size, iconUrl: url, ...(preset ? { preset } : {}) });
     await page.goto(`/demo?widget=${w.id}`);
     const img = launcher(page).locator("img");
     await expect(img).toHaveCSS("object-fit", fit);
+    // The ring is a circle: the picture's frame is square, whatever the picture's proportions, inside the button.
+    const frame = await img.boundingBox();
+    const button = await launcher(page).boundingBox();
+    expect(frame.width, `${size} ${preset}`).toBeCloseTo(frame.height, 1);
+    expect(frame.width).toBeGreaterThanOrEqual(size - 4);
+    expect(frame.y).toBeGreaterThanOrEqual(button.y);
+    expect(frame.y + frame.height).toBeLessThanOrEqual(button.y + button.height + 0.5);
     if (fit === "contain") {
       // Its corners inside the circle within the ring: the drawn picture's diagonal is at most the inner circle's.
       const [w2, h2] = await img.evaluate((i) => {
@@ -530,8 +625,10 @@ test("a picture that is not square shows whole inside the circle; a square one f
         return r < 1 ? [inner * r, inner] : [inner, inner / r];
       });
       // As large as that allows: its corners on the inner circle.
-      expect(Math.hypot(w2, h2)).toBeLessThanOrEqual(72 - 8 + 0.5);
-      expect(Math.hypot(w2, h2)).toBeGreaterThanOrEqual(72 - 8 - 1);
+      // (Within the institutional button's border the frame is 4 px smaller, the picture with it.)
+      const inner = frame.width - 8;
+      expect(Math.hypot(w2, h2)).toBeLessThanOrEqual(inner + 0.5);
+      if (!preset) expect(Math.hypot(w2, h2)).toBeGreaterThanOrEqual(inner - 1);
     }
   }
 });

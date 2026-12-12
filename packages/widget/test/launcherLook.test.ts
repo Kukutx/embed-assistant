@@ -717,20 +717,20 @@ describe("after the review of 1.0.47", () => {
     expect(hintText()).toBe("Orari?");
   });
 
-  it("a hint closed with its × over the button does not come back under the resting pointer; leaving and coming back shows the greeting", async () => {
+  it("its × closes the greeting however it is pressed, with nothing of where the pointer is; hovering again shows it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     recordingApp();
     await load({ ...capsule, teaser: "Ciao!", teaserDelay: 1, teaserOnHover: true });
     await vi.advanceTimersByTimeAsync(1000);
     expect(hintText()).toBe("Ciao!");
-    // Beside the picture the hint is in the bubble's place: once it goes, the pointer that closed it is on the button.
-    const r = launcher().getBoundingClientRect();
-    hint()!.querySelector(".ga-teaser-close")!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left, clientY: r.top }));
+    // A press from the keyboard or a screen reader: a click at no point.
+    hint()!.querySelector<HTMLButtonElement>(".ga-teaser-close")!.click();
     expect(hint()).toBeNull();
-    pointer(launcher(), "pointerenter");
-    expect(hint()).toBeNull();
-    expect(launcher().classList.contains("ga-hint-on")).toBe(false);
-    pointer(launcher(), "pointerleave");
+    for (const at of [100, 600, 1500, 3000]) {
+      await vi.advanceTimersByTimeAsync(at);
+      expect(hint(), `${at} ms`).toBeNull();
+    }
+    expect(sessionStorage.getItem(KEY)).toBe("1");
     pointer(launcher(), "pointerenter");
     expect(hintText()).toBe("Ciao!");
   });
@@ -761,28 +761,34 @@ describe("after the review of 1.0.47", () => {
     expect(hint()!.querySelectorAll(".ga-line")).toHaveLength(3);
   });
 
-  it("beside the picture with text, the bubble keeps its place under the hint (the button does not shrink under the pointer)", async () => {
-    await load({ ...capsule, teaserOnHover: true, teaser: "Ciao!", teaserDelay: 120 });
-    expect(lookSheet()).toMatch(/\.ga-l-capsule\.ga-hint-on \.ga-launcher-label[^{]*\{\s*visibility: ?hidden/);
-    expect(lookSheet()).not.toMatch(/\.ga-hint-on[^{]*\{[^}]*display: ?none/);
-  });
-
-  it("beside the picture with text, the hint shown once takes the bubble's place: its own hint, as the loader's", async () => {
+  it("beside the picture with text, the hint shows above the button as with every style: its bubble stays", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const app = recordingApp();
     await load({ ...capsule, teaser: "Ciao!", teaserDelay: 1 });
+    // No rule of its own for the hint, nothing hides the bubble.
+    expect(lookSheet()).not.toMatch(/\.ga-teaser[\s,{]|~ ?\.ga-teaser|ga-hint-on/);
+    expect(lookSheet()).not.toMatch(/\.ga-l-capsule[^{}]*ga-launcher-label[^{}]*\{[^}]*(visibility: ?hidden|display: ?none)/);
     await vi.advanceTimersByTimeAsync(999);
     expect(hint()).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
+    // The loader's hint, once: one line, a status message.
     expect(hintText()).toBe("Ciao!");
+    expect(hint()!.querySelector(".ga-lines")).toBeNull();
     expect(hint()!.getAttribute("role")).toBe("status");
-    expect(launcher().classList.contains("ga-hint-on")).toBe(true);
     expect(sessionStorage.getItem(KEY)).toBe("1");
     hint()!.querySelector<HTMLButtonElement>(".ga-teaser-text")!.click();
     await settle();
     expect(app.opened()).toBe(1);
     expect(hint()).toBeNull();
-    expect(launcher().classList.contains("ga-hint-on")).toBe(false);
+  });
+
+  it("the button text and each line of a hint run in the direction of their own text; the open chat's button is round", async () => {
+    await load({ ...rotating, launcherStyle: "pill", launcherLabel: "Chiedi a noi" });
+    const sheet = lookSheet();
+    for (const sel of [".ga-launcher-label", ".ga-l-pill::after", ".ga-l-capsule::after", ".ga-teaser-text", ".ga-line"])
+      expect(sheet, sel).toMatch(new RegExp(`${sel.replace(/[.:]/g, (c) => `\\${c}`)}[^{}]*\\{[^}]*unicode-bidi: ?plaintext`));
+    // The pill's rule only while the chat is closed: open, the button is the chat's round close button, as before.
+    expect(sheet).toMatch(/\.ga-l-pill\.ga-launcher:not\(\[aria-expanded=["']?true["']?\]\) \{[^}]*width: ?auto/);
   });
 
   it("a styles file that has not come after 3 s: the button and the hint as without it; coming later, it is ignored", async () => {

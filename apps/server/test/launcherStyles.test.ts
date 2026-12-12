@@ -1,10 +1,11 @@
 /**
- * Button styles and moving hints (1.0.47): a widget that sets none of the new settings serves its public config byte
- * for byte as before them; one that sets them serves them as saved, and a save without them drops them.
+ * Button styles and moving hints (1.0.47): a widget that sets none of the new settings, or only values that change
+ * nothing, serves its public config byte for byte as before them; one that sets them serves them as saved, and a save
+ * without them drops them.
  * Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -29,6 +30,10 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
   let app: ReturnType<typeof createApp>;
   let key = "";
   let assistantId = "";
+  /** An assistant with suggested questions, which a rotating hint shows. */
+  let asking = "";
+  /** One with a suggested question in English only. */
+  let askingEn = "";
 
   const req = (method: string, path: string, body?: unknown, auth = true) =>
     app.request(path, {
@@ -65,7 +70,19 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
     await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
     key = k.key;
     assistantId = (await json(req("POST", "/v1/admin/assistants", { name: "A" }), 201)).id;
+    asking = (await json(req("POST", "/v1/admin/assistants", { name: "Q", suggestions: ["Come rinnovo la carta d'identità?", "Quando è aperta l'anagrafe?"] }), 201)).id;
+    askingEn = (await json(req("POST", "/v1/admin/assistants", { name: "E", mainLanguage: "it", texts: { en: { suggestions: ["Opening hours"] } } }), 201)).id;
   });
+
+  /** With a language model that answers now: the typed questions show (else only those a quote answers). */
+  const answering = async <T>(run: () => Promise<T>) => {
+    const spy = vi.spyOn(ModelRegistry.prototype, "answersNow").mockReturnValue(true);
+    try {
+      return await run();
+    } finally {
+      spy.mockRestore();
+    }
+  };
 
   afterAll(async () => {
     if (!sql) return;
@@ -85,45 +102,69 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
   });
 
   it("leaves out the settings at the values that change nothing: no mark, and the public config byte for byte as before", async () => {
-    // The round style changes nothing only without a button text in any language (with one, the button would be a pill).
-    const quiet = { teaserMode: "once", launcherSize: 56, teaserOnHover: false, iconUrlAnimated: null };
-    for (const [name, extra] of Object.entries(LAUNCHER_CASES)) {
-      const theme = extra.theme as Record<string, unknown>;
-      const labelled = !!theme.launcherLabel || JSON.stringify(extra.texts ?? {}).includes("launcherLabel");
-      const w = await widget({ ...extra, theme: { ...theme, ...quiet, ...(labelled ? {} : { launcherStyle: "icon" }) } });
-      // Stored as saved (the console shows them so).
-      expect(w.theme, name).toMatchObject(quiet);
-      const text = (await configText(w.id)).replaceAll(w.id, "WIDGET");
-      expect(JSON.parse(text), name).not.toHaveProperty("launcherLook");
-      expect(text, name).toBe(BEFORE[name]);
+    // The round style changes nothing without a button text in any language, the pill with one in every language (the
+    // button is so anyway); a rotating hint without a question to show (this assistant lists none) is the hint alone.
+    const quiets = [
+      { teaserMode: "once", launcherSize: 56, teaserOnHover: false, iconUrlAnimated: null },
+      { teaserMode: "rotate", launcherSize: 56 },
+    ];
+    for (const quiet of quiets)
+      for (const [name, extra] of Object.entries(LAUNCHER_CASES)) {
+        const theme = extra.theme as Record<string, unknown>;
+        // Each case's button text is in its main texts, so in every language.
+        const labelled = !!theme.launcherLabel;
+        const w = await widget({ ...extra, theme: { ...theme, ...quiet, launcherStyle: labelled ? "pill" : "icon" } });
+        // Stored as saved (the console shows them so).
+        expect(w.theme, name).toMatchObject(quiet);
+        const text = (await configText(w.id)).replaceAll(w.id, "WIDGET");
+        expect(JSON.parse(text), name).not.toHaveProperty("launcherLook");
+        expect(text, name).toBe(BEFORE[name]);
+      }
+    for (const [what, extra] of [
+      ["a moving image without a still one", { theme: { iconUrlAnimated: "https://cdn.example.org/moving.webp" } }],
+      ["the hint on hover without a hint message in any language", { defaultLocale: "it", theme: { teaserOnHover: true }, texts: { en: { launcherLabel: "Help" } } }],
+      ["a rotating hint without a question", { theme: { teaserMode: "rotate", teaser: "Ciao!" } }],
+      ["a rotating hint whose questions no quote answers yet", { assistantId: asking, theme: { teaserMode: "rotate", teaser: "Ciao!" } }],
+    ] as const) {
+      const w = await widget(extra);
+      const cfg = JSON.parse(await configText(w.id));
+      expect(cfg, what).not.toHaveProperty("launcherLook");
+      for (const k of NEW) expect(cfg.theme, what).not.toHaveProperty(k);
     }
-    // A moving image without a still one is not used either.
-    const moving = await widget({ theme: { iconUrlAnimated: "https://cdn.example.org/moving.webp" } });
-    expect(JSON.parse(await configText(moving.id))).not.toHaveProperty("launcherLook");
+    // For signed-in visitors only, no question is shown, with a language model too.
+    const signedIn = await widget({ assistantId: asking, access: "signed-in", signInUrl: "https://www.example.org/accedi", theme: { teaserMode: "rotate", teaser: "Ciao!" } });
+    const cfg = await answering(async () => JSON.parse(await configText(signedIn.id)));
+    expect(cfg.assistant.suggestions.length).toBeGreaterThan(0);
+    expect(cfg).not.toHaveProperty("launcherLook");
+    expect(cfg.theme).not.toHaveProperty("teaserMode");
   });
 
   it("marks a widget whose settings change something, for the loader to fetch the styles' file", async () => {
     for (const [what, extra] of [
       ["size 64", { theme: { launcherSize: 64 } }],
-      ["rotation", { theme: { teaserMode: "rotate" } }],
-      ["hover", { theme: { teaserOnHover: true } }],
+      ["rotation", { assistantId: asking, theme: { teaserMode: "rotate" } }],
+      ["rotation with a question in a language", { assistantId: askingEn, defaultLocale: "it", theme: { teaserMode: "rotate" } }],
+      ["hover", { theme: { teaserOnHover: true, teaser: "Ciao!" } }],
+      ["hover with a hint message in a language", { defaultLocale: "it", theme: { teaserOnHover: true }, texts: { en: { teaser: "Hello!" } } }],
       ["pill", { theme: { launcherStyle: "pill" } }],
+      ["pill with a button text in a language", { defaultLocale: "it", theme: { launcherStyle: "pill" }, texts: { en: { launcherLabel: "Help" } } }],
       ["round with a button text", { theme: { launcherStyle: "icon", launcherLabel: "Aiuto" } }],
       ["round with a button text in a language", { defaultLocale: "it", theme: { launcherStyle: "icon" }, texts: { en: { launcherLabel: "Help" } } }],
       ["moving image with a still one", { theme: { iconUrl: "https://cdn.example.org/still.png", iconUrlAnimated: "https://cdn.example.org/moving.webp" } }],
     ] as const) {
       const w = await widget(extra);
-      const cfg = JSON.parse(await configText(w.id));
+      // The suggested questions show (a language model answers).
+      const cfg = await answering(async () => JSON.parse(await configText(w.id)));
+      if (what === "rotation with a question in a language") expect([cfg.assistant.suggestions, cfg.texts.en?.suggestions]).toEqual([[], ["Opening hours"]]);
       expect(cfg.launcherLook, what).toBe(true);
       for (const [k, v] of Object.entries(extra.theme)) if (NEW.includes(k)) expect(cfg.theme[k], what).toEqual(v);
     }
     // A value that changes nothing beside one that does is still left out.
-    const w = await widget({ theme: { teaserMode: "rotate", launcherSize: 56, teaserOnHover: false } });
+    const w = await widget({ theme: { launcherSize: 64, teaserMode: "rotate", teaserOnHover: true, launcherStyle: "pill", launcherLabel: "Aiuto" } });
     const cfg = JSON.parse(await configText(w.id));
     expect(cfg.launcherLook).toBe(true);
-    expect(cfg.theme.teaserMode).toBe("rotate");
-    expect(cfg.theme).not.toHaveProperty("launcherSize");
-    expect(cfg.theme).not.toHaveProperty("teaserOnHover");
+    expect(cfg.theme.launcherSize).toBe(64);
+    for (const k of ["teaserMode", "teaserOnHover", "launcherStyle"]) expect(cfg.theme).not.toHaveProperty(k);
   });
 
   it("serves the new settings as saved, and a save without them drops them", async () => {
@@ -135,9 +176,9 @@ describe.skipIf(!DB)("button styles and moving hints in the public config (postg
       iconUrl: "https://cdn.example.org/still.png",
       iconUrlAnimated: "https://cdn.example.org/moving.webp",
     };
-    const w = await widget({ theme: { launcherLabel: "Chiedi a noi", teaser: "Domande?", ...set } });
+    const w = await widget({ assistantId: asking, theme: { launcherLabel: "Chiedi a noi", teaser: "Domande?", ...set } });
     expect(w.theme).toMatchObject(set);
-    const served = JSON.parse(await configText(w.id));
+    const served = await answering(async () => JSON.parse(await configText(w.id)));
     expect(served.theme).toMatchObject(set);
     expect(served.launcherLook).toBe(true);
     const { theme: plain } = await json(req("PATCH", `/v1/admin/widgets/${w.id}`, { theme: { launcherLabel: "Chiedi a noi", teaser: "Domande?", iconUrl: set.iconUrl } }), 200);

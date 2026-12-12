@@ -2,8 +2,7 @@
  * The button styles and moving hints of 1.0.47 (theme launcherStyle, launcherSize, teaserMode, teaserOnHover,
  * iconUrlAnimated): a file of its own, which the loader fetches only for a widget the server marks (`launcherLook`), so
  * the default button weighs what it weighed before. It restyles the button the loader and the chat UI draw (classes and
- * rules only), and shows the hint itself, except a hint shown once without hover beside a round button or a pill: the
- * loader's, as before.
+ * rules only), and shows the hint itself, except a hint shown once without hover: the loader's, as before.
  *
  * What starts by itself happens once in a browser tab (WCAG 2.2.2): the moving image plays for 5 seconds after the
  * button shows, and longer only beside a rotating hint (it has its close button), or on hover; the hint rotates 3 rounds
@@ -40,30 +39,28 @@ const SIZE = "var(--ga-launcher-size,56px)";
 // the page's offsets, and the focus ring outside it stays distinct from it. The halo is the loader's focus ring.
 const RING = "inset 0 0 0 2px var(--ga-accent),inset 0 0 0 4px var(--ga-bg,#fff)";
 const HALO = "0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)";
-// The capsule's hint, beside the button: centred on it while it is shorter, its bottom on the button's when taller, so
-// a long line grows upwards and stays on the screen.
-const SHIFT = `min(50%,${SIZE}/2)`;
 
 /**
  * The rules of the styles (`size`: the rule of a size besides 56 px); the button keeps the loader's rules, these win by
  * specificity (`:host` first). The picture with text keeps its picture in the window's corner in either direction of
- * the page (`rtl`): its bubble and its hint are on the page's side of it, their text in the page's direction.
+ * the page (`rtl`), its bubble on the page's side of it. Every hint shows above the button, as the loader's does. The
+ * button text and each line of a hint run in the direction of their own text (a hint in Italian on a right-to-left page
+ * ends with its question mark).
  */
 function lookCss(side: string, rtl: boolean, size: string): string {
   const dir = (side == "left") != rtl ? "row" : "row-reverse";
-  const from = side == "left" ? "-8px" : "8px";
   return /* css */ `${size}
 :host .ga-launcher.ga-pill{height:calc(${SIZE} - 4px)}
 :host .ga-l-icon .ga-look-icon svg,:host .ga-l-icon .ga-look-img,:host .ga-l-avatar .ga-look-icon svg,:host .ga-l-capsule .ga-look-icon svg{width:calc(${SIZE}*15/28);height:calc(${SIZE}*15/28)}
 :host .ga-l-icon.ga-launcher,:host .ga-l-avatar.ga-launcher{width:${SIZE};height:${SIZE};padding:0;display:grid;border-radius:var(--ga-launcher-radius,50%)}
 :host .ga-l-icon .ga-launcher-label,:host .ga-l-avatar .ga-launcher-label{display:none}
-:host .ga-l-pill.ga-launcher{width:auto;border-radius:var(--ga-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;display:flex;align-items:center;gap:8px;
+:host .ga-l-pill.ga-launcher:not([aria-expanded=true]){width:auto;border-radius:var(--ga-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;display:flex;align-items:center;gap:8px;
 font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px);height:calc(${SIZE} - 4px)}
 :host .ga-l-pill .ga-look-icon svg,:host .ga-l-pill .ga-look-img{width:22px;height:22px}
 :host .ga-l-pill:not(.ga-pill)[aria-expanded=false]::after,:host .ga-l-capsule:not(.ga-pill)[aria-expanded=false]::after{content:attr(data-ga-name)}
 :host .ga-l-pill::after{overflow:hidden;text-overflow:ellipsis}
 :host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:${RING},${SHADOW}}
-:host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:100%;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
+:host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:auto;aspect-ratio:1;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
 object-fit:cover;background:var(--ga-bg,#fff)}
 :host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{object-fit:contain;background:#fff;padding:calc((${SIZE} - 4px - var(--ga-fit)*(${SIZE} - 8px))/2)}
 :host([data-ga-scheme=dark]) .ga-l-avatar .ga-look-img:not(.ga-fit),:host([data-ga-scheme=dark]) .ga-l-capsule .ga-look-img:not(.ga-fit){background:var(--ga-surface,#25272c)}
@@ -75,19 +72,15 @@ background:none;border:0;box-shadow:none;border-radius:calc(${SIZE}/2);color:var
 background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:${CARD_SHADOW};font:600 15px/1.2 ${FONT};
 display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word;text-wrap:balance}
 :host([data-ga-scheme=dark]) .ga-l-capsule .ga-launcher-label,:host([data-ga-scheme=dark]) .ga-l-capsule::after{background:var(--ga-surface,#25272c);color:var(--ga-fg,#ececee)}
-:host .ga-l-capsule.ga-hint-on .ga-launcher-label,:host .ga-l-capsule.ga-hint-on::after{visibility:hidden}
 :host .ga-l-capsule:focus-visible{box-shadow:${HALO}}
 :host .ga-l-avatar:focus-visible{box-shadow:${RING},${HALO}}
 :host .ga-l-capsule[aria-expanded=true]{width:${SIZE};display:grid;place-items:center;border-radius:50%;background:${ACCENT_BG};color:${ACCENT_FG};box-shadow:${SHADOW}}
-:host .ga-l-capsule~.ga-teaser{${side}:calc(var(--ga-offset-x,20px) + ${SIZE} + 12px);bottom:calc(var(--ga-offset-y,20px) + ${SIZE}/2);
-transform:translateY(${SHIFT});align-items:center;border-inline-start:0;border-radius:var(--ga-launcher-pill-radius,26px);padding-inline:16px 6px;
-max-width:min(300px,calc(100vw - 52px - var(--ga-offset-x,20px) - ${SIZE}));animation:ga-capsule-in .2s ease-out}
+:host .ga-launcher-label,:host .ga-l-pill::after,:host .ga-l-capsule::after,.ga-teaser-text,.ga-line{unicode-bidi:plaintext;text-align:start}
 .ga-lines{display:grid;align-items:center}
 .ga-line{grid-area:1/1;visibility:hidden}
 .ga-line.ga-now{visibility:visible;animation:ga-line-in .25s ease-out}
-@keyframes ga-capsule-in{from{opacity:0;transform:translate(${from},${SHIFT})}to{opacity:1;transform:translateY(${SHIFT})}}
 @keyframes ga-line-in{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){:host .ga-l-capsule~.ga-teaser,.ga-line.ga-now{animation:none}}
+@media (prefers-reduced-motion:reduce){.ga-line.ga-now{animation:none}}
 @media (forced-colors:active){:host .ga-l-capsule .ga-launcher-label,:host .ga-l-capsule::after{border:1px solid CanvasText}}`;
 }
 
@@ -181,8 +174,6 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   /** The pointer on the button; the focus on it. */
   let hovered = false;
   let focused = false;
-  /** The hint was closed with its × right over the button: no greeting comes back until the pointer has left it. */
-  let shut = false;
   /** The hint on screen: "auto" (by itself, with its close button) or "hover" (pointer or focus); null without one. */
   let shown: "auto" | "hover" | null = null;
   // Open: the chat UI marks the button so (the loader's own state is not shared).
@@ -235,8 +226,8 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     }).observe(launcher, { childList: true });
 
   // ------------------------------------------------------------ the hint
-  /** Its own hint: rotating, with hover, a question alone, or beside the picture with text (in its bubble's place); else the loader's. */
-  const own = rotate || hover || single != greeting || capsule;
+  /** Its own hint: rotating, with hover, or a question alone; else the loader's. */
+  const own = rotate || hover || single != greeting;
   let hint: HTMLDivElement | null = null;
   let body: HTMLButtonElement | null = null;
   let line = 0;
@@ -255,7 +246,6 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     hint = body = null;
     shown = null;
     onHint = focusIn = false;
-    launcher.classList.remove("ga-hint-on");
     paint();
     if (!still) resume();
   }
@@ -309,11 +299,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       close.className = "ga-teaser-close";
       close.textContent = "×";
       close.setAttribute("aria-label", LAUNCHER_TEXTS[known][1]);
-      close.addEventListener("click", (e) => {
-        end();
-        const r = launcher.getBoundingClientRect();
-        shut = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      });
+      close.addEventListener("click", end);
       hint.append(body, close, ask);
       hint.addEventListener("pointerenter", () => {
         onHint = true;
@@ -339,7 +325,6 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     if (line > 0 || !greeting) body!.setAttribute("aria-describedby", "ga-ask");
     else body!.removeAttribute("aria-describedby");
     shown = kind;
-    launcher.classList.add("ga-hint-on");
     paint();
   }
   /** The pointer or the focus left the button or the hint: a hover hint goes a second after both have left. */
@@ -390,13 +375,13 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
     launcher.addEventListener("pointerenter", (e) => {
       if (e.pointerType == "touch") return;
       hovered = true;
-      if (hover && !shown && !shut) show(0, "hover");
+      if (hover && !shown) show(0, "hover");
       else clearTimeout(leave);
       paint();
     });
     launcher.addEventListener("pointerleave", (e) => {
       if (e.pointerType == "touch") return;
-      hovered = shut = false;
+      hovered = false;
       away();
     });
   }

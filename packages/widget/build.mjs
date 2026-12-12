@@ -89,7 +89,7 @@ for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the 
 }
 // What only the button styles and moving hints of 1.0.47 need stays in their own file (launcher-look.ts), checked by
 // their class names on both files, so a renamed class cannot pass unseen.
-for (const text of ["ga-l-capsule", "ga-line", "ga-hint-on"]) {
+for (const text of ["ga-l-capsule", "ga-line", "ga-lines"]) {
   if (!lookChunk.outputFiles[0].text.includes(text) || loader.outputFiles[0].text.includes(text)) {
     console.error(`widget: loader.js holds the button styles' "${text}", or ${lookFile} lacks it: keep them in launcher-look.ts`);
     process.exit(1);

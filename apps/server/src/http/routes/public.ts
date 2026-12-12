@@ -85,8 +85,11 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const address = styleOf(assistant).address;
       const answerLanguages = answerLanguagesOf(widget);
-      // The button settings of 1.0.47 that change something, and the loader's one flag to fetch their file.
-      const look = launcherLookOf(await publicTheme(widget), lists.texts);
+      // The button settings of 1.0.47 that change something, and the loader's one flag to fetch their file. A rotating
+      // hint has questions to show when a visitor may ask (not signed-in only) and a language lists one now (the lists
+      // hold only those of the answer mode).
+      const asks = widget.access !== "signed-in" && [lists.main, ...Object.values(lists.texts)].some((v) => !!v.suggestions?.some((q) => q.trim()));
+      const look = launcherLookOf(await publicTheme(widget), lists.texts, asks);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
