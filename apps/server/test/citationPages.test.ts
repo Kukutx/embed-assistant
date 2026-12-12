@@ -716,6 +716,26 @@ describe("what the stream holds back, and how long", () => {
     }
   });
 
+  it("leaves out the list comma a run cut where its group keeps no marker ends with, as stored", () => {
+    // Three passages on three pages; [7], [8] and [9] name none.
+    const three: SourcePassage[] = ["cie", "spid", "tari"].map((id, i) => ({ index: i + 1, documentId: id, title: id, url: `https://comune.example/${id}`, heading: null, content: "x" }));
+    const none = (between: string) => Array.from({ length: 20 }, (_, i) => `[${7 + (i % 3)}]`).join(between);
+    const answers = [`Costa 22 euro ${none(", ")}, .`, `Costa 22 euro ${none("")}, .`, `Costa [1] ${none(", ")}, .`, `Costa 22 euro ${none("")},.`, `Costa 22 euro ${none("; ")}; ?`];
+    expect(markedAnswer(answers[0]!, three).text).toBe("Costa 22 euro .");
+    for (const answer of answers) {
+      const want = markedAnswer(answer, three).text;
+      // Pieces of 1 to 7 characters from every offset, with the limit and smaller ones (more cuts).
+      for (const holdMost of [48, 16, 8, 4]) {
+        for (let size = 1; size <= 7; size++) {
+          for (let offset = 0; offset < size; offset++) {
+            const pieces = [answer.slice(0, offset), ...chunks(answer.slice(offset), size)];
+            expect(streamed(pieces, three, holdMost), `${answer} | ${holdMost} | ${size}+${offset}`).toBe(want);
+          }
+        }
+      }
+    }
+  });
+
   it("cuts a long run of markers inside parentheses after a marker that names a passage, closed or not", () => {
     const pages: SourcePassage[] = Array.from({ length: 16 }, (_, i) => ({ index: i + 1, documentId: `p${i + 1}`, title: `Pagina ${i + 1}`, url: `https://comune.example/p${i + 1}`, heading: null, content: "x" }));
     const run = (between: string) => Array.from({ length: 16 }, (_, i) => `[${i + 1}]`).join(between);
