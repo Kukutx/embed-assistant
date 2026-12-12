@@ -1068,7 +1068,8 @@ describe("two tabs of one browser, and the pointer that answers (1.0.47)", () =>
   const taken = () => json({ message: "Un operatore ti risponderà qui.", url: null, requestedAt: iso(-1000), expiresAt: iso(179_000) });
   const waitingNow = () => ({ handoffRequestedAt: iso(-1000), handoffAskedAt: iso(-1000), handoffWaitingSince: iso(-1000), handoffExpiresAt: iso(179_000) });
   /** What the browser tells the other tabs when one keeps an answer (here every tab hears it: harmless for the one that wrote). */
-  const answersKept = () => window.dispatchEvent(Object.assign(new Event("storage"), { key: "m-ai-a:wgt_1:offers" }));
+  const KEY = "m-ai-a:wgt_1:offers";
+  const answersKept = () => window.dispatchEvent(Object.assign(new Event("storage"), { key: KEY }));
   const line = (w: Tab) => w.$(".ga-msg-assistant .ga-system")?.textContent ?? null;
   /** Two tabs on one conversation with the assistant's offer open; each request for a person answers as `requests` says, in turn. */
   async function twoTabs(requests: (() => Promise<Response>)[]) {
@@ -1157,13 +1158,16 @@ describe("two tabs of one browser, and the pointer that answers (1.0.47)", () =>
       answersKept();
       s.update(waitingNow());
       await until(() => !a.waitBar().hidden);
+      // Not even for a moment: an alert put in and taken out is still read out.
+      let alerted = false;
+      new MutationObserver((records) => (alerted ||= records.some((r) => [...r.addedNodes].some((n) => (n as Element).classList?.contains("ga-banner"))))).observe(a.root, { childList: true, subtree: true });
       h.release();
       await tick(150);
-      expect({ aLine: line(a), bLine: line(b), aWaiting: !a.waitBar().hidden, aBanner: a.$(".ga-banner")?.textContent ?? null, aPerson: a.person()!.getAttribute("aria-label") }).toEqual({
+      expect({ aLine: line(a), bLine: line(b), aWaiting: !a.waitBar().hidden, alerted, aPerson: a.person()!.getAttribute("aria-label") }).toEqual({
         aLine: IT.offerYes,
         bLine: IT.offerYes,
         aWaiting: true,
-        aBanner: null,
+        alerted: false,
         aPerson: IT.handoffRequested,
       });
     });
@@ -1175,6 +1179,86 @@ describe("two tabs of one browser, and the pointer that answers (1.0.47)", () =>
     a.button(HO.yes)!.click();
     await until(() => a.$(".ga-banner"));
     expect(a.$(".ga-banner")!.textContent).toContain(IT.handoffFailed);
+  });
+
+  it("Yes fails at once in tab A, then tab B's Yes is taken: A's failure goes once the visitor waits", async () => {
+    const failed = json({ error: { code: "internal", message: "no" } }, 500);
+    const { s, a, b } = await twoTabs([async () => failed, async () => taken()]);
+    a.button(HO.yes)!.click();
+    await until(() => a.$(".ga-banner"));
+    b.button(HO.yes)!.click();
+    await until(() => b.$(".ga-handoff"));
+    answersKept();
+    s.update(waitingNow());
+    await until(() => !a.waitBar().hidden);
+    await tick(80);
+    expect({ aBanner: a.$(".ga-banner")?.textContent ?? null, aLine: line(a), aPerson: a.person()!.getAttribute("aria-label") }).toEqual({
+      aBanner: null,
+      aLine: IT.offerYes,
+      aPerson: IT.handoffRequested,
+    });
+  });
+
+  it("No in tab B while tab A's Yes is on its way, then A's is taken: both show Yes, as a reload would", async () => {
+    const h = held();
+    const { s, a, b } = await twoTabs([() => h.done.then(taken)]);
+    a.button(HO.yes)!.click();
+    await until(() => s.handoffs().length === 1);
+    b.button(HO.no)!.click();
+    await until(() => !b.card());
+    answersKept();
+    await until(() => !a.card());
+    // Meanwhile A shows B's answer, until its own is taken.
+    expect(line(a)).toBe(IT.offerNo);
+    h.release();
+    await until(() => a.$(".ga-handoff"));
+    answersKept();
+    await tick(80);
+    expect({ a: line(a), b: line(b), kept: localStorage.getItem(KEY) }).toEqual({ a: IT.offerYes, b: IT.offerYes, kept: JSON.stringify(["ymsg_a"]) });
+  });
+
+  describe("one tab, and answers kept by another", () => {
+    const keptElsewhere = (answers: string[]) => {
+      localStorage.setItem(KEY, JSON.stringify(answers));
+      answersKept();
+    };
+    async function one() {
+      vi.stubGlobal("localStorage", memoryStorage(STORED));
+      server({ conversation: conv(), messages: [question, offer] });
+      const w = tab();
+      await until(() => w.button(HO.yes));
+      return w;
+    }
+
+    it("the card has the focus and another tab answers it: its line, nothing read out, the focus on the input", async () => {
+      const w = await one();
+      listen(w);
+      w.button(HO.yes)!.focus();
+      keptElsewhere(["ymsg_a"]);
+      await until(() => !w.card());
+      await tick(150);
+      expect({ line: line(w), said: w.said.filter(Boolean), focus: w.root.activeElement }).toEqual({ line: IT.offerYes, said: [], focus: w.$(".ga-input") });
+    });
+
+    it("answered here, then its answer leaves what is kept (newer answers, or none): the line stays", async () => {
+      const w = await one();
+      w.button(HO.no)!.click();
+      await until(() => !w.card());
+      keptElsewhere(Array.from({ length: 20 }, (_, i) => `ymsg_x${i}`));
+      await tick(50);
+      expect(line(w)).toBe(IT.offerNo);
+      localStorage.removeItem(KEY);
+      answersKept();
+      await tick(50);
+      expect(line(w)).toBe(IT.offerNo);
+    });
+
+    it("another message's answer kept elsewhere leaves the open card open", async () => {
+      const w = await one();
+      keptElsewhere(["nmsg_other"]);
+      await tick(50);
+      expect(!!w.button(HO.yes)).toBe(true);
+    });
   });
 
   // The focus once the card goes: the input after a mouse, the conversation after a finger or a pen (no keyboard opens).

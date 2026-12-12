@@ -212,10 +212,15 @@ export class Human {
       this.closeOffers();
     }
     this.waiting = waiting;
-    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
-    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
+    this.times(conv);
     this.sync();
     this.d.view.syncHandoff();
+  }
+
+  /** Since when the visitor waits and until when, as the server says (none: not waiting, or no limit). */
+  private times(conv: Conversation) {
+    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
+    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
   }
 
   /** The text when nobody joined within the limit (the server's, in the language in use). */
@@ -313,8 +318,7 @@ export class Human {
           this.mode !== "human" &&
           (ended === undefined ? !this.chat.messages.some((m) => m.author) : ended === null || ended === "released");
     this.askedAt = askedAt(conv);
-    this.waitingSince = Date.parse(conv.handoffWaitingSince ?? "") || null;
-    this.expiresAt = Date.parse(conv.handoffExpiresAt ?? "") || null;
+    this.times(conv);
     for (const m of this.chat.messages) if (m.proposal) Object.assign(m.proposal, { open: this.offered(m), said: this.said(m) });
     this.missedEnd(conv);
     this.sync();
@@ -409,11 +413,12 @@ export class Human {
   }
 
   /**
-   * Another tab kept an answer: an offer answered there shows that answer here too, open or gone by meanwhile (that tab's
-   * wait may come first). An offer nobody answered keeps what it shows.
+   * Another tab kept an answer: an offer answered there shows that answer here too, open, gone by meanwhile (that tab's
+   * wait may come first) or answered otherwise (that tab's Yes, sent before, was taken). An offer whose answer is not kept
+   * (none, or pushed out by newer ones) keeps what it shows.
    */
   answersKept() {
-    for (const m of this.chat.messages) if (m.proposal && !m.proposal.said && this.said(m)) this.closeOffer(m);
+    for (const m of this.chat.messages) if (m.proposal && this.said(m) && this.said(m) !== m.proposal.said) this.closeOffer(m);
   }
 
   /** A new conversation: the assistant answers, nobody asked for. */

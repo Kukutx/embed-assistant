@@ -104,6 +104,8 @@ class App {
   private historyMark: string | null = null;
   /** View changes when the banner was shown: it goes away on the next one. */
   private bannerMoves = -1;
+  /** The banner of a request for a person that failed: it goes once the visitor waits (asked in another tab). */
+  private declare failed?: HTMLElement;
   /** Counts access checks, so only the latest one decides the view. */
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
@@ -1070,8 +1072,10 @@ class App {
     const { human } = this.chat;
     const requested = human.pending || human.mode === "human";
     label(this.handoffBtn, requested ? t.handoffRequested : this.env.cfg?.handoff?.label || t.talkToHuman);
-    if (requested) this.handoffBtn.setAttribute("aria-disabled", "true");
-    else this.handoffBtn.removeAttribute("aria-disabled");
+    if (requested) {
+      this.handoffBtn.setAttribute("aria-disabled", "true");
+      this.failed?.remove();
+    } else this.handoffBtn.removeAttribute("aria-disabled");
     this.syncSubtitle();
     this.syncWait();
   }
@@ -1379,7 +1383,7 @@ class App {
       // Paused, and no conversation to ask in yet (the server takes a request in one already started).
       if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
       // Asked in another tab meanwhile: nothing to try again.
-      else if (!this.chat.ackRefused(err) && !this.chat.human.pending) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      else if (!this.chat.ackRefused(err) && !this.chat.human.pending) this.failed = this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
       return false;
     }
   }
@@ -1432,6 +1436,7 @@ class App {
     });
     this.bannerMoves = this.nav.moves;
     this.bannerSlot.replaceChildren(banner);
+    return banner;
   }
 
   private clearBanner() {
