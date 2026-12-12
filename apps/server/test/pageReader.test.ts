@@ -718,9 +718,10 @@ describe("reading time", () => {
     const word = page(`${"<b>a".repeat(1000)}${"w".repeat(8_000_000)})<h2>T</h2>${"</b>".repeat(1000)}`);
     expect(ms(() => (text = extractPage(word, `${site}/p`).text))).toBeLessThan(2000);
     expect(text.endsWith("w)\n\n## T")).toBe(true);
-    // Many pieces of text under a deeper chain (within the depth the reader's walk can go): each element writes
-    // them once.
-    const pieces = page(`${"<div>".repeat(2000)}${"x<b>y</b> ".repeat(100_000)}<h2>T</h2>${"</div>".repeat(2000)}`);
+    // Many pieces of text under a chain of elements: each element writes them once. The chain stays well within the
+    // depth the reader's walk can go before the code is warm (about 2,500 elements on Node 26: 2,000 overflowed the
+    // stack now and then); twice the pieces keep a reader that copies them at each element over the limit.
+    const pieces = page(`${"<div>".repeat(1000)}${"x<b>y</b> ".repeat(200_000)}<h2>T</h2>${"</div>".repeat(1000)}`);
     expect(ms(() => (text = extractPage(pieces, `${site}/p`).text))).toBeLessThan(3000);
     expect(text.endsWith("xy\n\n## T")).toBe(true);
   });
