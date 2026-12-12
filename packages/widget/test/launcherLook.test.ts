@@ -915,6 +915,8 @@ describe("after the review of 1.0.47", () => {
       expect(launcher().classList.contains("ga-l-fit"), style).toBe(true);
       const sheet = lookSheet();
       expect(sheet, style).toMatch(/\.ga-look-img\.ga-fit \{[^}]*border-radius: ?0(px)?[;\s}]/);
+      // Its square takes no pointer: the click and hover area stays the circle.
+      expect(sheet, style).toMatch(/\.ga-look-img\.ga-fit \{[^}]*pointer-events: ?none/);
       expect(sheet, style).toMatch(/\.ga-l-avatar\.ga-l-fit:not\(\[aria-expanded=["']?true["']?\]\) \{[^}]*background: ?(#fff|rgb\(255, 255, 255\))/);
       expect(sheet, style).toMatch(/\.ga-l-capsule\.ga-l-fit:not\(\[aria-expanded=["']?true["']?\]\)::before \{[^}]*border-radius: ?50%/);
       api().destroy();
@@ -984,6 +986,34 @@ describe("after the review of 1.0.47", () => {
         if (from == "page") expect(document.activeElement, how).toBe(pageButton);
         await vi.advanceTimersByTimeAsync(LEAVE_MS * 2);
         expect(hint(), `${how}: no greeting`).toBeNull();
+        api().destroy();
+      }
+    } finally {
+      pageButton.remove();
+    }
+  });
+
+  it("Esc closes the loader's single hint of a widget with the new settings, the focus in it going to the button", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const pageButton = document.body.appendChild(document.createElement("button"));
+    try {
+      for (const [how, theme, from, closes, gives] of [
+        ["the focus on the hint's text", { launcherStyle: "avatar-capsule", launcherSize: 64 }, "text", true, true],
+        ["the focus on the button", { launcherStyle: "avatar-capsule", launcherSize: 64 }, "button", true, false],
+        ["the focus on the page", { launcherStyle: "avatar-capsule", launcherSize: 64 }, "page", false, false],
+        // 1.0.46 settings only: as 1.0.46, Esc does nothing to the hint.
+        ["1.0.46 settings only, the focus on the hint's text", {}, "text", false, false],
+      ] as const) {
+        sessionStorage.clear();
+        await load({ ...theme, launcherLabel: "Chiedi a noi", teaser: "Ciao!", teaserDelay: 0 });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(hintText(), how).toBe("Ciao!");
+        const at = from == "text" ? hint()!.querySelector<HTMLElement>(".ga-teaser-text")! : from == "button" ? launcher() : pageButton;
+        at.focus();
+        escape(at);
+        expect(hint() === null, how).toBe(closes);
+        expect(host().shadowRoot!.activeElement === launcher(), how).toBe(gives || from == "button");
+        if (closes) expect(sessionStorage.getItem(KEY), `${how}: for the rest of the tab`).toBe("1");
         api().destroy();
       }
     } finally {

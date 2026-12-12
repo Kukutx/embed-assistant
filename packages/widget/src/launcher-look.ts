@@ -62,7 +62,7 @@ font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(1
 :host .ga-l-avatar.ga-launcher{border-radius:50%;box-shadow:${RING},${SHADOW}}
 :host .ga-l-avatar .ga-look-img,:host .ga-l-capsule .ga-look-img{box-sizing:border-box;width:100%;height:auto;aspect-ratio:1;padding:2px;border:2px solid var(--ga-accent);border-radius:50%;
 object-fit:cover;background:var(--ga-bg,#fff)}
-:host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{position:relative;object-fit:contain;border:0;border-radius:0;background:none;box-shadow:none;
+:host .ga-l-avatar .ga-look-img.ga-fit,:host .ga-l-capsule .ga-look-img.ga-fit{position:relative;object-fit:contain;border:0;border-radius:0;background:none;box-shadow:none;pointer-events:none;
 padding:calc((${SIZE} - var(--ga-fit)*(${SIZE} - 8px))/2)}
 :host .ga-l-avatar.ga-l-fit:not([aria-expanded=true]){background:#fff}
 :host .ga-l-capsule.ga-l-fit:not([aria-expanded=true])::before{content:"";position:absolute;top:0;${side}:0;width:${SIZE};height:${SIZE};border-radius:50%;background:#fff;box-shadow:${RING},${SHADOW}}
@@ -155,7 +155,7 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
   /**
    * A picture that is not square shows whole inside the round button, on white; a square one fills it. A round picture
    * would cut the corners of the one fitted in it: that one stays square, and the button (beside the text, a disc
-   * under it) draws the white circle and the ring.
+   * under it) draws the white circle and the ring. It takes no pointer: the click and hover area stays the circle.
    */
   const fitted = new WeakSet<HTMLImageElement>();
   /** The circle and the ring follow the picture on the button (the still one or the moving one). */
@@ -443,20 +443,27 @@ const look: LauncherLook = (launcher, options, cfg, api, teaser) => {
       if (!hint?.contains(e.relatedTarget as Node | null)) away();
     });
   }
-  // Esc: a hover hint goes wherever the focus is; in the widget, Esc closes whatever hint shows (as its button).
-  if (own)
-    document.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.key != "Escape" || !shown) return;
-        if (e.composedPath().includes(root.host)) {
-          const inside = focusIn;
-          end();
-          if (inside) give();
-        } else if (shown == "hover") hide();
-      },
-      true,
-    );
+  // Esc: a hover hint goes wherever the focus is; in the widget, Esc closes whatever hint shows (as its ×), the loader's
+  // single hint too, and the focus in the hint goes to the button.
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key != "Escape") return;
+      const inside = e.composedPath().includes(root.host);
+      if (!own) {
+        // The loader's hint: as its × pressed from the keyboard.
+        if (inside) root.querySelector<HTMLElement>(".ga-teaser-close")?.click();
+        return;
+      }
+      if (!shown) return;
+      if (inside) {
+        const from = focusIn;
+        end();
+        if (from) give();
+      } else if (shown == "hover") hide();
+    },
+    true,
+  );
   api.on("open", () => {
     clearTimeout(timer);
     still = true;

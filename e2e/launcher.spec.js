@@ -555,6 +555,7 @@ test("a hint closed from the keyboard gives the focus to the button, without the
     ["Enter on the ×", rotating, "Enter", ".ga-teaser-close"],
     ["Esc on a line", rotating, "Escape", ".ga-teaser-text"],
     ["Enter on the loader's ×", single, "Enter", ".ga-teaser-close"],
+    ["Esc on the loader's hint", single, "Escape", ".ga-teaser-text"],
   ]) {
     // Each in a tab of its own: the rotation shows on a tab's first page.
     const tab = await context.newPage();
@@ -766,6 +767,64 @@ test("a picture that is not square shows whole inside the circle; a square one f
       for (const [k, v] of shown.ring.entries()) expect(Math.abs(v - accent[k]), `${style} ${preset}: the ring ${shown.ring}`).toBeLessThanOrEqual(24);
       for (const v of shown.inside) expect(v, `${style} ${preset}: white inside ${shown.inside}`).toBeGreaterThanOrEqual(240);
     }
+  }
+});
+
+test("a picture's click and hover area is its visible circle: the corners of its square reach the page", async ({ page, request }) => {
+  const pictures = await buttonPictures(page);
+  const crest = "https://images.example.test/crest.svg";
+  // A crest taller than wide (registered after: the later route answers first).
+  await page.route(crest, (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 96"><path d="M0 0h80v60L40 96 0 60z" fill="#b8860b"/></svg>' }),
+  );
+  /** What takes a click at a point: the widget's button, something else of the widget, or the page. */
+  const at = (x, y) =>
+    page.evaluate(([px, py]) => {
+      const top = document.elementFromPoint(px, py);
+      if (!top?.hasAttribute("data-m-ai-a")) return "page";
+      return top.shadowRoot.elementFromPoint(px, py)?.closest(".ga-launcher") ? "button" : "widget";
+    }, [x, y]);
+  for (const [style, size, preset, url] of [
+    ["avatar", 56],
+    ["avatar", 64],
+    ["avatar", 72],
+    ["avatar", 64, "institutional"],
+    ["avatar-capsule", 56],
+    ["avatar-capsule", 64],
+    ["avatar-capsule", 72],
+    ["avatar-capsule", 64, "institutional"],
+    // A square photo fills the circle: as before.
+    ["avatar", 64, undefined, pictures.still],
+  ]) {
+    const what = `${style} ${size} ${preset ?? ""} ${url ? "photo" : "crest"}`;
+    const w = await town.widget(request, {
+      launcherStyle: style, launcherSize: size, launcherLabel: "Ask the town", iconUrl: url ?? crest, teaser: "Hello, how can I help?", teaserDelay: 120, teaserOnHover: true, ...(preset ? { preset } : {}),
+    });
+    await page.goto(`/demo?widget=${w.id}`);
+    const img = launcher(page).locator("img");
+    await expect(img).toHaveCSS("object-fit", url ? "cover" : "contain");
+    await page.mouse.move(5, 5);
+    const r = await img.boundingBox();
+    const [cx, cy] = [r.x + r.width / 2, r.y + r.height / 2];
+    // The square's corners, 3 px in, are outside the circle: the page's (beside the text, the two outer corners; the
+    // inner ones are the gap to the text, the button's own as before).
+    const corners = [
+      [r.x + 3, r.y + 3],
+      [r.x + r.width - 3, r.y + 3],
+      [r.x + 3, r.y + r.height - 3],
+      [r.x + r.width - 3, r.y + r.height - 3],
+    ].filter(([x]) => style === "avatar" || x > cx);
+    for (const [x, y] of corners) expect(await at(x, y), `${what}: corner ${Math.round(x)},${Math.round(y)}`).toBe("page");
+    // Just inside the ring, on its four sides: the button.
+    const inside = r.width / 2 - 3;
+    for (const [x, y] of [[cx, cy - inside], [cx, cy + inside], [cx - inside, cy], [cx + inside, cy]])
+      expect(await at(x, y), `${what}: inside the ring at ${Math.round(x)},${Math.round(y)}`).toBe("button");
+    // The pointer resting on a corner shows no greeting; inside the circle it does.
+    await page.mouse.move(corners[0][0], corners[0][1]);
+    await page.waitForTimeout(400);
+    await expect(hint(page), `${what}: no greeting at a corner`).toHaveCount(0);
+    await page.mouse.move(cx, cy - inside);
+    await expect(hint(page), `${what}: the greeting inside the circle`).toBeVisible();
   }
 });
 
