@@ -169,22 +169,52 @@ function merged(list: SourcePassage[], tokens: string[]): SourcePassage[] {
   return out.map((x, i) => ({ ...x, index: i + 1, ...(x.copies ? { copies: x.copies.map((c) => ({ ...c, index: i + 1 })) } : {}) }));
 }
 
-const CLOSERS = `["'”’»)\\]]*`;
-const MARKED = new RegExp(`(?:[?？؟‽፧]|か。?|[吗嗎])${CLOSERS}$`, "u");
+/** What may follow a question mark: closing quotes and brackets, emphasis, spaces, invisible characters. */
+const CLOSERS = String.raw`[\p{Pe}\p{Pf}\p{Pi}\p{Cf}"'*_\s\uFE0E\uFE0F]*`;
+const MARKED = new RegExp(String.raw`(?:[?？؟‽፧⁇⁈⁉❓❔]|[か吗嗎][。.]?)${CLOSERS}$`, "u");
 const GREEK = /\p{Script=Greek}/u;
-const GREEK_MARK = new RegExp(`[;\u037e]${CLOSERS}$`, "u");
+const GREEK_MARK = new RegExp(String.raw`[;\u037e]${CLOSERS}$`, "u");
+const STATEMENT_END = new RegExp(`[:：.]${CLOSERS}$`, "u");
 const UNMARKED = [/\p{Script=Thai}/u, /\p{Script=Lao}/u, /\p{Script=Khmer}/u, /\p{Script=Myanmar}/u];
 
+/** Whether at least half of the line's letters (with their marks) are in `script`. */
+function mostlyIn(line: string, script: RegExp): boolean {
+  const letters = line.match(/[\p{L}\p{M}]/gu) ?? [];
+  return letters.filter((c) => script.test(c)).length * 2 >= letters.length;
+}
+
 /**
- * Whether a line the model gave is a question: it ends with its writing's question mark (? ？ ؟ ‽ ፧, Greek ;),
- * Japanese か or Chinese 吗, or holds Armenian ՞. Thai, Lao, Khmer and Burmese mark no question, so a line in one of
- * those scripts counts when the visitor's question is in it too. Lists of keywords, and the model's notes on why it
- * has nothing to suggest, are not questions.
+ * Whether a line the model gave is a question: it ends with its writing's question mark (? ？ ؟ ‽ ⁇ ❓ ፧, Greek ;),
+ * Japanese か or Chinese 吗 (a full stop, closing quotes or brackets, or emphasis may follow), or holds Armenian ՞.
+ * Thai, Lao, Khmer and Burmese mark no question: a line mostly in one of those scripts counts when the visitor's
+ * question is in it too, unless it ends like a statement or a heading (. : ：). Lists of keywords, and the model's
+ * notes on why it has nothing to suggest, are not questions (in those four scripts, a note wholly in the script
+ * still passes).
  */
 export function isQuestionLine(line: string, question: string): boolean {
   if (MARKED.test(line) || line.includes("՞")) return true;
   if (GREEK.test(line) && GREEK_MARK.test(line)) return true;
-  return UNMARKED.some((script) => script.test(line) && script.test(question));
+  if (STATEMENT_END.test(line)) return false;
+  return UNMARKED.some((script) => script.test(question) && script.test(line) && mostlyIn(line, script));
+}
+
+/** Quotes and brackets a model may put around a whole question. */
+const WRAPPERS = ['""', "''", "“”", "„“", "‚‘", "‘’", "«»", "»«", "‹›", "「」", "『』", "（）", "()"];
+
+/**
+ * A line of the model's reply as the visitor reads it: without invisible characters, list marker (a dash, star or
+ * number followed by a space), bold or italics around it, or quotes or brackets around it.
+ */
+export function plainFollowUp(line: string): string {
+  let s = line
+    .replace(/[\p{Cf}\uFE0E\uFE0F]/gu, "")
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/u, "")
+    .trim()
+    .replace(/^(\*\*|__|\*|_)(.+)\1$/u, "$2")
+    .trim();
+  const pair = WRAPPERS.find(([open, close]) => s.length > 2 && s.startsWith(open!) && s.endsWith(close!) && !s.slice(1, -1).includes(close!));
+  s = pair ? s.slice(1, -1) : s.replace(/^["'“]|["'”]$/g, "");
+  return s.trim();
 }
 
 /** Up to three short follow-up questions, in the user's language; none for an answer without passages. */
@@ -209,7 +239,7 @@ export async function suggestFollowUps(
   if (!out) return [];
   return out
     .split("\n")
-    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["'“]|["'”]$/g, "").trim())
+    .map(plainFollowUp)
     .filter((l) => l.length >= 3 && l.length <= 140 && isQuestionLine(l, p.question))
     .slice(0, 3);
 }

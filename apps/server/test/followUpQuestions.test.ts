@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "../src/models/types.js";
-import { isQuestionLine, suggestFollowUps } from "../src/runs/assist.js";
+import { isQuestionLine, plainFollowUp, suggestFollowUps } from "../src/runs/assist.js";
 
 /** A helper model that answers every call with the same text, and counts the calls. */
 class Helper implements ChatModel {
@@ -60,7 +60,7 @@ describe("follow-up questions: only questions are kept", () => {
       "パスポートはどこで申請できますか。",
       "هل أحتاج إلى موعد؟",
       "Πόσο κοστίζει το διαβατήριο;",
-      "Πόσο κοστίζει το διαβατήριο;",
+      "Πόσο κοστίζει το διαβατήριο\u037e",
       "Որտե՞ղ կարող եմ դիմել անձնագրի համար",
       "ፓስፖርት ስንት ያስከፍላል፧",
       "Is it open on Sunday‽",
@@ -77,13 +77,67 @@ describe("follow-up questions: only questions are kept", () => {
     expect(isQuestionLine("ຕ້ອງນັດລ່ວງໜ້າບໍ່", "ເຮັດບັດປະຈຳຕົວໄດ້ຢູ່ໃສ")).toBe(true);
     expect(isQuestionLine("តើត្រូវណាត់ជួបជាមុនទេ", "ធ្វើអត្តសញ្ញាណប័ណ្ណនៅឯណា")).toBe(true);
     expect(isQuestionLine("ကြိုတင်ချိန်းဆိုရန်လိုပါသလား", "မှတ်ပုံတင်ဘယ်မှာလုပ်ရမလဲ")).toBe(true);
-    // A note in English under a Thai question is still not a question.
+    // A note in English under a Thai question is still not a question, also with a Thai or Lao word in it.
     expect(isQuestionLine(notQuestions[0]!, "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    expect(isQuestionLine("There are no follow-up questions about บัตรประชาชน in the documentation topics.", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    expect(isQuestionLine("No useful follow-up for บัตรประชาชน", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    expect(isQuestionLine("No useful follow-up exists for ບັດປະຈຳຕົວ.", "ເຮັດບັດປະຈຳຕົວໄດ້ຢູ່ໃສ")).toBe(false);
+    // A line that ends like a heading or a statement is not one either.
+    expect(isQuestionLine("นี่คือคำถามที่คุณอาจสนใจ:", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    expect(isQuestionLine("ต้องนัดหมายล่วงหน้า.", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    // At least half of the letters in the script: a Latin word or two in a Thai question is fine.
+    expect(isQuestionLine("ต้องใช้ PDF หรือ JPG ไหม", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
+    expect(isQuestionLine("Need a PDF or a JPG ไหม", "ทำบัตรประชาชนได้ที่ไหน")).toBe(false);
+    // A note wholly in one of these scripts cannot be told from a question here: it still passes.
+    expect(isQuestionLine("ไม่มีคำถามติดตามที่เป็นประโยชน์", "ทำบัตรประชาชนได้ที่ไหน")).toBe(true);
   });
 
   it("takes a semicolon as a question mark in Greek only", () => {
     expect(isQuestionLine("orari della biblioteca;", "Orari?")).toBe(false);
-    expect(isQuestionLine("orari della biblioteca;", "Orari?")).toBe(false);
+    expect(isQuestionLine("orari della biblioteca\u037e", "Orari?")).toBe(false);
+  });
+});
+
+describe("follow-up questions: the line as the visitor reads it", () => {
+  // As models write them: list marks, bold or italics, quotes or brackets of each language, invisible characters.
+  const shown: [string, string][] = [
+    ["**Quanto costa la tessera?**", "Quanto costa la tessera?"],
+    ["1. **Serve una foto?**", "Serve una foto?"],
+    ["* __Serve la residenza?__", "Serve la residenza?"],
+    ["*Posso prenotare online?*", "Posso prenotare online?"],
+    ["_Posso delegare qualcuno?_", "Posso delegare qualcuno?"],
+    ["„Wie viel kostet der Ausweis?“", "Wie viel kostet der Ausweis?"],
+    ["‚Brauche ich einen Termin?‘", "Brauche ich einen Termin?"],
+    ["「予約は必要ですか？」", "予約は必要ですか？"],
+    ["『予約は必要ですか』", "予約は必要ですか"],
+    ["（需要预约吗？）", "需要预约吗？"],
+    ["‹ Combien ça coûte ? ›", "Combien ça coûte ?"],
+    ["需要预约吗。", "需要预约吗。"],
+    ["האם צריך לקבוע תור?\u200f", "האם צריך לקבוע תור?"],
+    ["Quanto costa?\u200b", "Quanto costa?"],
+    ["Quanto costa❓", "Quanto costa❓"],
+    ["Quanto costa❓\ufe0f", "Quanto costa❓"],
+    ["Serve davvero⁇", "Serve davvero⁇"],
+  ];
+
+  it("keeps each, without the marks around it", () => {
+    for (const [line, plain] of shown) {
+      expect(isQuestionLine(line, "Quando apre?"), line).toBe(true);
+      expect(plainFollowUp(line), line).toBe(plain);
+      expect(isQuestionLine(plainFollowUp(line), "Quando apre?"), plain).toBe(true);
+    }
+  });
+
+  it("takes a list mark only when a space follows it", () => {
+    expect(plainFollowUp("3.000 euro bastano?")).toBe("3.000 euro bastano?");
+    expect(plainFollowUp("- 3.000 euro bastano?")).toBe("3.000 euro bastano?");
+    expect(plainFollowUp("2) Serve una foto?")).toBe("Serve una foto?");
+    expect(plainFollowUp("• Serve una foto?")).toBe("Serve una foto?");
+  });
+
+  it("leaves brackets that do not wrap the whole question", () => {
+    expect(plainFollowUp("(Facoltativo) serve la foto? (tessera)")).toBe("(Facoltativo) serve la foto? (tessera)");
+    expect(plainFollowUp("«Carta» o «passaporto»?")).toBe("«Carta» o «passaporto»?");
   });
 });
 

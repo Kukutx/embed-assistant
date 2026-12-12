@@ -428,9 +428,12 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const token = await session();
     const conv = await newConv(token);
     // With something else to say (a request alone is handed over without asking the model).
-    const run = await ask(token, conv, "I want to talk to a human about my refund");
+    const run = await ask(token, conv, "Refund policy? A human, please.");
     const evs = await allEvents(run.run.id);
     expect(evs.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: "Our team will email you.", url: "https://shop.example/contact", lang: "en" });
+    // The search found the refund policy, and still no follow-up questions after a handoff.
+    const [searched] = await sql<{ source_count: number }[]>`SELECT source_count FROM runs WHERE id = ${run.run.id}`;
+    expect(searched!.source_count).toBeGreaterThan(0);
     expect(evs.some((e) => e.type === "message.suggestions")).toBe(false);
     const c = await json(req("GET", `/v1/conversations/${conv}`, { token }), 200);
     expect(c.handoffRequestedAt).toBeTruthy();
@@ -455,7 +458,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     }
     const viaTool = handoffs.find((d) => d.payload.data.conversation.id === conv)!.payload.data;
     expect(viaTool).toMatchObject({ trigger: "assistant", reason: "wants a person", summary: "- Visitor wants a person" });
-    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "I want to talk to a human about my refund" });
+    expect(viaTool.transcript[0]).toMatchObject({ role: "user", content: "Refund policy? A human, please." });
     const viaButton = handoffs.find((d) => d.payload.data.conversation.id === conv2)!.payload.data;
     expect(viaButton).toMatchObject({ trigger: "visitor", reason: "call me [phone]" });
     expect(deliveries.some((d) => d.payload.type === "message.completed")).toBe(true);
